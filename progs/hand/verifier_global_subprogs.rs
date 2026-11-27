@@ -1005,25 +1005,27 @@ extern "C" fn return_from_void_global(_skb: *mut __sk_buff) -> i32 {
 }
 
 // HAND: static_calls_global -- translate the C below (see the file comment)
-//   static __noinline int static_calls_global(int x)
+//   static __noinline void static_calls_global(int x)
 //   {
-//       return global_calls_loop(x);
+//       global_calls_loop(x);
 //   }
 #[no_mangle]
 #[inline(never)]
-extern "C" fn static_calls_global(x_: i32) -> i32 {
-    global_calls_loop(x_)
+extern "C" fn static_calls_global(x_: i32) {
+    global_calls_loop(x_);
 }
 
 // HAND: loop_cb_calls_static -- translate the C below (see the file comment)
 //   static __noinline int loop_cb_calls_static(u32 i, void *ctx)
 //   {
-//       return static_calls_global(i);
+//       static_calls_global(i);
+//       return 0;
 //   }
 #[no_mangle]
 #[inline(never)]
 extern "C" fn loop_cb_calls_static(i: u32, _ctx: *mut c_void) -> i32 {
-    static_calls_global(i as i32)
+    static_calls_global(i as i32);
+    0
 }
 
 // HAND: global_calls_loop -- translate the C below (see the file comment)
@@ -1049,17 +1051,18 @@ extern "C" fn global_calls_loop(x_: i32) -> i32 {
 // HAND: recursion_via_global_func_and_callback -- translate the C below (see the file comment)
 //   /*
 //    * loop_cb_calls_static() -> static_calls_global() -> global_calls_loop() ->
-//    * bpf_loop() -> loop_cb_calls_static() is an unbounded recursion that the
-//    * main verification pass can't see, because it doesn't follow calls of global
-//    * functions. None of the functions use stack.
+//    * bpf_loop() -> loop_cb_calls_static() is an unbounded recursion through a global
+//    * function and a helper. It's stopped at run time. None of the functions use stack.
 //    */
-//   SEC("?raw_tp")
-//   __failure __msg("recursive call from global_calls_loop() to loop_cb_calls_static()")
+//   SEC("?socket")
+//   __arch_x86_64
+//   __arch_arm64
+//   __success
 //   int recursion_via_global_func_and_callback(const void *ctx)
 //   {
 //       return loop_cb_calls_static(0, NULL);
 //   }
-#[link_section = "?raw_tp"]
+#[link_section = "?socket"]
 #[no_mangle]
 extern "C" fn recursion_via_global_func_and_callback(_ctx: *mut c_void) -> i32 {
     loop_cb_calls_static(0, core::ptr::null_mut())

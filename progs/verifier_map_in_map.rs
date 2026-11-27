@@ -19,7 +19,10 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: map_in_map_access map_in_map_dynamic_inner_array_lookup_is_nullable map_in_map_state_pruning invalid_inner_map_pointer on_the_inner_map_pointer map_ptr_is_never_null map_ptr_is_never_null_inner map_ptr_is_never_null_inner_spill_fill __rb_event_submit map_ptr_is_never_null_rb
+// BPF_PROGRAM_ORDER: map_in_map_access map_in_map_dynamic_inner_array_lookup_is_nullable map_in_map_dynamic_inner_array_key_in_range map_in_map_state_pruning invalid_inner_map_pointer on_the_inner_map_pointer map_ptr_is_never_null map_ptr_is_never_null_inner map_ptr_is_never_null_inner_spill_fill __rb_event_submit map_ptr_is_never_null_rb
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;
@@ -32,6 +35,10 @@ test_tags! {
         __retval("0");
     map_in_map_dynamic_inner_array_lookup_is_nullable:
         __description("map in map dynamic inner array lookup is nullable"),
+        __failure,
+        __msg("invalid mem access 'map_value_or_null'");
+    map_in_map_dynamic_inner_array_key_in_range:
+        __description("map in map dynamic inner array lookup is nullable, key below max_entries"),
         __failure,
         __msg("invalid mem access 'map_value_or_null'");
     map_in_map_state_pruning:
@@ -226,6 +233,37 @@ extern "C" fn map_in_map_dynamic_inner_array_lookup_is_nullable() {
     }
 }
 
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: map_in_map_dynamic_inner_array_key_in_range
+extern "C" fn map_in_map_dynamic_inner_array_key_in_range() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 7;",
+            "r1 = 0;",
+            "*(u32*)(r10 - 4) = r1;",
+            "r2 = r10;",
+            "r2 += -4;",
+            "r1 = {map_in_map_dyn} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_2;",
+            "*(u32*)(r10 - 8) = r6;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = r0;",
+            "call 1;",
+            "r0 = *(u64 *)(r0 + 0);",
+            "l0_2:",
+            "exit;",
+            map_in_map_dyn = sym map_in_map_dyn,
+            options(nostack)
+        );
+    }
+}
+
 #[link_section = "xdp"]
 #[no_mangle]
 #[inline(never)]
@@ -240,25 +278,25 @@ extern "C" fn map_in_map_state_pruning() {
             "r2 = r6;",
             "r1 = {map_in_map} ll;",
             "call 1;",
-            "if r0 != 0 goto l0_2;",
+            "if r0 != 0 goto l0_3;",
             "exit;",
-            "l0_2:",
+            "l0_3:",
             "r2 = r6;",
             "r1 = r0;",
             "call 1;",
-            "if r0 != 0 goto l1_2;",
+            "if r0 != 0 goto l1_3;",
             "r2 = r6;",
             "r1 = {map_in_map} ll;",
             "call 1;",
-            "if r0 != 0 goto l2_2;",
+            "if r0 != 0 goto l2_3;",
             "exit;",
-            "l2_2:",
+            "l2_3:",
             "r2 = r6;",
             "r1 = r0;",
             "call 1;",
-            "if r0 != 0 goto l1_2;",
+            "if r0 != 0 goto l1_3;",
             "exit;",
-            "l1_2:",
+            "l1_3:",
             "r0 = *(u32*)(r0 + 0);",
             "exit;",
             map_in_map = sym map_in_map,
@@ -280,7 +318,7 @@ extern "C" fn invalid_inner_map_pointer() {
             "r2 += -4;",
             "r1 = {map_in_map} ll;",
             "call 1;",
-            "if r0 == 0 goto l0_3;",
+            "if r0 == 0 goto l0_4;",
             "r1 = 0;",
             "*(u32*)(r10 - 4) = r1;",
             "r2 = r10;",
@@ -288,7 +326,7 @@ extern "C" fn invalid_inner_map_pointer() {
             "r1 = r0;",
             "r1 += 8;",
             "call 1;",
-            "l0_3:",
+            "l0_4:",
             "r0 = 0;",
             "exit;",
             map_in_map = sym map_in_map,
@@ -333,9 +371,9 @@ extern "C" fn map_ptr_is_never_null() {
         core::arch::asm!(
             "r0 = 0;",
             "r1 = {map_in_map} ll;",
-            "if r1 != 0 goto l0_4;",
+            "if r1 != 0 goto l0_5;",
             "r10 = 42;",
-            "l0_4:",
+            "l0_5:",
             "exit;",
             map_in_map = sym map_in_map,
             options(nostack)
@@ -356,10 +394,10 @@ extern "C" fn map_ptr_is_never_null_inner() {
             "r2 += -4;",
             "r1 = {map_in_map} ll;",
             "call 1;",
-            "if r0 == 0 goto l0_5;",
-            "if r0 != 0 goto l0_5;",
+            "if r0 == 0 goto l0_6;",
+            "if r0 != 0 goto l0_6;",
             "r10 = 42;",
-            "l0_5:",
+            "l0_6:",
             "exit;",
             map_in_map = sym map_in_map,
             options(nostack)
@@ -380,14 +418,14 @@ extern "C" fn map_ptr_is_never_null_inner_spill_fill() {
             "r2 += -4;",
             "r1 = {map_in_map} ll;",
             "call 1;",
-            "if r0 != 0 goto l0_6;",
+            "if r0 != 0 goto l0_7;",
             "exit;",
-            "l0_6:",
+            "l0_7:",
             "*(u64 *)(r10 -16) = r0;",
             "r1 = *(u64 *)(r10 -16);",
-            "if r1 == 0 goto l1_6;",
+            "if r1 == 0 goto l1_7;",
             "exit;",
-            "l1_6:",
+            "l1_7:",
             "r10 = 42;",
             "exit;",
             map_in_map = sym map_in_map,

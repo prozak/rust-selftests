@@ -20,11 +20,14 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: ind_check_calling_conv_r1 ind_check_calling_conv_r2 ind_check_calling_conv_r3 ind_check_calling_conv_r4 ind_check_calling_conv_r5 ind_check_calling_conv_r7 ldabs_subprog ldind_subprog ld_abs_subprog_early_exit ld_ind_subprog_early_exit ld_abs_subprog_both_paths_safe ld_ind_subprog_both_paths_safe ld_abs_callback ld_abs_callback_reject ld_ind_callback_subprog ld_ind_callback ld_ind_callback_subprog_reject ld_ind_global_static ld_ind_global ld_ind_global_callback ld_ind_global_callback_reject ld_ind_global_subprog_ok ldabs_void_subprog ld_abs_void_subprog_reject ldind_void_subprog ld_ind_void_subprog_reject
+// BPF_PROGRAM_ORDER: ind_check_calling_conv_r1 ind_check_calling_conv_r2 ind_check_calling_conv_r3 ind_check_calling_conv_r4 ind_check_calling_conv_r5 ind_check_calling_conv_r7 ldabs_subprog ldind_subprog ld_abs_subprog_early_exit ld_ind_subprog_early_exit ld_abs_subprog_both_paths_safe ld_ind_subprog_both_paths_safe ld_abs_callback ld_abs_callback_reject ld_ind_callback_subprog ld_ind_callback ld_ind_callback_subprog_reject ld_ind_global_static ld_ind_global ld_ind_global_callback ld_ind_global_callback_reject ld_ind_global_subprog_ok ldabs_void_subprog ld_abs_void_subprog ld_abs_void_subprog_early_exit ldind_void_subprog ld_ind_void_subprog
 
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;
@@ -89,14 +92,16 @@ test_tags! {
     ld_ind_global_subprog_ok:
         __description("ld_ind: allow in non-callback global subprog"),
         __success;
-    ld_abs_void_subprog_reject:
-        __description("ld_abs: reject void return subprog"),
+    ld_abs_void_subprog:
+        __description("ld_abs: void return subprog"),
+        __success;
+    ld_abs_void_subprog_early_exit:
+        __description("ld_abs: void return subprog, early exit on ld_abs failure"),
         __failure,
-        __msg("LD_ABS is only allowed in functions that return 'int'");
-    ld_ind_void_subprog_reject:
-        __description("ld_ind: reject void return subprog"),
-        __failure,
-        __msg("LD_ABS is only allowed in functions that return 'int'");
+        __msg("R9 !read_ok");
+    ld_ind_void_subprog:
+        __description("ld_ind: void return subprog"),
+        __success;
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -438,11 +443,30 @@ extern "C" fn ldabs_void_subprog() {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
-// BPF_NAKED: ld_abs_void_subprog_reject
-extern "C" fn ld_abs_void_subprog_reject() {
+// BPF_NAKED: ld_abs_void_subprog
+extern "C" fn ld_abs_void_subprog() {
     unsafe {
         core::arch::asm!(
             "call {ldabs_void_subprog};",
+            "r0 = 0;",
+            "exit;",
+            ldabs_void_subprog = sym ldabs_void_subprog,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: ld_abs_void_subprog_early_exit
+extern "C" fn ld_abs_void_subprog_early_exit() {
+    unsafe {
+        core::arch::asm!(
+            "call {ldabs_void_subprog};",
+            "if r0 != 0 goto l_exit_2;",
+            "r0 = r9;",
+            "l_exit_2:",
             "r0 = 0;",
             "exit;",
             ldabs_void_subprog = sym ldabs_void_subprog,
@@ -470,8 +494,8 @@ extern "C" fn ldind_void_subprog() {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
-// BPF_NAKED: ld_ind_void_subprog_reject
-extern "C" fn ld_ind_void_subprog_reject() {
+// BPF_NAKED: ld_ind_void_subprog
+extern "C" fn ld_ind_void_subprog() {
     unsafe {
         core::arch::asm!(
             "call {ldind_void_subprog};",

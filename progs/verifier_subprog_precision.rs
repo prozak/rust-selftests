@@ -30,280 +30,99 @@ test_tags! {
     subprog_result_precise:
         __success,
         __log_level("2"),
-        __msg("7: (0f) r1 += r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 6: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (27) r0 *= 4"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 11: (95) exit"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 10: (bf) r0 = r1"),
-        __msg("mark_precise: frame1: regs=r1 stack= before 4: (85) call pc+5"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 3: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 3");
+        __msg("7: (0f) r1 += r0                      ; R0=12 R1=map_value(map=.data.vals,ks=4,vs=16,imm=12)");
     fp_precise_subprog_result:
         __success,
         __log_level("2"),
-        __msg("6: (0f) r1 += r0"),
-        __msg("mark_precise: frame0: last_idx 6 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (27) r0 *= 4"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 3: (57) r0 &= 3"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 10: (95) exit"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 9: (bf) r0 = (s8)r10"),
-        __msg("7: R0=scalar");
+        __msg("3: R0=scalar() R6="),
+        __msg("6: (0f) r1 += r0                      ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4) R1=map_value(map=.data.vals,ks=4,vs=16,smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4)");
     sneaky_fp_precise_subprog_result:
         __success,
         __log_level("2"),
-        __msg("6: (0f) r1 += r0"),
-        __msg("mark_precise: frame0: last_idx 6 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (27) r0 *= 4"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 3: (57) r0 &= 3"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 11: (95) exit"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 10: (bf) r0 = (s8)r1"),
-        __msg("mark_precise: frame1: regs=r1 stack= before 9: (bf) r1 = r10"),
-        __msg("7: R0=scalar");
+        __msg("3: R0=scalar() R6="),
+        __msg("6: (0f) r1 += r0                      ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4) R1=map_value(map=.data.vals,ks=4,vs=16,smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4)");
     global_subprog_result_precise:
         __success,
         __log_level("2"),
-        __msg("9: (0f) r1 += r0"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 8: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 7: (27) r0 *= 4"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (a5) if r0 < 0x4 goto pc+1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (85) call pc+7");
+        __msg("9: (0f) r1 += r0                      ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4) R1=map_value(map=.data.vals,ks=4,vs=16,smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4)");
     callback_precise_return_fail:
         __failure,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 11: (b7) r0 = 0"),
-        __msg("from 10 to 12: frame1: R0=scalar(smin=umin=1001"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 9: (85) call bpf_get_prandom_u32#7"),
-        __msg("At callback return the register R0 has smin=1001 should have been in [0, 1]");
+        __msg("At callback return the register R0 has {{.*}} should have been in [0, 1]");
     callback_result_precise:
         __success,
         __log_level("2"),
         __msg("9: (85) call bpf_loop#181"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 9 subseq_idx -1"),
-        __msg("mark_precise: frame0: parent state regs=r4 stack=:"),
-        __msg("mark_precise: frame0: last_idx 8 first_idx 0 subseq_idx 9"),
-        __msg("mark_precise: frame0: regs=r4 stack= before 8: (b7) r4 = 0"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 9 subseq_idx -1"),
-        __msg("mark_precise: frame0: parent state regs=r1 stack=:"),
-        __msg("mark_precise: frame0: last_idx 8 first_idx 0 subseq_idx 9"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 8: (b7) r4 = 0"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 7: (b7) r3 = 0"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 6: (bf) r2 = r8"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 5: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 4: (b7) r6 = 3"),
-        __msg("14: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 14 first_idx 9"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 13: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 12: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 11: (25) if r6 > 0x3 goto pc+4"),
-        __msg("mark_precise: frame0: regs=r0,r6 stack= before 10: (bf) r6 = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 9: (85) call bpf_loop"),
-        __msg("from 9 to 17: frame1:"),
         __msg("17: frame1: R10=fp0 cb"),
         __msg("17: (b7) r0 = 0"),
         __msg("18: (95) exit"),
         __msg("returning from callee:"),
         __msg("to caller at 9:"),
-        __msg("frame 0: propagating r1,r3,r4"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 9 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r1,r3,r4 stack= before 18: (95) exit"),
-        __msg("from 18 to 9: safe");
+        __msg("from 18 to 9: pruned"),
+        __msg("14: (0f) r1 += r6                     ; R1=map_value(map=.data.vals,ks=4,vs=16,smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4) R6=scalar(smin=smin32=0,smax=umax=smax32=umax32=12,var_off=(0x0; 0xc),step=0+4)");
     parent_callee_saved_reg_precise:
         __success,
         __log_level("2"),
-        __msg("7: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 7 first_idx 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 6: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 5: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 11: (95) exit"),
-        __msg("mark_precise: frame1: regs= stack= before 10: (bf) r0 = r1"),
-        __msg("mark_precise: frame1: regs= stack= before 4: (85) call pc+5"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 3: (b7) r1 = 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 3");
+        __msg("7: (0f) r1 += r6                      ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=12) R6=12");
     parent_callee_saved_reg_precise_global:
         __success,
         __log_level("2"),
-        __msg("7: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 7 first_idx 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 6: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 5: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 4: (85) call pc+5"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 3: (b7) r1 = 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 3");
+        __msg("7: (0f) r1 += r6                      ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=12) R6=12");
     parent_callee_saved_reg_precise_with_callback:
         __success,
         __log_level("2"),
-        __msg("12: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 12 first_idx 9"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 11: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 10: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 9: (85) call bpf_loop"),
-        __msg("mark_precise: frame0: parent state regs=r6 stack=:"),
-        __msg("mark_precise: frame0: last_idx 8 first_idx 0 subseq_idx 9"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 8: (b7) r4 = 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 7: (b7) r3 = 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 6: (bf) r2 = r8"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 5: (b7) r1 = 1"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 4: (b7) r6 = 3"),
-        __msg("from 9 to 15: frame1:"),
+        __msg("12: (0f) r1 += r6                     ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=12) R6=12"),
         __msg("15: frame1: R10=fp0 cb"),
         __msg("15: (b7) r0 = 0"),
         __msg("16: (95) exit"),
         __msg("returning from callee:"),
         __msg("to caller at 9:"),
-        __msg("frame 0: propagating r1,r3,r4,r6"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 9 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r1,r3,r4,r6 stack= before 16: (95) exit"),
-        __msg("mark_precise: frame1: regs= stack= before 15: (b7) r0 = 0"),
-        __msg("mark_precise: frame1: regs= stack= before 9: (85) call bpf_loop"),
-        __msg("mark_precise: frame0: parent state regs= stack=:"),
-        __msg("from 16 to 9: safe");
+        __msg("from 16 to 9: pruned");
     parent_stack_slot_precise:
         __success,
         __log_level("2"),
-        __msg("9: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 8: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 7: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 6: (79) r6 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: parent state regs= stack=-8:"),
-        __msg("mark_precise: frame0: last_idx 13 first_idx 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 13: (95) exit"),
-        __msg("mark_precise: frame1: regs= stack= before 12: (bf) r0 = r1"),
-        __msg("mark_precise: frame1: regs= stack= before 5: (85) call pc+6"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 4: (b7) r1 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 3: (7b) *(u64 *)(r10 -8) = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 3");
+        __msg("9: (0f) r1 += r6                      ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=12) R6=12");
     parent_stack_slot_precise_global:
         __success,
         __log_level("2"),
-        __msg("9: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 0"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 8: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 7: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 6: (79) r6 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 5: (85) call pc+6"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 4: (b7) r1 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 3: (7b) *(u64 *)(r10 -8) = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 3");
+        __msg("9: (0f) r1 += r6                      ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=12) R6=12");
     parent_stack_slot_precise_with_callback:
         __success,
         __log_level("2"),
-        __msg("14: (0f) r1 += r6"),
-        __msg("mark_precise: frame0: last_idx 14 first_idx 10"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 13: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 12: (27) r6 *= 4"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 11: (79) r6 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 10: (85) call bpf_loop"),
-        __msg("mark_precise: frame0: parent state regs= stack=-8:"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 0 subseq_idx 10"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 9: (b7) r4 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 8: (b7) r3 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 7: (bf) r2 = r8"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 6: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 5: (7b) *(u64 *)(r10 -8) = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 4: (b7) r6 = 3"),
-        __msg("from 10 to 17: frame1:"),
+        __msg("14: (0f) r1 += r6                     ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=12) R6=12"),
         __msg("17: frame1: R10=fp0 cb"),
         __msg("17: (b7) r0 = 0"),
         __msg("18: (95) exit"),
         __msg("returning from callee:"),
         __msg("to caller at 10:"),
-        __msg("frame 0: propagating r1,r3,r4,fp-8"),
-        __msg("mark_precise: frame0: last_idx 10 first_idx 10 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r1,r3,r4 stack=-8 before 18: (95) exit"),
-        __msg("mark_precise: frame1: regs= stack= before 17: (b7) r0 = 0"),
-        __msg("mark_precise: frame1: regs= stack= before 10: (85) call bpf_loop#181"),
-        __msg("mark_precise: frame0: parent state regs= stack=:"),
-        __msg("from 18 to 10: safe");
+        __msg("from 18 to 10: pruned");
     subprog_arg_precise:
         __success,
         __log_level("2"),
-        __msg("8: (0f) r2 += r1"),
-        __msg("mark_precise: frame1: last_idx 8 first_idx 0"),
-        __msg("mark_precise: frame1: regs=r1 stack= before 6: (18) r2 = "),
-        __msg("mark_precise: frame1: regs=r1 stack= before 5: (67) r1 <<= 2"),
-        __msg("mark_precise: frame1: regs=r1 stack= before 2: (85) call pc+2"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 1: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 0: (b7) r6 = 3");
+        __msg("8: (0f) r2 += r1                      ; R1=12 R2=map_value(map=.data.vals,ks=4,vs=16,imm=12)");
     subprog_spill_into_parent_stack_slot_precise:
         __success,
         __log_level("2"),
-        __msg("10: (0f) r1 += r7"),
-        __msg("mark_precise: frame0: last_idx 10 first_idx 7 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 9: (bf) r1 = r8"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 8: (27) r7 *= 4"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 7: (79) r7 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: parent state regs= stack=-8:  R8=map_value(map=.data.vals,ks=4,vs=16) R10=fp0 fp-8=P1"),
-        __msg("mark_precise: frame0: last_idx 18 first_idx 0 subseq_idx 7"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 18: (95) exit"),
-        __msg("mark_precise: frame1: regs= stack= before 17: (0f) r0 += r2"),
-        __msg("mark_precise: frame1: regs= stack= before 16: (79) r2 = *(u64 *)(r1 +0)"),
-        __msg("mark_precise: frame1: regs= stack= before 15: (79) r0 = *(u64 *)(r10 -16)"),
-        __msg("mark_precise: frame1: regs= stack= before 14: (7b) *(u64 *)(r10 -16) = r2"),
-        __msg("mark_precise: frame1: regs= stack= before 13: (7b) *(u64 *)(r1 +0) = r2"),
-        __msg("mark_precise: frame1: regs=r2 stack= before 6: (85) call pc+6"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 5: (bf) r2 = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 4: (07) r1 += -8"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 3: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 1");
+        __msg("10: (0f) r1 += r7                     ; R1=map_value(map=.data.vals,ks=4,vs=16,imm=4) R7=4");
     stack_slot_aliases_precision:
         __success,
         __log_level("2"),
-        __msg("17: (0f) r1 += r0"),
-        __msg("mark_precise: frame0: last_idx 17 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 16: (bf) r1 = r7"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 15: (27) r0 *= 4"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 14: (79) r0 = *(u64 *)(r10 -16)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 13: (7b) *(u64 *)(r7 -8) = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 12: (79) r0 = *(u64 *)(r8 +16)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 11: (7b) *(u64 *)(r8 +16) = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 10: (79) r0 = *(u64 *)(r7 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 9: (7b) *(u64 *)(r10 -16) = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 8: (07) r8 += -32"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 7: (bf) r8 = r10"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 6: (07) r7 += -8"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (bf) r7 = r10"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 21: (95) exit"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 20: (bf) r0 = r1"),
-        __msg("mark_precise: frame1: regs=r1 stack= before 4: (85) call pc+15"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 3: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 1");
+        __msg("17: (0f) r1 += r0                     ; R0=4 R1=map_value(map=.data.vals,ks=4,vs=16,imm=4)");
     subprog_result_tail_call:
         __failure,
         __log_level("2"),
         __msg("13: (85) call bpf_tail_call#12"),
-        __msg("mark_precise: frame1: last_idx 13 first_idx 0 subseq_idx -1 "),
         __msg("returning from callee:"),
         __msg("frame1: R0=scalar() R6=3 R10=fp0"),
         __msg("to caller at 4:"),
         __msg("R0=scalar() R6=map_value(map=.data.vals,ks=4,vs=16) R10=fp0"),
         __msg("6: (0f) r1 += r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (27) r0 *= 4"),
-        __msg("mark_precise: frame0: parent state regs=r0 stack=:  R0=Pscalar() R6=map_value(map=.data.vals,ks=4,vs=16) R10=fp0"),
         __msg("math between map_value pointer and register with unbounded min value is not allowed");
     ld_abs_backtrack_both_paths:
         __success,
         __log_level("2"),
-        __msg("3: (0f) r1 += r7"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 2: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 9: (20) r0 = *(u32 *)skb[0]"),
-        __msg("mark_precise: frame1: regs= stack= before 8: (bf) r7 = r1"),
-        __msg("mark_precise: frame1: regs= stack= before 7: (bf) r6 = r1"),
-        __msg("mark_precise: frame1: regs= stack= before 1: (85) call pc+5"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 0: (b7) r7 = -8"),
-        __msg("3: (0f) r1 += r7"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 2: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 10: (95) exit"),
-        __msg("mark_precise: frame1: regs= stack= before 9: (20) r0 = *(u32 *)skb[0]"),
-        __msg("mark_precise: frame1: regs= stack= before 8: (bf) r7 = r1"),
-        __msg("mark_precise: frame1: regs= stack= before 7: (bf) r6 = r1"),
-        __msg("mark_precise: frame1: regs= stack= before 1: (85) call pc+5"),
-        __msg("mark_precise: frame0: regs=r7 stack= before 0: (b7) r7 = -8");
+        __msg("from 10 to 2: pruned"),
+        __msg("3: (0f) r1 += r7                      ; R1=fp-8 R7=-8");
 }
 
 bpf_map! {
@@ -317,6 +136,7 @@ bpf_map! {
 
 #[link_section = ".data.vals"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut vals: [i32; 4] = [1, 2, 3, 4];
 
 #[no_mangle]
@@ -901,6 +721,8 @@ extern "C" fn stack_slot_aliases_precision() -> i32 {
             out("r4") _,
             out("r5") _,
             out("r6") _,
+            out("r7") _,
+            out("r8") _,
             options(nostack)
         );
     }

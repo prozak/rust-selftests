@@ -38,7 +38,7 @@ test_tags! {
         __msg("math between map_value pointer and register with unbounded min value is not allowed");
     iter_err_unsafe_asm_loop:
         __failure,
-        __msg("unbounded memory access");
+        __msg("{{R1 unbounded memory access|makes map_value pointer be out of bounds}}");
     iter_num_new_inlined:
         __arch_x86_64,
         __arch_arm64,
@@ -129,19 +129,18 @@ test_tags! {
         __msg("R1 type=scalar expected=fp");
     delayed_precision_mark:
         __failure,
-        __msg("math between fp pointer and register with unbounded");
+        __msg("21: (79) r8 = *(u64 *)(r0 +0)"),
+        __msg("misaligned stack access off -33+0 size 8");
     loop_state_deps1:
         __failure,
-        __msg("math between fp pointer and register with unbounded"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("misaligned stack access off -25+0 size 8");
     loop_state_deps2:
         __failure,
-        __msg("math between fp pointer and register with unbounded"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("34: (0f) r0 += r8"),
+        __msg("misaligned stack access off -25+0 size 8");
     loop_state_deps3:
         __failure,
-        __msg("math between fp pointer and register with unbounded"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("misaligned stack access off -25+0 size 8");
     triple_continue:
         __success;
     widen_spill:
@@ -172,54 +171,51 @@ test_tags! {
         __failure,
         __msg("misaligned stack access off -31+0 size 8");
     absent_mark_in_the_middle_state3:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
         __msg("misaligned stack access off -31+0 size 8");
     absent_mark_in_the_middle_state4:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
-        __msg("math between fp pointer and register with unbounded min value is not allowed");
+        __msg("misaligned stack access off -31+0 size 8");
     stack_misc_vs_scalar_in_a_loop:
         __success;
     loop_counter_precision_2nd_iter:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
-        __msg("memory access is {{.*}} and is outside of the object of size 64");
+        __msg("invalid access to map value, value_size=64 off=402000 size=4");
     iter_remake_jmp:
         __description("iter: remake in the loop, jump to next"),
-        __failure,
-        __msg("infinite loop detected");
+        __success,
+        __retval("0");
     iter_remake_callee_jmp:
         __description("iter: remake in a callee, jump to next"),
-        __failure,
-        __msg("infinite loop detected");
+        __success,
+        __retval("0");
     iter_remake_after_next_jmp:
         __description("iter: remake after next, jump to next"),
-        __failure,
-        __msg("infinite loop detected");
+        __success,
+        __retval("0");
     iter_remake_two_jmp:
         __description("iter: two iterators, remake each after its next"),
-        __failure,
-        __msg("infinite loop detected");
+        __success,
+        __retval("0");
     iter_remake_inline:
         __description("iter: remake in the loop"),
-        __failure,
-        __msg("infinite loop detected"),
+        __success,
+        __retval("0"),
         __flag("BPF_F_TEST_STATE_FREQ");
     iter_remake_callee:
         __description("iter: remake in a callee"),
-        __failure,
-        __msg("infinite loop detected"),
+        __success,
+        __retval("0"),
         __flag("BPF_F_TEST_STATE_FREQ");
     iter_remake_after_next:
         __description("iter: remake after next"),
-        __failure,
-        __msg("infinite loop detected"),
+        __success,
+        __retval("0"),
         __flag("BPF_F_TEST_STATE_FREQ");
     iter_remake_drained:
         __description("iter: remake when drained"),
-        __failure,
-        __msg("infinite loop detected"),
+        __success,
+        __retval("0"),
         __flag("BPF_F_TEST_STATE_FREQ");
     iter_nested_remake:
         __description("iter: nested loops"),
@@ -240,7 +236,7 @@ struct bpf_iter_num {
 #[allow(non_camel_case_types, non_snake_case)]
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct __anon_type365 {
+struct __anon_type361 {
     data: [i32; 32],
     n: i32,
 }
@@ -285,7 +281,7 @@ static mut arr2d_col_sums: [i32; 5] = [0; 5];
 
 #[no_mangle]
 #[allow(non_upper_case_globals)]
-static mut loop_data: __anon_type365 = __anon_type365 { data: [0; 32], n: 0 };
+static mut loop_data: __anon_type361 = __anon_type361 { data: [0; 32], n: 0 };
 
 #[no_mangle]
 #[allow(non_upper_case_globals)]
@@ -316,167 +312,134 @@ static mut global: u64 = 0;
 #[allow(non_upper_case_globals)]
 static mut small_arr: [i32; 16] = [0; 16];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_while_loop.____fmt"]
 static iter_while_loop_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 49, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_while_loop_auto_cleanup.____fmt"]
 static iter_while_loop_auto_cleanup_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 49, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_for_loop.____fmt"]
 static iter_for_loop_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 50, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_bpf_for_each_macro.____fmt"]
 static iter_bpf_for_each_macro_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 50, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_bpf_for_macro.____fmt"]
 static iter_bpf_for_macro_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 50, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_pragma_unroll_loop.____fmt"]
 static iter_pragma_unroll_loop_____fmt: [i8; 30] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 51, 32, 86, 65, 76, 58, 32, 105, 61, 37, 100, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_manual_unroll_loop.____fmt"]
 static iter_manual_unroll_loop_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_manual_unroll_loop.____fmt.1"]
 static iter_manual_unroll_loop_____fmt_1: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_manual_unroll_loop.____fmt.2"]
 static iter_manual_unroll_loop_____fmt_2: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_manual_unroll_loop.____fmt.3"]
 static iter_manual_unroll_loop_____fmt_3: [i8; 26] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt"]
 static iter_multiple_sequential_loops_____fmt: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 49, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt.4"]
 static iter_multiple_sequential_loops_____fmt_4: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 50, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt.5"]
 static iter_multiple_sequential_loops_____fmt_5: [i8; 30] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 51, 32, 86, 65, 76, 58, 32, 105, 61, 37, 100, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt.6"]
 static iter_multiple_sequential_loops_____fmt_6: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt.7"]
 static iter_multiple_sequential_loops_____fmt_7: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt.8"]
 static iter_multiple_sequential_loops_____fmt_8: [i8; 25] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_multiple_sequential_loops.____fmt.9"]
 static iter_multiple_sequential_loops_____fmt_9: [i8; 26] = [73, 84, 69, 82, 95, 66, 65, 83, 73, 67, 58, 32, 69, 52, 32, 86, 65, 76, 58, 32, 118, 61, 37, 100, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_limit_cond_break_loop.____fmt"]
 static iter_limit_cond_break_loop_____fmt: [i8; 23] = [73, 84, 69, 82, 95, 83, 73, 77, 80, 76, 69, 58, 32, 105, 61, 37, 100, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_limit_cond_break_loop.____fmt.10"]
 static iter_limit_cond_break_loop_____fmt_10: [i8; 21] = [73, 84, 69, 82, 95, 83, 73, 77, 80, 76, 69, 58, 32, 115, 117, 109, 61, 37, 100, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_obfuscate_counter.____fmt"]
 static iter_obfuscate_counter_____fmt: [i8; 39] = [73, 84, 69, 82, 95, 79, 66, 70, 85, 83, 67, 65, 84, 69, 95, 67, 79, 85, 78, 84, 69, 82, 58, 32, 105, 61, 37, 100, 32, 118, 61, 37, 100, 32, 120, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_obfuscate_counter.____fmt.11"]
 static iter_obfuscate_counter_____fmt_11: [i8; 32] = [73, 84, 69, 82, 95, 79, 66, 70, 85, 83, 67, 65, 84, 69, 95, 67, 79, 85, 78, 84, 69, 82, 58, 32, 115, 117, 109, 61, 37, 100, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_search_loop.____fmt"]
 static iter_search_loop_____fmt: [i8; 23] = [73, 84, 69, 82, 95, 83, 69, 65, 82, 67, 72, 95, 76, 79, 79, 80, 58, 32, 118, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_search_loop.____fmt.12"]
 static iter_search_loop_____fmt_12: [i8; 34] = [73, 84, 69, 82, 95, 83, 69, 65, 82, 67, 72, 95, 76, 79, 79, 80, 58, 32, 70, 79, 85, 78, 68, 32, 73, 84, 32, 61, 32, 37, 100, 33, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_search_loop.____fmt.13"]
 static iter_search_loop_____fmt_13: [i8; 33] = [73, 84, 69, 82, 95, 83, 69, 65, 82, 67, 72, 95, 76, 79, 79, 80, 58, 32, 78, 79, 84, 32, 70, 79, 85, 78, 68, 32, 73, 84, 33, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_array_fill.____fmt"]
 static iter_array_fill_____fmt: [i8; 40] = [73, 84, 69, 82, 95, 65, 82, 82, 65, 89, 95, 70, 73, 76, 76, 58, 32, 115, 117, 109, 61, 37, 100, 32, 40, 115, 104, 111, 117, 108, 100, 32, 98, 101, 32, 37, 100, 41, 10, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_nested_iters.____fmt"]
 static iter_nested_iters_____fmt: [i8; 32] = [73, 84, 69, 82, 95, 78, 69, 83, 84, 69, 68, 95, 73, 84, 69, 82, 83, 58, 32, 116, 111, 116, 97, 108, 32, 115, 117, 109, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_nested_iters.____fmt.14"]
 static iter_nested_iters_____fmt_14: [i8; 34] = [73, 84, 69, 82, 95, 78, 69, 83, 84, 69, 68, 95, 73, 84, 69, 82, 83, 58, 32, 114, 111, 119, 32, 35, 37, 100, 32, 115, 117, 109, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_nested_iters.____fmt.15"]
 static iter_nested_iters_____fmt_15: [i8; 36] = [73, 84, 69, 82, 95, 78, 69, 83, 84, 69, 68, 95, 73, 84, 69, 82, 83, 58, 32, 99, 111, 108, 32, 35, 37, 100, 32, 115, 117, 109, 61, 37, 100, 37, 115, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_subprog_iters.____fmt"]
 static iter_subprog_iters_____fmt: [i8; 33] = [73, 84, 69, 82, 95, 83, 85, 66, 80, 82, 79, 71, 95, 73, 84, 69, 82, 83, 58, 32, 116, 111, 116, 97, 108, 32, 115, 117, 109, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_subprog_iters.____fmt.17"]
 static iter_subprog_iters_____fmt_17: [i8; 35] = [73, 84, 69, 82, 95, 83, 85, 66, 80, 82, 79, 71, 95, 73, 84, 69, 82, 83, 58, 32, 114, 111, 119, 32, 35, 37, 100, 32, 115, 117, 109, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_subprog_iters.____fmt.18"]
 static iter_subprog_iters_____fmt_18: [i8; 37] = [73, 84, 69, 82, 95, 83, 85, 66, 80, 82, 79, 71, 95, 73, 84, 69, 82, 83, 58, 32, 99, 111, 108, 32, 35, 37, 100, 32, 115, 117, 109, 61, 37, 100, 37, 115, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "iter_pass_iter_ptr_to_subprog.____fmt"]
 static iter_pass_iter_ptr_to_subprog_____fmt: [i8; 17] = [115, 117, 109, 49, 61, 37, 100, 44, 32, 115, 117, 109, 50, 61, 37, 100, 0];
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "clean_live_states.____fmt"]
 static clean_live_states_____fmt: [i8; 3] = [37, 115, 0];

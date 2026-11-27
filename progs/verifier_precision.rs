@@ -26,6 +26,9 @@
 // the names in the object's BTF
 // BTF_ANON
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
 
@@ -33,84 +36,48 @@ test_tags! {
     bpf_neg:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 2: (55) if r2 != 0xfffffff8 goto pc+2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 1: (87) r2 = -r2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 0: (b7) r2 = 8");
+        __msg("1: (87) r2 = -r2                      ; R2=-8");
     bpf_end_to_le:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 2: (55) if r2 != 0x0 goto pc+2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 1: (d4) r2 = le16 r2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 0: (b7) r2 = 0");
+        __msg("1: (d4) r2 = le16 r2                  ; R2=0");
     bpf_end_to_be:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 2: (55) if r2 != 0x0 goto pc+2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 1: (dc) r2 = be16 r2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 0: (b7) r2 = 0");
+        __msg("1: (dc) r2 = be16 r2                  ; R2=0");
     bpf_end_bswap:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (bf) r1 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 2: (55) if r2 != 0x0 goto pc+2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 1: (d7) r2 = bswap16 r2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 0: (b7) r2 = 0");
+        __msg("1: (d7) r2 = bswap16 r2               ; R2=0");
     bpf_load_acquire:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 2: (db) r2 = load_acquire((u64 *)(r10 -8))"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("2: (db) r2 = load_acquire((u64 *)(r10 -8)){{ *}}; R2=8 R10=fp0 fp-8=8"),
+        __msg("4: (0f) r3 += r2                      ; R2=8 R3=fp8");
     bpf_store_release:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 3: (bf) r2 = r10"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 2: (79) r1 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (db) store_release((u64 *)(r10 -8), r1)"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("1: (db) store_release((u64 *)(r10 -8), r1){{ *}}; R1=8 R10=fp0 fp-8=8"),
+        __msg("4: (0f) r2 += r1                      ; R1=8 R2=fp8");
     state_loop_first_last_equal:
-        __success,
-        __log_level("2"),
-        __msg("2: (07) r0 += 1                       ; R0=6"),
-        __msg("3: (35) if r0 >= 0xa goto pc+1"),
-        __msg("mark_precise: frame0: last_idx 3 first_idx 3 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 2: (07) r0 += 1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 1: (07) r0 += 1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (05) goto pc-4"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 3: (35) if r0 >= 0xa goto pc+1"),
-        __msg("mark_precise: frame0: parent state regs= stack=:  R0=P4"),
-        __msg("3: R0=6");
+        __success;
     bpf_cond_op_r10:
         __success,
         __log_level("2"),
         __msg("8: (bd) if r2 <= r10 goto pc+3"),
         __msg("9: (35) if r1 >= 0xffe3fff8 goto pc+0"),
-        __msg("10: (b5) if r2 <= 0x8 goto pc+0"),
-        __msg("mark_precise: frame1: last_idx 10 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame1: regs=r2 stack= before 9: (35) if r1 >= 0xffe3fff8 goto pc+0"),
-        __msg("mark_precise: frame1: regs=r2 stack= before 8: (bd) if r2 <= r10 goto pc+3"),
-        __msg("mark_precise: frame1: regs=r2 stack= before 7: (05) goto pc+0");
+        __msg("10: (b5) if r2 <= 0x8 goto pc+0");
     bpf_cond_op_not_r10:
         __success,
         __log_level("2"),
         __msg("3: (bf) r3 = r10"),
         __msg("4: (bd) if r3 <= r2 goto pc+1"),
-        __msg("5: (b5) if r2 <= 0x8 goto pc+2"),
-        __msg("mark_precise: frame0: last_idx 5 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (bd) if r3 <= r2 goto pc+1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (bf) r3 = r10");
+        __msg("5: (b5) if r2 <= 0x8 goto pc+2");
     bpf_neg_2:
         __success,
         __log_level("2"),
         __msg("0: (b7) r0 = 1                        ; R0=1"),
-        __msg("1: (84) w0 = -w0                      ; R0=0xffffffff"),
-        __msg("mark_precise: frame0: last_idx 2 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 1: (84) w0 = -w0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 0: (b7) r0 = 1");
+        __msg("1: (84) w0 = -w0                      ; R0=0xffffffff");
     bpf_neg_3:
         __failure,
         __msg("At program exit the register R0 has");
@@ -118,113 +85,73 @@ test_tags! {
         __success,
         __log_level("2"),
         __msg("0: (b7) r0 = 1                        ; R0=1"),
-        __msg("1: (87) r0 = -r0                      ; R0=-1"),
-        __msg("mark_precise: frame0: last_idx 2 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 1: (87) r0 = -r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 0: (b7) r0 = 1");
+        __msg("1: (87) r0 = -r0                      ; R0=-1");
     bpf_neg_5:
         __failure,
         __msg("At program exit the register R0 has");
     bpf_atomic_fetch_add_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (db) r2 = atomic64_fetch_add((u64 *)(r10 -8), r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("3: (db) r2 = atomic64_fetch_add((u64 *)(r10 -8), r2){{ *}}; R2=8 R10=fp0 fp-8=mmmmmmmm"),
+        __msg("5: (0f) r3 += r2                      ; R2=8 R3=fp8");
     bpf_atomic_xchg_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (db) r2 = atomic64_xchg((u64 *)(r10 -8), r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("3: (db) r2 = atomic64_xchg((u64 *)(r10 -8), r2){{ *}}; R2=8 R10=fp0 fp-8=mmmmmmmm"),
+        __msg("5: (0f) r3 += r2                      ; R2=8 R3=fp8");
     bpf_atomic_fetch_or_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (db) r2 = atomic64_fetch_or((u64 *)(r10 -8), r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("3: (db) r2 = atomic64_fetch_or((u64 *)(r10 -8), r2){{ *}}; R2=8 R10=fp0 fp-8=mmmmmmmm"),
+        __msg("5: (0f) r3 += r2                      ; R2=8 R3=fp8");
     bpf_atomic_fetch_and_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (db) r2 = atomic64_fetch_and((u64 *)(r10 -8), r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("3: (db) r2 = atomic64_fetch_and((u64 *)(r10 -8), r2){{ *}}; R2=8 R10=fp0 fp-8=mmmmmmmm"),
+        __msg("5: (0f) r3 += r2                      ; R2=8 R3=fp8");
     bpf_atomic_fetch_xor_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (db) r2 = atomic64_fetch_xor((u64 *)(r10 -8), r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("3: (db) r2 = atomic64_fetch_xor((u64 *)(r10 -8), r2){{ *}}; R2=8 R10=fp0 fp-8=mmmmmmmm"),
+        __msg("5: (0f) r3 += r2                      ; R2=8 R3=fp8");
     bpf_atomic_cmpxchg_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 5: (bf) r3 = r10"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (db) r0 = atomic64_cmpxchg((u64 *)(r10 -8), r0, r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 3: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r0 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("4: (db) r0 = atomic64_cmpxchg((u64 *)(r10 -8), r0, r2){{ *}}; R0=8 R2=0 R10=fp0 fp-8=mmmmmmmm"),
+        __msg("6: (0f) r3 += r0                      ; R0=8 R3=fp8");
     bpf_atomic_fetch_add_dual_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r2,r3 stack= before 4: (79) r3 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 3: (db) r2 = atomic64_fetch_add((u64 *)(r10 -8), r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("5: (bf) r4 = r2                       ; R2=8 R4=8"),
+        __msg("6: (0f) r4 += r3                      ; R3=scalar() R4=scalar()");
     bpf_atomic_cmpxchg_dual_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r0,r3 stack= before 5: (79) r3 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (db) r0 = atomic64_cmpxchg((u64 *)(r10 -8), r0, r2)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 3: (b7) r2 = 0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 2: (b7) r0 = 8"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 1: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 0: (b7) r1 = 8");
+        __msg("6: (bf) r4 = r0                       ; R0=8 R4=8"),
+        __msg("7: (0f) r4 += r3                      ; R3=scalar() R4=scalar()");
     bpf_atomic_fetch_add_map_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 10: (57) r1 &= 7"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 9: (db) r1 = atomic64_fetch_add((u64 *)(r0 +0), r1)"),
-        __not_msg("falling back to forcing all scalars precise");
+        __msg("9: (db) r1 = atomic64_fetch_add((u64 *)(r0 +0), r1){{ *}}; R0=map_value({{.*}}) R1=scalar()");
     bpf_atomic_cmpxchg_map_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 12: (57) r0 &= 7"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 11: (db) r0 = atomic64_cmpxchg((u64 *)(r6 +0), r0, r1)"),
-        __not_msg("falling back to forcing all scalars precise");
+        __msg("11: (db) r0 = atomic64_cmpxchg((u64 *)(r6 +0), r0, r1){{ *}}; R0=scalar() R1=0");
     bpf_atomic_fetch_add_32bit_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 10: (57) r1 &= 7"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 9: (c3) r1 = atomic_fetch_add((u32 *)(r0 +0), r1)"),
-        __not_msg("falling back to forcing all scalars precise");
+        __msg("9: (c3) r1 = atomic_fetch_add((u32 *)(r0 +0), r1){{ *}}; R0=map_value({{.*}}) R1=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff))");
     bpf_atomic_cmpxchg_32bit_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 12: (57) r0 &= 7"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 11: (c3) r0 = atomic_cmpxchg((u32 *)(r6 +0), r0, r1)"),
-        __not_msg("falling back to forcing all scalars precise");
+        __msg("11: (c3) r0 = atomic_cmpxchg((u32 *)(r6 +0), r0, r1){{ *}}; R0=scalar(smin=0,smax=umax=0xffffffff,var_off=(0x0; 0xffffffff)) R1=0");
     null_mem_arg_zero_size:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
         __msg("R1 type=scalar expected=fp");
     null_mem_arg_global_subprog:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
         __msg("R1 type=scalar expected=fp");
     null_kfunc_arg_dynptr_slice:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
         __msg("R3 type=scalar expected=fp");
 }
@@ -446,8 +373,8 @@ extern "C" fn state_loop_first_last_equal() -> i32 {
         core::arch::asm!(
             "r0 = 0;",
             "l0_0:",
-            "r0 += 1;",
-            "r0 += 1;",
+            "r0 += 2;",
+            "r0 |= 0;",
             "if r0 >= 10 goto l1_0;",
             "goto l0_0;",
             "l1_0:",

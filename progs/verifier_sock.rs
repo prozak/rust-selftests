@@ -20,11 +20,14 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: skb_sk_no_null_check sk_family_non_fullsock_field_1 sk_rx_queue_mapping_no_sign_ext sk_rx_queue_mapping_narrow_load_mask sk_sk_type_fullsock_field_1 sk_no_skb_sk_check_1 no_null_check_on_ret_1 sk_sk_type_fullsock_field_2 sk_family_non_fullsock_field_2 sk_sk_state_narrow_load port_word_load_backward_compatibility sk_dst_port_half_load dst_port_half_load_invalid_1 sk_dst_port_byte_load dst_port_byte_load_invalid dst_port_half_load_invalid_2 dst_ip6_load_2nd_byte sk_sk_type_narrow_load sk_sk_protocol_narrow_load skb_sk_beyond_last_field_1 sk_no_skb_sk_check_2 no_null_check_on_ret_2 skb_sk_tp_snd_cwnd_1 skb_sk_tp_bytes_acked skb_sk_beyond_last_field_2 skb_sk_tp_snd_cwnd_2 bpf_sk_release_skb_sk bpf_sk_fullsock_skb_sk bpf_tcp_sock_skb_sk sk_null_0_value_null sk_1_1_value_1 stack_value_1_stack_value map_lookup_elem_smap_key xskmap_key_xs_queue_id map_lookup_elem_sockmap_key map_lookup_elem_sockhash_key field_bpf_sk_release_sk_1 field_bpf_sk_release_sk_2 ctx_reuseport_array_key_flags reuseport_ctx_sockmap_key_flags reuseport_ctx_sockhash_key_flags of_bpf_skc_to_helpers post_bind4_read_src_ip6 post_bind4_read_mark post_bind6_read_src_ip4 sock_create_read_src_port skb_pull_data2 skb_pull_data1 invalidate_pkt_pointers_from_global_func xdp_pull_data2 xdp_pull_data1 invalidate_xdp_pkt_pointers_from_global_func invalidate_xdp_pkt_pointers tail_call static_tail_call invalidate_pkt_pointers_by_global_tail_call invalidate_pkt_pointers_by_static_tail_call invalidate_pkt_pointers_by_tail_call
+// BPF_PROGRAM_ORDER: skb_sk_no_null_check sk_family_non_fullsock_field_1 sk_rx_queue_mapping_no_sign_ext sk_rx_queue_mapping_narrow_load_mask sk_sk_type_fullsock_field_1 sk_no_skb_sk_check_1 no_null_check_on_ret_1 sk_sk_type_fullsock_field_2 sk_family_non_fullsock_field_2 sk_sk_state_narrow_load port_word_load_backward_compatibility sk_dst_port_half_load dst_port_half_load_invalid_1 sk_dst_port_byte_load dst_port_byte_load_invalid dst_port_half_load_invalid_2 dst_ip6_load_2nd_byte sk_sk_type_narrow_load sk_sk_protocol_narrow_load skb_sk_beyond_last_field_1 sk_no_skb_sk_check_2 no_null_check_on_ret_2 skb_sk_tp_snd_cwnd_1 skb_sk_tp_bytes_acked skb_sk_beyond_last_field_2 skb_sk_tp_bytes_received_narrow skb_sk_tp_bytes_acked_narrow skb_sk_tp_snd_cwnd_2 bpf_sk_release_skb_sk bpf_sk_fullsock_skb_sk bpf_tcp_sock_skb_sk sk_null_0_value_null sk_1_1_value_1 stack_value_1_stack_value map_lookup_elem_smap_key xskmap_key_xs_queue_id map_lookup_elem_sockmap_key map_lookup_elem_sockhash_key field_bpf_sk_release_sk_1 field_bpf_sk_release_sk_2 ctx_reuseport_array_key_flags reuseport_ctx_sockmap_key_flags reuseport_ctx_sockhash_key_flags of_bpf_skc_to_helpers post_bind4_read_src_ip6 post_bind4_read_mark post_bind6_read_src_ip4 sock_create_read_src_port skb_pull_data2 skb_pull_data1 invalidate_pkt_pointers_from_global_func xdp_pull_data2 xdp_pull_data1 invalidate_xdp_pkt_pointers_from_global_func invalidate_xdp_pkt_pointers tail_call static_tail_call invalidate_pkt_pointers_by_global_tail_call invalidate_pkt_pointers_by_static_tail_call invalidate_pkt_pointers_by_tail_call
 
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -155,6 +158,16 @@ test_tags! {
         __failure,
         __msg("invalid tcp_sock access"),
         __failure_unpriv;
+    skb_sk_tp_bytes_received_narrow:
+        __description("bpf_tcp_sock(skb->sk): narrow load of tp->bytes_received"),
+        __failure,
+        __msg("invalid tcp_sock access"),
+        __failure_unpriv;
+    skb_sk_tp_bytes_acked_narrow:
+        __description("bpf_tcp_sock(skb->sk): narrow load of tp->bytes_acked"),
+        __failure,
+        __msg("invalid tcp_sock access"),
+        __failure_unpriv;
     skb_sk_tp_snd_cwnd_2:
         __description("bpf_tcp_sock(bpf_sk_fullsock(skb->sk)): tp->snd_cwnd"),
         __success,
@@ -195,11 +208,11 @@ test_tags! {
     map_lookup_elem_sockmap_key:
         __description("bpf_map_lookup_elem(sockmap, &key)"),
         __failure,
-        __msg("Unreleased reference id=2 alloc_insn=6");
+        __msg("Unreleased reference id={{[0-9]+}} alloc_insn=6");
     map_lookup_elem_sockhash_key:
         __description("bpf_map_lookup_elem(sockhash, &key)"),
         __failure,
-        __msg("Unreleased reference id=2 alloc_insn=6");
+        __msg("Unreleased reference id={{[0-9]+}} alloc_insn=6");
     field_bpf_sk_release_sk_1:
         __description("bpf_map_lookup_elem(sockmap, &key); sk->type [fullsock field]; bpf_sk_release(sk)"),
         __success;
@@ -967,8 +980,8 @@ extern "C" fn skb_sk_beyond_last_field_2() {
 #[link_section = "cgroup/skb"]
 #[no_mangle]
 #[inline(never)]
-// BPF_NAKED: skb_sk_tp_snd_cwnd_2
-extern "C" fn skb_sk_tp_snd_cwnd_2() {
+// BPF_NAKED: skb_sk_tp_bytes_received_narrow
+extern "C" fn skb_sk_tp_bytes_received_narrow() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
@@ -976,15 +989,63 @@ extern "C" fn skb_sk_tp_snd_cwnd_2() {
             "r0 = 0;",
             "exit;",
             "l0_22:",
-            "call 95;",
+            "call 96;",
             "if r0 != 0 goto l1_22;",
             "exit;",
             "l1_22:",
+            "r0 = *(u32*)(r0 + 84);",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "cgroup/skb"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: skb_sk_tp_bytes_acked_narrow
+extern "C" fn skb_sk_tp_bytes_acked_narrow() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64*)(r1 + 168);",
+            "if r1 != 0 goto l0_23;",
+            "r0 = 0;",
+            "exit;",
+            "l0_23:",
+            "call 96;",
+            "if r0 != 0 goto l1_23;",
+            "exit;",
+            "l1_23:",
+            "r0 = *(u32*)(r0 + 92);",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "cgroup/skb"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: skb_sk_tp_snd_cwnd_2
+extern "C" fn skb_sk_tp_snd_cwnd_2() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64*)(r1 + 168);",
+            "if r1 != 0 goto l0_24;",
+            "r0 = 0;",
+            "exit;",
+            "l0_24:",
+            "call 95;",
+            "if r0 != 0 goto l1_24;",
+            "exit;",
+            "l1_24:",
             "r1 = r0;",
             "call 96;",
-            "if r0 != 0 goto l2_22;",
+            "if r0 != 0 goto l2_24;",
             "exit;",
-            "l2_22:",
+            "l2_24:",
             "r0 = *(u32*)(r0 + 0);",
             "r0 = 0;",
             "exit;",
@@ -1001,9 +1062,9 @@ extern "C" fn bpf_sk_release_skb_sk() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 == 0 goto l0_23;",
+            "if r1 == 0 goto l0_25;",
             "call 86;",
-            "l0_23:",
+            "l0_25:",
             "r0 = 0;",
             "exit;",
             options(nostack)
@@ -1019,14 +1080,14 @@ extern "C" fn bpf_sk_fullsock_skb_sk() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 != 0 goto l0_24;",
+            "if r1 != 0 goto l0_26;",
             "r0 = 0;",
             "exit;",
-            "l0_24:",
+            "l0_26:",
             "call 95;",
-            "if r0 != 0 goto l1_24;",
+            "if r0 != 0 goto l1_26;",
             "exit;",
-            "l1_24:",
+            "l1_26:",
             "r1 = r0;",
             "call 86;",
             "r0 = 1;",
@@ -1044,14 +1105,14 @@ extern "C" fn bpf_tcp_sock_skb_sk() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 != 0 goto l0_25;",
+            "if r1 != 0 goto l0_27;",
             "r0 = 0;",
             "exit;",
-            "l0_25:",
+            "l0_27:",
             "call 96;",
-            "if r0 != 0 goto l1_25;",
+            "if r0 != 0 goto l1_27;",
             "exit;",
-            "l1_25:",
+            "l1_27:",
             "r1 = r0;",
             "call 86;",
             "r0 = 1;",
@@ -1069,15 +1130,15 @@ extern "C" fn sk_null_0_value_null() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 != 0 goto l0_26;",
+            "if r1 != 0 goto l0_28;",
             "r0 = 0;",
             "exit;",
-            "l0_26:",
+            "l0_28:",
             "call 95;",
-            "if r0 != 0 goto l1_26;",
+            "if r0 != 0 goto l1_28;",
             "r0 = 0;",
             "exit;",
-            "l1_26:",
+            "l1_28:",
             "r4 = 0;",
             "r3 = 0;",
             "r2 = r0;",
@@ -1099,15 +1160,15 @@ extern "C" fn sk_1_1_value_1() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 != 0 goto l0_27;",
+            "if r1 != 0 goto l0_29;",
             "r0 = 0;",
             "exit;",
-            "l0_27:",
+            "l0_29:",
             "call 95;",
-            "if r0 != 0 goto l1_27;",
+            "if r0 != 0 goto l1_29;",
             "r0 = 0;",
             "exit;",
-            "l1_27:",
+            "l1_29:",
             "r4 = 1;",
             "r3 = 1;",
             "r2 = r0;",
@@ -1131,15 +1192,15 @@ extern "C" fn stack_value_1_stack_value() {
             "r2 = 0;",
             "*(u64*)(r10 - 8) = r2;",
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 != 0 goto l0_28;",
+            "if r1 != 0 goto l0_30;",
             "r0 = 0;",
             "exit;",
-            "l0_28:",
+            "l0_30:",
             "call 95;",
-            "if r0 != 0 goto l1_28;",
+            "if r0 != 0 goto l1_30;",
             "r0 = 0;",
             "exit;",
-            "l1_28:",
+            "l1_30:",
             "r4 = 1;",
             "r3 = r10;",
             "r3 += -8;",
@@ -1188,9 +1249,9 @@ extern "C" fn xskmap_key_xs_queue_id() {
             "r2 += -8;",
             "r1 = {map_xskmap} ll;",
             "call 1;",
-            "if r0 != 0 goto l0_29;",
+            "if r0 != 0 goto l0_31;",
             "exit;",
-            "l0_29:",
+            "l0_31:",
             "r0 = *(u32*)(r0 + 0);",
             "r0 = 0;",
             "exit;",
@@ -1255,9 +1316,9 @@ extern "C" fn field_bpf_sk_release_sk_1() {
             "r2 += -4;",
             "r1 = {map_sockmap} ll;",
             "call 1;",
-            "if r0 != 0 goto l0_30;",
+            "if r0 != 0 goto l0_32;",
             "exit;",
-            "l0_30:",
+            "l0_32:",
             "r1 = r0;",
             "r0 = *(u32*)(r0 + 8);",
             "call 86;",
@@ -1281,9 +1342,9 @@ extern "C" fn field_bpf_sk_release_sk_2() {
             "r2 += -4;",
             "r1 = {map_sockhash} ll;",
             "call 1;",
-            "if r0 != 0 goto l0_31;",
+            "if r0 != 0 goto l0_33;",
             "exit;",
-            "l0_31:",
+            "l0_33:",
             "r1 = r0;",
             "r0 = *(u32*)(r0 + 8);",
             "call 86;",
@@ -1365,20 +1426,20 @@ extern "C" fn of_bpf_skc_to_helpers() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64*)(r1 + 168);",
-            "if r1 != 0 goto l0_32;",
+            "if r1 != 0 goto l0_34;",
             "r0 = 0;",
             "exit;",
-            "l0_32:",
+            "l0_34:",
             "r6 = r1;",
             "call 137;",
             "r7 = r0;",
             "r1 = r6;",
             "call 139;",
             "r8 = r0;",
-            "if r8 != 0 goto l1_32;",
+            "if r8 != 0 goto l1_34;",
             "r0 = 0;",
             "exit;",
-            "l1_32:",
+            "l1_34:",
             "r0 = *(u8*)(r7 + 0);",
             "exit;",
             options(nostack)

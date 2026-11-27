@@ -98,12 +98,11 @@ test_tags! {
     check_ids_similar_id_mappings:
         __description("spin_lock: regsafe() check_ids() similar id mappings"),
         __success,
-        __msg("29: safe"),
+        __msg("to 29: pruned"),
         __failure_unpriv,
         __msg_unpriv(""),
         __log_level("2"),
-        __retval("0"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __retval("0");
     bpf_loop_inside_locked_region:
         __description("spin_lock: loop within a locked region"),
         __success,

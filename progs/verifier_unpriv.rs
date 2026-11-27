@@ -19,9 +19,12 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: dummy_prog_42_socket dummy_prog_24_socket dummy_prog_loop1_socket pseudo_btf_id_log_masks_address pseudo_func_callback unpriv_pseudo_func_policy unpriv_return_pointer unpriv_add_const_to_pointer unpriv_add_pointer_to_pointer unpriv_neg_pointer unpriv_cmp_pointer_with_const unpriv_cmp_pointer_with_pointer check_that_printk_is_disallowed pass_pointer_to_helper_function on_stack_to_helper_function mangle_pointer_on_stack_1 mangle_pointer_on_stack_2 from_stack_in_small_chunks unpriv_write_pointer_into_ctx unpriv_spill_fill_of_ctx spill_fill_of_ctx_2 spill_fill_of_ctx_3 spill_fill_of_ctx_4 fill_of_different_pointers_stx fill_of_different_pointers_st pointers_stx_ctx_and_sock different_pointers_stx_leak_sock stx_sock_and_ctx_read stx_sock_and_ctx_write pointer_into_map_elem_value alu32_mov_u32_const unpriv_partial_copy_of_pointer pass_pointer_to_tail_call cmp_map_pointer_with_zero cmp_map_pointer_with_const unpriv_write_into_frame_pointer unpriv_spill_fill_frame_pointer unpriv_cmp_of_frame_pointer unpriv_adding_of_fp_reg unpriv_adding_of_fp_imm unpriv_cmp_of_stack_pointer unpriv_spec_v1_type_confusion unpriv_ldimm64_spectre_v4 unpriv_spectre_v1_and_v4 unpriv_spectre_v1_and_v4_simple unpriv_ldimm64_spectre_v1_and_v4_simple unpriv_dead_helper_stack_write_nospec_result stack_write_nospec_slot_index nospec_global_func nospec_call_subprog nospec_backward_call
+// BPF_PROGRAM_ORDER: dummy_prog_42_socket dummy_prog_24_socket dummy_prog_loop1_socket pseudo_btf_id_log_masks_address pseudo_func_callback unpriv_pseudo_func_policy unpriv_return_pointer unpriv_add_const_to_pointer unpriv_add_pointer_to_pointer unpriv_neg_pointer unpriv_cmp_pointer_with_const unpriv_cmp_pointer_with_pointer check_that_printk_is_disallowed pass_pointer_to_helper_function on_stack_to_helper_function mangle_pointer_on_stack_1 mangle_pointer_on_stack_2 from_stack_in_small_chunks unpriv_write_pointer_into_ctx unpriv_spill_fill_of_ctx spill_fill_of_ctx_2 spill_fill_of_ctx_3 spill_fill_of_ctx_4 fill_of_different_pointers_stx fill_of_different_pointers_st pointers_stx_ctx_and_sock different_pointers_stx_leak_sock stx_sock_and_ctx_read stx_sock_and_ctx_write pointer_into_map_elem_value alu32_mov_u32_const unpriv_partial_copy_of_pointer pass_pointer_to_tail_call cmp_map_pointer_with_zero cmp_map_pointer_with_const unpriv_write_into_frame_pointer unpriv_spill_fill_frame_pointer unpriv_cmp_of_frame_pointer unpriv_adding_of_fp_reg unpriv_adding_of_fp_imm unpriv_cmp_of_stack_pointer unpriv_spec_v1_type_confusion unpriv_ldimm64_spectre_v4 unpriv_spectre_v1_and_v4 unpriv_spectre_v1_and_v4_simple unpriv_ldimm64_spectre_v1_and_v4_simple unpriv_dead_helper_stack_write_nospec_result stack_write_nospec_slot_index nospec_global_func nospec_call_subprog nospec_backward_call nospec_jump_becomes_nop
 
 // BTF_KSYM: bpf_prog_active
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -64,9 +67,10 @@ test_tags! {
         __retval("0");
     unpriv_add_pointer_to_pointer:
         __description("unpriv: add pointer to pointer"),
-        __failure,
-        __msg("R1 pointer += pointer"),
-        __failure_unpriv;
+        __success,
+        __failure_unpriv,
+        __msg_unpriv("R1 pointer += pointer"),
+        __retval("0");
     unpriv_neg_pointer:
         __description("unpriv: neg pointer"),
         __success,
@@ -114,9 +118,9 @@ test_tags! {
         __retval("0");
     from_stack_in_small_chunks:
         __description("unpriv: read pointer from stack in small chunks"),
-        __failure,
-        __msg("invalid size"),
-        __failure_unpriv;
+        __success,
+        __failure_unpriv,
+        __msg_unpriv("invalid size");
     unpriv_write_pointer_into_ctx:
         __description("unpriv: write pointer into ctx"),
         __failure,
@@ -177,7 +181,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if r0 == 0x0 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("exit");
     unpriv_partial_copy_of_pointer:
         __description("unpriv: partial copy of pointer"),
@@ -312,6 +316,17 @@ test_tags! {
         __success_unpriv,
         __caps_unpriv("39"),
         __retval("1");
+    nospec_jump_becomes_nop:
+        __description("unpriv: nospec on a jump that becomes a nop"),
+        __success,
+        __success_unpriv,
+        __caps_unpriv("39"),
+        __retval("0"),
+        __xlated_unpriv("r1 = 0"),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("goto pc+0"),
+        __xlated_unpriv("r0 = 0"),
+        __xlated_unpriv("exit");
 }
 
 #[allow(non_camel_case_types)]
@@ -718,8 +733,8 @@ extern "C" fn fill_of_different_pointers_stx() {
             "r2 = r10;",
             "r2 += -16;",
             "*(u64*)(r6 + 0) = r2;",
+            "goto l1_2;",
             "l0_2:",
-            "if r1 != 0 goto l1_2;",
             "*(u64*)(r6 + 0) = r1;",
             "l1_2:",
             "r1 = *(u64*)(r6 + 0);",
@@ -744,8 +759,8 @@ extern "C" fn fill_of_different_pointers_st() {
             "r2 = r10;",
             "r2 += -16;",
             "*(u64*)(r6 + 0) = r2;",
+            "goto l1_3;",
             "l0_3:",
-            "if r1 != 0 goto l1_3;",
             "*(u64*)(r6 + 0) = r1;",
             "l1_3:",
             "r1 = *(u64*)(r6 + 0);",
@@ -782,10 +797,10 @@ extern "C" fn pointers_stx_ctx_and_sock() {
             "r6 = r10;",
             "r6 += -8;",
             "r1 = r8;",
-            "if r1 == 0 goto l0_4;",
+            "if r1 != 0 goto l0_4;",
             "*(u64*)(r6 + 0) = r2;",
+            "goto l1_4;",
             "l0_4:",
-            "if r1 != 0 goto l1_4;",
             "*(u64*)(r6 + 0) = r1;",
             "l1_4:",
             "r1 = *(u64*)(r6 + 0);",
@@ -826,10 +841,10 @@ extern "C" fn different_pointers_stx_leak_sock() {
             "r6 = r10;",
             "r6 += -8;",
             "r1 = r8;",
-            "if r1 == 0 goto l0_5;",
+            "if r1 != 0 goto l0_5;",
             "*(u64*)(r6 + 0) = r2;",
+            "goto l1_5;",
             "l0_5:",
-            "if r1 != 0 goto l1_5;",
             "*(u64*)(r6 + 0) = r1;",
             "l1_5:",
             "r1 = *(u64*)(r6 + 0);",
@@ -868,8 +883,8 @@ extern "C" fn stx_sock_and_ctx_read() {
             "r1 = r8;",
             "if r1 == 0 goto l0_6;",
             "*(u64*)(r6 + 0) = r1;",
+            "goto l1_6;",
             "l0_6:",
-            "if r1 != 0 goto l1_6;",
             "*(u64*)(r6 + 0) = r2;",
             "l1_6:",
             "r1 = *(u64*)(r6 + 0);",
@@ -911,8 +926,8 @@ extern "C" fn stx_sock_and_ctx_write() {
             "r1 = r8;",
             "if r1 == 0 goto l0_7;",
             "*(u64*)(r6 + 0) = r1;",
+            "goto l1_7;",
             "l0_7:",
-            "if r1 != 0 goto l1_7;",
             "*(u64*)(r6 + 0) = r2;",
             "l1_7:",
             "r1 = *(u64*)(r6 + 0);",
@@ -1379,6 +1394,29 @@ extern "C" fn nospec_backward_call() {
             "exit;",
             nospec_global_func = sym nospec_global_func,
             nospec_call_subprog = sym nospec_call_subprog,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: nospec_jump_becomes_nop
+extern "C" fn nospec_jump_becomes_nop() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r0 &= 0xff;",
+            "r1 = 0;",
+            "if r0 < 0x100 goto l0_20;",
+            "r1 = r10;",
+            "l0_20:",
+            "if r1 == 0 goto l1_20;",
+            "r0 = 1;",
+            "l1_20:",
+            "r0 = 0;",
+            "exit;",
             options(nostack)
         );
     }

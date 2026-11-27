@@ -19,7 +19,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: check_valid_spill_fill valid_spill_fill_skb_mark spill_fill_ptr_to_mem with_invalid_reg_offset_0 check_corrupted_spill_fill check_corrupted_spill_fill_lsb check_corrupted_spill_fill_msb scalar_offset_to_skb_data_1 uninit_u32_from_the_stack u16_offset_to_skb_data u64_offset_to_skb_data _6_offset_to_skb_data addr_offset_to_skb_data scalar_offset_to_skb_data_2 and_then_at_fp_8 spill_32bit_of_64bit_fail spill_16bit_of_32bit_fail spill_subregs_preserve_stack_zero partial_stack_load_preserves_zeros partial_stack_load_preserves_partial_zeros stack_load_preserves_mixed_zero_and_zero_spill stack_load_preserves_const_precision stack_load_preserves_const_precision_subreg spill_32bit_range_track spill_64bit_of_64bit_ok spill_32bit_of_32bit_ok spill_16bit_of_16bit_ok spill_8bit_of_8bit_ok spill_unbounded fill_32bit_after_spill_64bit fill_32bit_after_spill_64bit_preserve_id fill_32bit_after_spill_64bit_clear_id old_imprecise_scalar_vs_cur_stack_misc old_precise_scalar_vs_cur_stack_misc old_stack_misc_vs_cur_scalar old_stack_misc_vs_cur_ctx_ptr stack_noperfmon_reject_invalid_read stack_noperfmon_spill_32bit_onto_64bit_slot old_imprecise_scalar32_vs_cur_stack_misc stack_noperfmon_reject_atomic_on_narrow_spill stack_noperfmon_reject_helper_read_of_narrow_spill var_off_write_over_scalar_spill partial_fill_from_cleaned_pointer_spill imprecise_scalar_spill_half_dead spill_fill_ptr_to_tp_buffer spill_fill_dynptr_subprog spill_fill_const_ptr_to_dynptr
+// BPF_PROGRAM_ORDER: check_valid_spill_fill valid_spill_fill_skb_mark spill_fill_ptr_to_mem with_invalid_reg_offset_0 check_corrupted_spill_fill check_corrupted_spill_fill_lsb check_corrupted_spill_fill_msb spill_32bit_of_pointer spill_32bit_of_pointer_twice spill_32bit_of_pointer_over_spill scalar_offset_to_skb_data_1 uninit_u32_from_the_stack u16_offset_to_skb_data u64_offset_to_skb_data _6_offset_to_skb_data addr_offset_to_skb_data scalar_offset_to_skb_data_2 and_then_at_fp_8 spill_32bit_of_64bit_fail spill_16bit_of_32bit_fail spill_subregs_preserve_stack_zero partial_stack_load_preserves_zeros partial_stack_load_preserves_partial_zeros stack_load_preserves_mixed_zero_and_zero_spill stack_load_preserves_const_precision stack_load_preserves_const_precision_subreg spill_32bit_range_track spill_64bit_of_64bit_ok spill_32bit_of_32bit_ok spill_16bit_of_16bit_ok spill_8bit_of_8bit_ok spill_unbounded fill_32bit_after_spill_64bit fill_32bit_after_spill_64bit_preserve_id fill_32bit_after_spill_64bit_clear_id old_imprecise_scalar_vs_cur_stack_misc old_precise_scalar_vs_cur_stack_misc old_stack_misc_vs_cur_scalar old_stack_misc_vs_cur_ctx_ptr stack_noperfmon_reject_invalid_read stack_noperfmon_spill_32bit_onto_64bit_slot old_imprecise_scalar32_vs_cur_stack_misc stack_noperfmon_reject_atomic_on_narrow_spill stack_noperfmon_reject_helper_read_of_narrow_spill var_off_write_over_scalar_spill partial_fill_from_cleaned_pointer_spill imprecise_scalar_spill_half_dead first_half_of_spill_second_half_dead spill_of_64_bits_vs_spill_of_32_bits fill_32_bits_spill_16_bits fill_32_bits_spill_16_bits_bad spill_fill_ptr_to_tp_buffer spill_fill_dynptr_subprog spill_fill_const_ptr_to_dynptr
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 #[allow(unused_imports)]
@@ -65,6 +65,24 @@ test_tags! {
         __failure_unpriv,
         __msg_unpriv("attempt to corrupt spilled"),
         __retval("0xbadcafe");
+    spill_32bit_of_pointer:
+        __description("32-bit spill of a pointer"),
+        __success,
+        __failure_unpriv,
+        __msg_unpriv("invalid size of register spill"),
+        __retval("0");
+    spill_32bit_of_pointer_twice:
+        __description("32-bit spills of both halves of a pointer"),
+        __failure,
+        __msg("R0 invalid mem access 'scalar'"),
+        __failure_unpriv,
+        __msg_unpriv("invalid size of register spill");
+    spill_32bit_of_pointer_over_spill:
+        __description("32-bit spill of a pointer over its 64-bit spill"),
+        __failure,
+        __msg("R0 invalid mem access 'scalar'"),
+        __failure_unpriv,
+        __msg_unpriv("attempt to corrupt spilled");
     scalar_offset_to_skb_data_1:
         __description("Spill and refill a u32 const scalar.  Offset to skb->data"),
         __success,
@@ -82,7 +100,7 @@ test_tags! {
     u64_offset_to_skb_data:
         __description("Spill u32 const scalars.  Refill as u64.  Offset to skb->data"),
         __failure,
-        __msg("math between pkt pointer and register with unbounded min value is not allowed");
+        __msg("makes pkt pointer be out of bounds");
     _6_offset_to_skb_data:
         __description("Spill a u32 const scalar.  Refill as u16 from MSB.  Offset to skb->data"),
         __failure,
@@ -102,7 +120,7 @@ test_tags! {
     spill_32bit_of_64bit_fail:
         __description("32-bit spill of 64-bit reg should clear ID"),
         __failure,
-        __msg("math between ctx pointer and 4294967295 is not allowed");
+        __msg("variable ctx access var_off=(0x0; 0xffffffff) disallowed");
     spill_16bit_of_32bit_fail:
         __description("16-bit spill of 32-bit reg should clear ID"),
         __failure,
@@ -120,95 +138,35 @@ test_tags! {
         __msg("4: (7b) *(u64 *)(r10 -16) = r0        ; R0=0 R10=fp0 fp-16=0"),
         __msg("6: (71) r2 = *(u8 *)(r10 -1)          ; R2=0 R10=fp0 fp-8=0"),
         __msg("10: (71) r2 = *(u8 *)(r10 -9)         ; R2=0 R10=fp0 fp-16=0"),
-        __msg("11: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: last_idx 11 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 10: (71) r2 = *(u8 *)(r10 -9)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 9: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 8: (73) *(u8 *)(r1 +0) = r2"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 7: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 6: (71) r2 = *(u8 *)(r10 -1)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 5: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 4: (7b) *(u64 *)(r10 -16) = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 3: (b7) r0 = 0");
+        __msg("11: (0f) r1 += r2");
     partial_stack_load_preserves_partial_zeros:
         __log_level("2"),
         __success,
         __msg("2: (62) *(u32 *)(r10 -4) = 0          ; R10=fp0 fp-8=0000????"),
         __msg("4: (71) r2 = *(u8 *)(r10 -1)          ; R2=0 R10=fp0 fp-8=0000????"),
-        __msg("5: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: last_idx 5 first_idx 0 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 4: (71) r2 = *(u8 *)(r10 -1)");
+        __msg("5: (0f) r1 += r2");
     stack_load_preserves_mixed_zero_and_zero_spill:
         __log_level("2"),
         __success,
-        __msg("mark_precise: frame0: regs= stack=-8"),
         __msg("R2=0");
     stack_load_preserves_const_precision:
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __success,
         __msg("3: (7a) *(u64 *)(r10 -8) = 1          ; R10=fp0 fp-8=1"),
         __msg("5: (7b) *(u64 *)(r10 -16) = r0        ; R0=1 R10=fp0 fp-16=1"),
         __msg("8: (79) r2 = *(u64 *)(r10 -8)         ; R2=1 R10=fp0 fp-8=1"),
-        __msg("9: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 7 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 8: (79) r2 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 7: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: parent state regs= stack=-8:  R6=map_value(map=.data.two_byte_,ks=4,vs=2) R10=fp0 fp-8=P1 fp-16=1"),
-        __msg("mark_precise: frame0: last_idx 6 first_idx 3 subseq_idx 7"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 6: (05) goto pc+0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 5: (7b) *(u64 *)(r10 -16) = r0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 4: (b7) r0 = 1"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 3: (7a) *(u64 *)(r10 -8) = 1"),
-        __msg("10: R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1"),
+        __msg("9: (0f) r1 += r2                      ; R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1"),
         __msg("12: (79) r2 = *(u64 *)(r10 -16)       ; R2=1 R10=fp0 fp-16=1"),
-        __msg("13: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: last_idx 13 first_idx 7 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 12: (79) r2 = *(u64 *)(r10 -16)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 11: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 10: (73) *(u8 *)(r1 +0) = r2"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 9: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 8: (79) r2 = *(u64 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 7: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: parent state regs= stack=-16:  R6=map_value(map=.data.two_byte_,ks=4,vs=2) R10=fp0 fp-8=P1 fp-16=P1"),
-        __msg("mark_precise: frame0: last_idx 6 first_idx 3 subseq_idx 7"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 6: (05) goto pc+0"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 5: (7b) *(u64 *)(r10 -16) = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (b7) r0 = 1"),
-        __msg("14: R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1");
+        __msg("13: (0f) r1 += r2                     ; R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1");
     stack_load_preserves_const_precision_subreg:
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __success,
         __msg("3: (62) *(u32 *)(r10 -8) = 1          ; R10=fp0 fp-8=????1"),
         __msg("5: (63) *(u32 *)(r10 -16) = r0        ; R0=1 R10=fp0 fp-16=????1"),
         __msg("8: (61) r2 = *(u32 *)(r10 -8)         ; R2=1 R10=fp0 fp-8=????1"),
-        __msg("9: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: last_idx 9 first_idx 7 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 8: (61) r2 = *(u32 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 7: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: parent state regs= stack=-8:  R6=map_value(map=.data.two_byte_,ks=4,vs=2) R10=fp0 fp-8=????P1 fp-16=????1"),
-        __msg("mark_precise: frame0: last_idx 6 first_idx 3 subseq_idx 7"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 6: (05) goto pc+0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 5: (63) *(u32 *)(r10 -16) = r0"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 4: (b7) r0 = 1"),
-        __msg("mark_precise: frame0: regs= stack=-8 before 3: (62) *(u32 *)(r10 -8) = 1"),
-        __msg("10: R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1"),
+        __msg("9: (0f) r1 += r2                      ; R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1"),
         __msg("12: (61) r2 = *(u32 *)(r10 -16)       ; R2=1 R10=fp0 fp-16=????1"),
-        __msg("13: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: last_idx 13 first_idx 7 subseq_idx -1"),
-        __msg("mark_precise: frame0: regs=r2 stack= before 12: (61) r2 = *(u32 *)(r10 -16)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 11: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 10: (73) *(u8 *)(r1 +0) = r2"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 9: (0f) r1 += r2"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 8: (61) r2 = *(u32 *)(r10 -8)"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 7: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: parent state regs= stack=-16:  R6=map_value(map=.data.two_byte_,ks=4,vs=2) R10=fp0 fp-8=????P1 fp-16=????P1"),
-        __msg("mark_precise: frame0: last_idx 6 first_idx 3 subseq_idx 7"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 6: (05) goto pc+0"),
-        __msg("mark_precise: frame0: regs= stack=-16 before 5: (63) *(u32 *)(r10 -16) = r0"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 4: (b7) r0 = 1"),
-        __msg("14: R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1");
+        __msg("13: (0f) r1 += r2                     ; R1=map_value(map=.data.two_byte_,ks=4,vs=2,imm=1) R2=1");
     spill_32bit_range_track:
         __description("32-bit spilled reg range should be tracked"),
         __success,
@@ -244,42 +202,34 @@ test_tags! {
     fill_32bit_after_spill_64bit_clear_id:
         __description("32-bit fill after 64-bit spill should clear ID"),
         __failure,
-        __msg("math between ctx pointer and 4294967295 is not allowed");
+        __msg("variable ctx access var_off=(0x0; 0xffffffff) disallowed");
     old_imprecise_scalar_vs_cur_stack_misc:
         __success,
         __log_level("2"),
+        __msg("8: R0=scalar() R10=fp0 fp-8=mm??mm??"),
         __msg("8: (79) r1 = *(u64 *)(r10 -8)"),
-        __msg("8: safe"),
-        __msg("processed 11 insns"),
+        __msg("processed 10 insns"),
         __failure_unpriv,
         __msg_unpriv("8: (79) r1 = *(u64 *)(r10 -8)"),
-        __msg_unpriv("9: (95) exit"),
-        __msg_unpriv("8: (79) r1 = *(u64 *)(r10 -8)"),
-        __msg_unpriv("invalid read from stack off -8+2 size 8"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg_unpriv("invalid read from stack off -8+0 size 8");
     old_precise_scalar_vs_cur_stack_misc:
         __success,
         __log_level("2"),
-        __msg("if r1 == 0x2a goto pc+0"),
-        __msg("if r1 == 0x2a goto pc+0"),
-        __msg("processed 15 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("8: (79) r1 = *(u64 *)(r10 -8)         ; R1=scalar() R10=fp0 fp-8=mmmmmmmm"),
+        __msg("9: (15) if r1 == 0x2a goto pc+0       ; R1=scalar()"),
+        __msg("processed 12 insns");
     old_stack_misc_vs_cur_scalar:
         __success,
         __log_level("2"),
+        __msg("from 4 to 8: pruned"),
         __msg("8: (79) r0 = *(u64 *)(r10 -8)"),
-        __msg("8: safe"),
-        __msg("processed 11 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("processed 10 insns");
     old_stack_misc_vs_cur_ctx_ptr:
         __success,
         __log_level("2"),
-        __msg("8: (79) r1 = *(u64 *)(r10 -8)"),
-        __msg("9: (95) exit"),
-        __msg("from 2 to 7"),
-        __msg("8: safe"),
-        __msg("processed 11 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("8: (79) r1 = *(u64 *)(r10 -8)         ; R1=scalar()"),
+        __msg("8: (79) r1 = *(u64 *)(r10 -8)         ; R1=ctx()"),
+        __msg("processed 12 insns");
     stack_noperfmon_reject_invalid_read:
         __description("stack_noperfmon: reject read of invalid slots"),
         __success,
@@ -296,10 +246,9 @@ test_tags! {
     old_imprecise_scalar32_vs_cur_stack_misc:
         __success,
         __log_level("2"),
+        __msg("from 5 to 8: pruned"),
         __msg("8: (79) r1 = *(u64 *)(r10 -8)"),
-        __msg("8: safe"),
-        __msg("processed 11 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("processed 11 insns");
     stack_noperfmon_reject_atomic_on_narrow_spill:
         __description("stack_noperfmon: reject non-fetch atomic on narrow spill"),
         __success,
@@ -316,16 +265,27 @@ test_tags! {
         __success;
     partial_fill_from_cleaned_pointer_spill:
         __description("partial fill from cleaned pointer spill"),
-        __failure,
+        __success,
+        __caps_unpriv("39"),
+        __failure_unpriv,
         __log_level("2"),
-        __msg("1: (05) goto pc+0"),
-        __msg("2: (61) r0 = *(u32 *)(r10 -4)"),
-        __msg("invalid size of register fill"),
+        __msg_unpriv("1: (05) goto pc+0"),
+        __msg_unpriv("2: (61) r0 = *(u32 *)(r10 -4)"),
+        __msg_unpriv("invalid size of register fill"),
         __flag("BPF_F_TEST_STATE_FREQ");
     imprecise_scalar_spill_half_dead:
         __failure,
         __msg("access may be outside object bounds"),
         __flag("BPF_F_TEST_STATE_FREQ");
+    first_half_of_spill_second_half_dead:
+        __success;
+    spill_of_64_bits_vs_spill_of_32_bits:
+        __success;
+    fill_32_bits_spill_16_bits:
+        __success;
+    fill_32_bits_spill_16_bits_bad:
+        __failure,
+        __msg("div by zero");
     spill_fill_ptr_to_tp_buffer:
         __success;
     spill_fill_const_ptr_to_dynptr:
@@ -350,14 +310,17 @@ bpf_map! {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut dptr_mem_buf: [i8; 16] = [0; 16];
 
 #[link_section = ".data.single_byte_buf"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut single_byte_buf: [i8; 1] = [0];
 
 #[link_section = ".data.two_byte_buf"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut two_byte_buf: [i8; 2] = [0, 0];
 
 #[link_section = "socket"]
@@ -500,6 +463,57 @@ extern "C" fn check_corrupted_spill_fill_msb() {
             "r0 = 0x12345678;",
             "*(u32*)(r10 - 4) = r0;",
             "r0 = *(u64*)(r10 - 8);",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: spill_32bit_of_pointer
+extern "C" fn spill_32bit_of_pointer() {
+    unsafe {
+        core::arch::asm!(
+            "*(u32*)(r10 - 8) = r1;",
+            "r0 = *(u32*)(r10 - 8);",
+            "r0 -= r0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: spill_32bit_of_pointer_twice
+extern "C" fn spill_32bit_of_pointer_twice() {
+    unsafe {
+        core::arch::asm!(
+            "*(u32*)(r10 - 8) = r1;",
+            "r1 >>= 32;",
+            "*(u32*)(r10 - 4) = r1;",
+            "r0 = *(u64*)(r10 - 8);",
+            "r0 = *(u32*)(r0 + 0);",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: spill_32bit_of_pointer_over_spill
+extern "C" fn spill_32bit_of_pointer_over_spill() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64*)(r10 - 8) = r1;",
+            "*(u32*)(r10 - 8) = r1;",
+            "r0 = *(u64*)(r10 - 8);",
+            "r0 = *(u32*)(r0 + 0);",
             "exit;",
             options(nostack)
         );
@@ -1181,13 +1195,13 @@ extern "C" fn old_imprecise_scalar_vs_cur_stack_misc() {
         core::arch::asm!(
             "call 5;",
             "if r0 == 0 goto 1f;",
-            "r0 = 42;",
-            "*(u64*)(r10 - 8) = r0;",
+            "call 5;",
+            "*(u16*)(r10 - 6) = r0;",
+            "*(u16*)(r10 - 2) = r0;",
             "goto 2f;",
             "1:",
-            "call 5;",
-            "*(u16*)(r10 - 8) = r0;",
-            "*(u16*)(r10 - 4) = r0;",
+            "r0 = 42;",
+            "*(u64*)(r10 - 8) = r0;",
             "2:",
             "r1 = *(u64*)(r10 - 8);",
             "exit;",
@@ -1205,16 +1219,17 @@ extern "C" fn old_precise_scalar_vs_cur_stack_misc() {
         core::arch::asm!(
             "call 5;",
             "if r0 == 0 goto 1f;",
-            "r0 = 42;",
-            "*(u64*)(r10 - 8) = r0;",
-            "goto 2f;",
-            "1:",
             "call 5;",
             "*(u64*)(r10 - 8) = r0;",
-            "*(u32*)(r10 - 4) = r0;",
+            "lock *(u64*)(r10 - 8) += r0;",
+            "goto 2f;",
+            "1:",
+            "r0 = 42;",
+            "*(u64*)(r10 - 8) = r0;",
             "2:",
             "r1 = *(u64*)(r10 - 8);",
             "if r1 == 42 goto +0;",
+            "r0 = 0;",
             "exit;",
             options(nostack)
         );
@@ -1230,13 +1245,13 @@ extern "C" fn old_stack_misc_vs_cur_scalar() {
         core::arch::asm!(
             "call 5;",
             "if r0 == 0 goto 1f;",
-            "call 5;",
-            "*(u16*)(r10 - 8) = r0;",
-            "*(u16*)(r10 - 4) = r0;",
-            "goto 2f;",
-            "1:",
             "r0 = 42;",
             "*(u64*)(r10 - 8) = r0;",
+            "goto 2f;",
+            "1:",
+            "call 5;",
+            "*(u16*)(r10 - 6) = r0;",
+            "*(u16*)(r10 - 2) = r0;",
             "2:",
             "r0 = *(u64*)(r10 - 8);",
             "exit;",
@@ -1255,12 +1270,12 @@ extern "C" fn old_stack_misc_vs_cur_ctx_ptr() {
             "r9 = r1;",
             "call 5;",
             "if r0 == 0 goto 1f;",
-            "call 5;",
-            "*(u64*)(r10 - 8) = r0;",
-            "*(u32*)(r10 - 4) = r0;",
+            "*(u64*)(r10 - 8) = r9;",
             "goto 2f;",
             "1:",
-            "*(u64*)(r10 - 8) = r9;",
+            "call 5;",
+            "*(u64*)(r10 - 8) = r0;",
+            "lock *(u64*)(r10 - 8) += r0;",
             "2:",
             "r1 = *(u64*)(r10 - 8);",
             "exit;",
@@ -1313,15 +1328,16 @@ extern "C" fn old_imprecise_scalar32_vs_cur_stack_misc() {
         core::arch::asm!(
             "call 5;",
             "if r0 == 0 goto 1f;",
-            "r0 = 42;",
+            "call 5;",
             "*(u32*)(r10 - 8) = r0;",
+            "lock *(u32*)(r10 - 8) += w0;",
             "goto 2f;",
             "1:",
             "call 5;",
-            "*(u16*)(r10 - 8) = r0;",
-            "*(u16*)(r10 - 6) = r0;",
+            "*(u32*)(r10 - 8) = r0;",
             "2:",
             "r1 = *(u64*)(r10 - 8);",
+            "r0 = 0;",
             "exit;",
             options(nostack)
         );
@@ -1432,6 +1448,106 @@ extern "C" fn imprecise_scalar_spill_half_dead() {
             "r0 = *(u8 *)(r1 + 0);",
             "exit;",
             single_byte_buf = sym single_byte_buf,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: first_half_of_spill_second_half_dead
+extern "C" fn first_half_of_spill_second_half_dead() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r0 <<= 32;",
+            "*(u64 *)(r10 - 8) = r0;",
+            "if r0 == 0 goto out_19;",
+            "r7 = *(u32 *)(r10 - 8);",
+            "r1 = {single_byte_buf} ll;",
+            "r1 += r7;",
+            "r0 = *(u8 *)(r1 + 0);",
+            "out_19:",
+            "r0 = 0;",
+            "exit;",
+            single_byte_buf = sym single_byte_buf,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: spill_of_64_bits_vs_spill_of_32_bits
+extern "C" fn spill_of_64_bits_vs_spill_of_32_bits() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r6 = r0;",
+            "r6 <<= 32;",
+            "if r0 > 5 goto 1f;",
+            "*(u32 *)(r10 - 8) = r6;",
+            "goto 2f;",
+            "1:",
+            "r6 = 0x7ffffff000000000 ll;",
+            "*(u64 *)(r10 - 8) = r6;",
+            "2:",
+            "r7 = *(u32 *)(r10 - 8);",
+            "r1 = {single_byte_buf} ll;",
+            "r1 += r7;",
+            "r0 = *(u8 *)(r1 + 0);",
+            "out_20:",
+            "r0 = 0;",
+            "exit;",
+            single_byte_buf = sym single_byte_buf,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: fill_32_bits_spill_16_bits
+extern "C" fn fill_32_bits_spill_16_bits() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "*(u64 *)(r10 - 8) = r0;",
+            "r1 = 5;",
+            "*(u16 *)(r10 - 8) = r1;",
+            "r1 = *(u32 *)(r10 - 8);",
+            "r1 &= 0xffff;",
+            "if r1 == 5 goto 1f;",
+            "r0 /= 0;",
+            "1:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: fill_32_bits_spill_16_bits_bad
+extern "C" fn fill_32_bits_spill_16_bits_bad() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "*(u64 *)(r10 - 8) = r0;",
+            "r1 = 5;",
+            "*(u16 *)(r10 - 8) = r1;",
+            "r1 = *(u32 *)(r10 - 8);",
+            "r1 &= 0x1ffff;",
+            "if r1 == 5 goto 1f;",
+            "r0 /= 0;",
+            "1:",
+            "r0 = 0;",
+            "exit;",
             options(nostack)
         );
     }

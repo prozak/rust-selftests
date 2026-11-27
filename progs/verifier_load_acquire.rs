@@ -19,7 +19,10 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: load_acquire_8 load_acquire_16 load_acquire_32 load_acquire_64 load_acquire_with_uninitialized_src_reg load_acquire_with_non_pointer_src_reg load_acquire_misaligned load_acquire_from_ctx_pointer load_acquire_ctx_same_dst_src load_acquire_from_pkt_pointer load_acquire_from_flow_keys_pointer load_acquire_from_sock_pointer load_acquire_from_rdonly_untrusted_mem load_acquire_with_invalid_reg
+// BPF_PROGRAM_ORDER: load_acquire_8 load_acquire_16 load_acquire_32 load_acquire_64 load_acquire_with_uninitialized_src_reg load_acquire_with_non_pointer_src_reg load_acquire_misaligned load_acquire_from_ctx_pointer load_acquire_ctx_same_dst_src load_acquire_from_pkt_pointer load_acquire_from_flow_keys_pointer load_acquire_from_sock_pointer load_acquire_from_rdonly_untrusted_mem load_acquire_far_offset load_acquire_with_invalid_reg
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;
@@ -87,6 +90,10 @@ test_tags! {
         __description("load-acquire from rdonly_untrusted_mem pointer"),
         __failure,
         __msg("BPF_ATOMIC loads from R{{[0-9]+}} rdonly_untrusted_mem is not allowed");
+    load_acquire_far_offset:
+        __description("load-acquire at a far offset of a trusted pointer"),
+        __failure,
+        __msg("BPF_ATOMIC loads from R1 {{.*}} is not allowed");
     load_acquire_with_invalid_reg:
         __description("load-acquire with invalid register R15"),
         __failure,
@@ -298,6 +305,24 @@ extern "C" fn load_acquire_from_sock_pointer() {
         core::arch::asm!(
             "r2 = *(u64 *)(r1 + 40);",
             ".8byte 1099511898323;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tp_btf/exit_mmap"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: load_acquire_far_offset
+extern "C" fn load_acquire_far_offset() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64 *)(r1 + 0);",
+            "r2 = 0x10000000000 ll;",
+            "r1 += r2;",
+            ".8byte 1099511632083;",
+            "r0 = 0;",
             "exit;",
             options(nostack)
         );

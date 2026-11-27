@@ -19,7 +19,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: simple_read_simple_write read_write_join must_write_not_same_slot may_write_two_precise_offsets must_write_not_same_type caller_stack_write write_first_param global_noop_arg global_callee_arg global_int_arg global_noop_int_arg global_noop_dynptr_arg global_callee_dynptr_arg global_noop_btf_arg global_callee_btf_arg imprecise_frame_write imprecise_frame_writer caller_stack_read read_first_param arg_track_join_convergence arg_track_join_convergence_subprog caller_stack_pruning read_first_param2 caller_stack_pruning_callback loop_cb syzbot_postorder_bug1 caller_stack_write_tail_call write_tail_call subprog_precise_stack_access precise_read_two subprog_multilevel_conservative forward_to_inner inner_callee callee_consumed_caller_stack consume_and_call_inner do_nothing2 stack_zero_to_misc_unsound_array_lookup subprog_stack_zero_to_misc_unsound maybe_clobber_key spill_reload_inflates_stack_liveness modifier2 spill_reload_reader2 __kfunc_btf_root kfunc_iter_stack_liveness spill_ptr_liveness_type_confusion four_byte_write_kills_slot dead_half_spi_write four_byte_read_upper_half two_byte_write_no_kill one_byte_write_no_kill high_stack_second_bitmask_word two_four_byte_writes_kill_full_spi both_branches_kill_slot half_spi_clean_preserves_stack_zero dead_spill_at_merge_enables_pruning fp_add_loses_precision_kills_liveness fp_spill_loses_precision_kills_liveness conditional_stx_in_subprog cond_writer multiple_callsites_different_offsets nested_fp_passthrough outer_forwarder inner_reader callee_must_write_before_read write_then_read return_site_liveness_bleeding callback_conditional_read_beyond_ctx cb_cond_read callback_write_before_read_kills cb_write_read callback_conditional_write_preserves cb_cond_write_read callback_two_calls_different_ctx cb_read_ctx transitive_parent_stack_read_unsound mid_fwd grandchild_deref two_fp_clear_stack_threshold mid_two_fp_threshold inner_nop_fptest one_fp_clear_stack_threshold mid_one_fp_threshold helper_parent_stack_read_unsound fwd_parent_key_to_helper helper_arg_fallback_keeps_scanning helper_update_parent_after_local_fallback propagate_callee_ancestor_chain mid_seq_touch nop_callee deref_ancestor spilled_fp_cross_frame_deref mid_fwd_spilled_ptr load_ptr_deref_grandchild test_merge_nonlocal_live merge_wrapper_a merge_wrapper_b merge_shared_mid merge_leaf_read bpf_loop_two_callbacks dyn_wrapper_a dyn_wrapper_b mid_dynamic_cb dyn_cb_a dyn_cb_b stack_or_non_stack_write shared_instance_must_write_overwrite forwarding_rw write_first_read_second merge_preserves_may_write mvs_mid mvs_leaf stale_must_write_cross_callsite fwd_to_stale_wr stale_wr_leaf load_acquire_dont_clear_dst atomic_rmw load_acquire_fills_spilled_ptr store_release_spills_ptr atomic_rmw_fills_spilled_ptr atomic_rmw_fills_parent_spilled_ptr atomic_rmw_fills_parent_spilled_ptr_callee imprecise_fill_loses_cross_frame imprecise_fill_cross_frame spill_join_with_multi_off spill_join_with_imprecise_off st_imm_join_with_multi_off st_imm_join_with_single_off st_imm_join_with_imprecise_off imprecise_dst_spill_join imprecise_dst_spill_join_sub narrow_store_defines_nothing merge_keeps_whole_frame_read merge_read_all_mid merge_read_all_callee spill_below_512_stays_precise helper_output_unknown_size helper_map_output_known_size helper_map_output_merged_sizes helper_bloom_peek_input
+// BPF_PROGRAM_ORDER: simple_read_simple_write read_write_join must_write_not_same_slot may_write_two_precise_offsets must_write_not_same_type caller_stack_write write_first_param global_noop_arg global_callee_arg global_int_arg global_noop_int_arg global_noop_dynptr_arg global_callee_dynptr_arg global_noop_btf_arg global_callee_btf_arg imprecise_frame_write imprecise_frame_writer caller_stack_read read_first_param arg_track_join_convergence arg_track_join_convergence_subprog caller_stack_pruning read_first_param2 caller_stack_pruning_callback loop_cb syzbot_postorder_bug1 caller_stack_write_tail_call write_tail_call subprog_precise_stack_access precise_read_two subprog_multilevel_conservative forward_to_inner inner_callee callee_consumed_caller_stack consume_and_call_inner do_nothing2 stack_zero_to_misc_unsound_array_lookup subprog_stack_zero_to_misc_unsound maybe_clobber_key spill_reload_inflates_stack_liveness modifier2 spill_reload_reader2 __kfunc_btf_root kfunc_iter_stack_liveness spill_ptr_liveness_type_confusion four_byte_write_kills_slot dead_half_spi_write four_byte_read_upper_half two_byte_write_no_kill one_byte_write_no_kill high_stack_second_bitmask_word two_four_byte_writes_kill_full_spi both_branches_kill_slot half_spi_clean_preserves_stack_zero dead_spill_at_merge_enables_pruning byte_load_in_subprog_keeps_no_spilled_ptr load_byte byte_of_replaced_ptr_is_unknown helper_keeps_no_spilled_ptr load_ptr callx_keeps_spilled_ptr short_load_at_lost_offset_keeps_no_spilled_ptr fp_add_loses_precision_kills_liveness fp_spill_loses_precision_kills_liveness conditional_stx_in_subprog cond_writer multiple_callsites_different_offsets nested_fp_passthrough outer_forwarder inner_reader callee_must_write_before_read write_then_read return_site_liveness_bleeding callback_conditional_read_beyond_ctx cb_cond_read callback_write_before_read_kills cb_write_read callback_conditional_write_preserves cb_cond_write_read callback_two_calls_different_ctx cb_read_ctx transitive_parent_stack_read_unsound mid_fwd grandchild_deref two_fp_clear_stack_threshold mid_two_fp_threshold inner_nop_fptest one_fp_clear_stack_threshold mid_one_fp_threshold helper_parent_stack_read_unsound fwd_parent_key_to_helper helper_arg_fallback_keeps_scanning helper_update_parent_after_local_fallback propagate_callee_ancestor_chain mid_seq_touch nop_callee deref_ancestor spilled_fp_cross_frame_deref mid_fwd_spilled_ptr load_ptr_deref_grandchild test_merge_nonlocal_live merge_wrapper_a merge_wrapper_b merge_shared_mid merge_leaf_read bpf_loop_two_callbacks dyn_wrapper_a dyn_wrapper_b mid_dynamic_cb dyn_cb_a dyn_cb_b stack_or_non_stack_write join_of_r10_and_map_value join_of_r10_and_map_value_hidden_store copy_first_to_second callee_overwrites_spilled_fp callee_overwrites_spilled_r10 callback_overwrites_spilled_fp callee_overwrites_spilled_fp_hidden_store shared_instance_must_write_overwrite forwarding_rw write_first_read_second merge_preserves_may_write mvs_mid mvs_leaf stale_must_write_cross_callsite fwd_to_stale_wr stale_wr_leaf load_acquire_dont_clear_dst atomic_rmw load_acquire_fills_spilled_ptr store_release_spills_ptr atomic_rmw_fills_spilled_ptr atomic_rmw_fills_parent_spilled_ptr atomic_rmw_fills_parent_spilled_ptr_callee imprecise_fill_loses_cross_frame imprecise_fill_cross_frame imprecise_parent_fill_loses_older_frame fill_older_frame_1 fill_older_frame_2 fill_older_frame_3 spill_join_with_multi_off spill_join_with_imprecise_off st_imm_join_with_multi_off st_imm_join_with_single_off st_imm_join_with_imprecise_off imprecise_dst_spill_join imprecise_dst_spill_join_sub narrow_store_defines_nothing merge_keeps_whole_frame_read merge_read_all_mid merge_read_all_callee spill_below_512_stays_precise helper_output_unknown_size helper_map_output_known_size helper_map_output_merged_sizes helper_bloom_peek_input
 
 use bpf_rs_core::{arg_tags, bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -103,7 +103,6 @@ test_tags! {
     arg_track_join_convergence:
         __success;
     caller_stack_pruning:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __log_level("2"),
         __msg("4: (7b) *(u64 *)(r10 -8) = r0        ; def: fp0-8"),
         __msg("7: (85) call pc+{{.*}}               ; use: fp0-8"),
@@ -111,15 +110,14 @@ test_tags! {
         __msg("10: (b7) r0 = 0{{$}}"),
         __msg("11: (05) goto pc+0{{$}}"),
         __msg("12: (95) exit"),
-        __msg("12: safe");
+        __msg("from 11 to 12: pruned");
     caller_stack_pruning_callback:
         __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
         __msg("Possibly NULL pointer passed to trusted R1");
     caller_stack_write_tail_call:
         __failure,
-        __msg("invalid read from stack R2 off=-4096 size=8"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("invalid read from stack R2 off=-4096 size=8");
     subprog_precise_stack_access:
         __log_level("2"),
         __msg("6: (85) call pc+{{.*}}                   ; use: fp0-24 fp0-32{{$}}");
@@ -141,16 +139,15 @@ test_tags! {
         __failure,
         __msg("R0 invalid mem access 'map_value_or_null'");
     spill_reload_inflates_stack_liveness:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __log_level("2"),
         __success,
-        __msg("6: safe");
+        __msg("from 16 to 6: pruned");
     kfunc_iter_stack_liveness:
         __success,
         __log_level("2"),
-        __msg(" 6: (85) call bpf_iter_num_new{{.*}}          ; def: fp0-24 may_def: fp0-24{{$}}"),
-        __msg(" 9: (85) call bpf_iter_num_next{{.*}}         ; use: fp0-24 may_def: fp0-24{{$}}"),
-        __msg("14: (85) call bpf_iter_num_destroy{{.*}}      ; use: fp0-24 may_def: fp0-24{{$}}");
+        __msg(" 6: (85) call bpf_iter_num_new{{.*}}; def: fp0-24 may_def: fp0-24{{$}}"),
+        __msg(" 9: (85) call bpf_iter_num_next{{.*}}; use: fp0-24 may_def: fp0-24{{$}}"),
+        __msg("14: (85) call bpf_iter_num_destroy{{.*}}; use: fp0-24 may_def: fp0-24{{$}}");
     spill_ptr_liveness_type_confusion:
         __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
@@ -194,10 +191,29 @@ test_tags! {
         __failure,
         __msg("R0 invalid mem access 'map_value_or_null'");
     dead_spill_at_merge_enables_pruning:
-        __flag("BPF_F_TEST_STATE_FREQ"),
         __success,
         __log_level("2"),
-        __msg("6: safe");
+        __msg("from 3 to 7: pruned");
+    byte_load_in_subprog_keeps_no_spilled_ptr:
+        __success,
+        __log_level("2"),
+        __msg("from 9 to 10: pruned");
+    byte_of_replaced_ptr_is_unknown:
+        __failure,
+        __msg("invalid variable-offset read from stack R1");
+    helper_keeps_no_spilled_ptr:
+        __success,
+        __log_level("2"),
+        __msg("from 9 to 10: pruned"),
+        __failure_unpriv,
+        __msg_unpriv("invalid read from stack R3 off -8+0 size 8");
+    callx_keeps_spilled_ptr:
+        __success,
+        __load_if_JITed;
+    short_load_at_lost_offset_keeps_no_spilled_ptr:
+        __success,
+        __failure_unpriv,
+        __msg_unpriv("invalid size of register fill");
     fp_add_loses_precision_kills_liveness:
         __flag("BPF_F_TEST_STATE_FREQ"),
         __failure,
@@ -246,16 +262,16 @@ test_tags! {
     two_fp_clear_stack_threshold:
         __log_level("2"),
         __success,
-        __msg("14: (79) r1 = *(u64 *)(r10 -8) // r6=fp0-8 r7=fp1-16 fp-8=fp1-16 fp-16=fp0-8"),
-        __msg("15: (79) r0 = *(u64 *)(r1 +0) // r1=fp1-16 r6=fp0-8 r7=fp1-16 fp-8=fp1-16 fp-16=fp0-8"),
+        __msg("14: (79) r1 = *(u64 *)(r10 -8) // r6=fp0-8 r7=fp1-16 fp-8=fp1-16|fp1+0 fp-16=fp0-8|fp0+0"),
+        __msg("15: (79) r0 = *(u64 *)(r1 +0) // r1=fp1-16|fp1+0 r6=fp0-8 r7=fp1-16 fp-8=fp1-16|fp1+0"),
         __msg("stack use/def subprog#1 mid_two_fp_threshold (d1,cs2):"),
         __msg("14: (79) r1 = *(u64 *)(r10 -8)        ; use: fp1-8"),
         __msg("15: (79) r0 = *(u64 *)(r1 +0)         ; use: fp1-16");
     one_fp_clear_stack_threshold:
         __log_level("2"),
         __success,
-        __msg("13: (79) r1 = *(u64 *)(r10 -8) // r6=fp0-8 r7=fp1-16 fp-8=fp1-16 fp-16=fp0-8"),
-        __msg("14: (79) r0 = *(u64 *)(r1 +0) // r1=fp1-16 r6=fp0-8 r7=fp1-16 fp-8=fp1-16 fp-16=fp0-8"),
+        __msg("13: (79) r1 = *(u64 *)(r10 -8) // r6=fp0-8 r7=fp1-16 fp-8=fp1-16|fp1+0 fp-16=fp0-8|fp0+0"),
+        __msg("14: (79) r0 = *(u64 *)(r1 +0) // r1=fp1-16|fp1+0 r6=fp0-8 r7=fp1-16 fp-8=fp1-16|fp1+0"),
         __msg("stack use/def subprog#1 mid_one_fp_threshold (d1,cs2):"),
         __msg("13: (79) r1 = *(u64 *)(r10 -8)        ; use: fp1-8"),
         __msg("14: (79) r0 = *(u64 *)(r1 +0)         ; use: fp1-16");
@@ -292,6 +308,30 @@ test_tags! {
     stack_or_non_stack_write:
         __log_level("2"),
         __msg("10: (79) r0 = *(u64 *)(r10 -8) // r0=fp0-8|fp0+0");
+    join_of_r10_and_map_value:
+        __success,
+        __log_level("2"),
+        __msg("r1: fp0+0 + _ => fp0 ?"),
+        __msg("r2: _ + fp0+0 => fp0 ?");
+    join_of_r10_and_map_value_hidden_store:
+        __failure,
+        __msg("invalid access to map value, value_size=8 off=4096 size=1");
+    callee_overwrites_spilled_fp:
+        __success,
+        __retval("0"),
+        __log_level("2"),
+        __msg("r1 = *(u64 *)(r10 -16) // fp-16=fp0-8|fp0+0"),
+        __msg("*(u64 *)(r1 +0) = 42{{ +}}; may_def: fp0-8");
+    callee_overwrites_spilled_r10:
+        __success,
+        __retval("0");
+    callback_overwrites_spilled_fp:
+        __success,
+        __retval("0"),
+        __load_if_JITed;
+    callee_overwrites_spilled_fp_hidden_store:
+        __failure,
+        __msg("invalid access to map value, value_size=8 off=4096 size=1");
     shared_instance_must_write_overwrite:
         __log_level("2"),
         __flag("BPF_F_TEST_STATE_FREQ"),
@@ -352,6 +392,10 @@ test_tags! {
         __msg("*(u64 *)(r2 +0) = 42{{.*}}; may_def: fp0-8");
     imprecise_fill_loses_cross_frame:
         __success;
+    imprecise_parent_fill_loses_older_frame:
+        __log_level("2"),
+        __success,
+        __msg("3: (85) call pc+2{{ +}}; may_def: fp0-8..-{{[0-9]+}}");
     spill_join_with_multi_off:
         __log_level("2"),
         __success,
@@ -490,6 +534,7 @@ bpf_map! {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut global_dynptr_buf: [i8; 8] = [0; 8];
 
 extern "C" {
@@ -1521,12 +1566,190 @@ extern "C" fn dead_spill_at_merge_enables_pruning() {
         core::arch::asm!(
             "call 7;",
             "r6 = 7;",
-            "if r0 != 0 goto l_skip3;",
+            "if r0 == 0 goto l_spill3;",
+            "goto l_skip3;",
+            "l_spill3:",
             "*(u64 *)(r10 - 8) = r6;",
             "call 7;",
             "r6 = *(u64 *)(r10 - 8);",
             "l_skip3:",
             "r0 = r6;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: byte_load_in_subprog_keeps_no_spilled_ptr
+extern "C" fn byte_load_in_subprog_keeps_no_spilled_ptr() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 15;",
+            "*(u64 *)(r10 - 16) = r6;",
+            "r7 = r10;",
+            "r7 += -16;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "if r0 & 16 goto +2;",
+            "r7 += -8;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "r1 = r10;",
+            "r1 += -16;",
+            "r2 = r6;",
+            "call {load_byte};",
+            "exit;",
+            load_byte = sym load_byte,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: load_byte
+extern "C" fn load_byte() {
+    unsafe {
+        core::arch::asm!(
+            "r1 += r2;",
+            "r0 = *(u8 *)(r1 + 0);",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: byte_of_replaced_ptr_is_unknown
+extern "C" fn byte_of_replaced_ptr_is_unknown() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 15;",
+            "*(u64 *)(r10 - 16) = r6;",
+            "r7 = r10;",
+            "r7 += -16;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "if r0 & 16 goto +2;",
+            "r7 += -8;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "r6 &= 7;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "r1 += r6;",
+            "r0 = *(u8 *)(r1 + 0);",
+            "r1 = r10;",
+            "r1 += -1;",
+            "r1 += r0;",
+            "r0 = *(u8 *)(r1 + 0);",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: helper_keeps_no_spilled_ptr
+extern "C" fn helper_keeps_no_spilled_ptr() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 15;",
+            "*(u64 *)(r10 - 16) = r6;",
+            "r7 = r10;",
+            "r7 += -16;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "if r0 & 16 goto +2;",
+            "r7 += -8;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "r1 = {map} ll;",
+            "r2 = r10;",
+            "r2 += -16;",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r4 = 0;",
+            "call 2;",
+            "r0 = 0;",
+            "exit;",
+            map = sym map,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: load_ptr
+extern "C" fn load_ptr() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64 *)(r1 + 0);",
+            "r0 = *(u64 *)(r1 + 0);",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callx_keeps_spilled_ptr
+extern "C" fn callx_keeps_spilled_ptr() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 15;",
+            "*(u64 *)(r10 - 16) = r6;",
+            "r7 = r10;",
+            "r7 += -16;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "if r0 & 16 goto +2;",
+            "r7 += -8;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "r2 = {load_ptr} ll;",
+            "callx r2;",
+            "exit;",
+            load_ptr = sym load_ptr,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: short_load_at_lost_offset_keeps_no_spilled_ptr
+extern "C" fn short_load_at_lost_offset_keeps_no_spilled_ptr() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 15;",
+            "*(u64 *)(r10 - 16) = r6;",
+            "r7 = r10;",
+            "r7 += -16;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "if r0 & 16 goto +2;",
+            "r7 += -8;",
+            "*(u64 *)(r10 - 8) = r7;",
+            "r2 = 8;",
+            "r1 = r10;",
+            "r1 += -16;",
+            "r1 += r2;",
+            "r0 = *(u32 *)(r1 + 0);",
             "exit;",
             options(nostack)
         );
@@ -2572,6 +2795,242 @@ extern "C" fn stack_or_non_stack_write() {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
+// BPF_NAKED: join_of_r10_and_map_value
+extern "C" fn join_of_r10_and_map_value() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = {array_map_8b} ll;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call 1;",
+            "if r0 == 0 goto 9f;",
+            "*(u64 *)(r10 - 16) = 0;",
+            "r1 = r10;",
+            "r2 = r0;",
+            "r2 += 16;",
+            "r3 = *(u64 *)(r0 + 0);",
+            "if r3 == 0 goto 1f;",
+            "r1 = r0;",
+            "r1 += 8;",
+            "r2 = r10;",
+            "1:",
+            "*(u64 *)(r1 - 8) = 42;",
+            "*(u64 *)(r2 - 16) = 42;",
+            "r0 = *(u64 *)(r10 - 8);",
+            "r1 = *(u64 *)(r10 - 16);",
+            "9:",
+            "exit;",
+            array_map_8b = sym array_map_8b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: join_of_r10_and_map_value_hidden_store
+extern "C" fn join_of_r10_and_map_value_hidden_store() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = {array_map_8b} ll;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call 1;",
+            "if r0 == 0 goto 9f;",
+            "r9 = r0;",
+            "r7 = r10;",
+            "r1 = *(u64 *)(r9 + 0);",
+            "if r1 == 0 goto 1f;",
+            "r7 = r9;",
+            "r7 += 16;",
+            "1:",
+            "r1 = r10;",
+            "r1 += -8;",
+            "*(u64 *)(r10 - 16) = r1;",
+            "*(u64 *)(r7 - 16) = r9;",
+            "r8 = *(u64 *)(r10 - 16);",
+            "8:",
+            "r1 = *(u64 *)(r10 - 8);",
+            "r2 = r9;",
+            "r2 += r1;",
+            "r0 = *(u8 *)(r2 + 0);",
+            "r1 += 1;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "*(u64 *)(r8 + 0) = 4096;",
+            "if r1 < 8 goto 8b;",
+            "9:",
+            "exit;",
+            array_map_8b = sym array_map_8b,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: copy_first_to_second
+extern "C" fn copy_first_to_second() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64 *)(r2 + 0);",
+            "*(u64 *)(r2 + 8) = r1;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callee_overwrites_spilled_fp
+extern "C" fn callee_overwrites_spilled_fp() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = {array_map_8b} ll;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call 1;",
+            "if r0 == 0 goto 9f;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "*(u64 *)(r10 - 16) = r1;",
+            "*(u64 *)(r10 - 24) = r0;",
+            "r2 = r10;",
+            "r2 += -24;",
+            "call {copy_first_to_second};",
+            "r1 = *(u64 *)(r10 - 16);",
+            "*(u64 *)(r1 + 0) = 42;",
+            "r0 = *(u64 *)(r10 - 8);",
+            "9:",
+            "exit;",
+            array_map_8b = sym array_map_8b,
+            copy_first_to_second = sym copy_first_to_second,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callee_overwrites_spilled_r10
+extern "C" fn callee_overwrites_spilled_r10() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = {array_map_8b} ll;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call 1;",
+            "if r0 == 0 goto 9f;",
+            "*(u64 *)(r10 - 16) = r10;",
+            "r0 += 8;",
+            "*(u64 *)(r10 - 24) = r0;",
+            "r2 = r10;",
+            "r2 += -24;",
+            "call {copy_first_to_second};",
+            "r1 = *(u64 *)(r10 - 16);",
+            "*(u64 *)(r1 - 8) = 42;",
+            "r0 = *(u64 *)(r10 - 8);",
+            "9:",
+            "exit;",
+            array_map_8b = sym array_map_8b,
+            copy_first_to_second = sym copy_first_to_second,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callback_overwrites_spilled_fp
+extern "C" fn callback_overwrites_spilled_fp() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = {array_map_8b} ll;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call 1;",
+            "if r0 == 0 goto 9f;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "*(u64 *)(r10 - 16) = r1;",
+            "*(u64 *)(r10 - 24) = r0;",
+            "r1 = 1;",
+            "r2 = {copy_first_to_second} ll;",
+            "r3 = r10;",
+            "r3 += -24;",
+            "r4 = 0;",
+            "call 181;",
+            "r1 = *(u64 *)(r10 - 16);",
+            "*(u64 *)(r1 + 0) = 42;",
+            "r0 = *(u64 *)(r10 - 8);",
+            "9:",
+            "exit;",
+            array_map_8b = sym array_map_8b,
+            copy_first_to_second = sym copy_first_to_second,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callee_overwrites_spilled_fp_hidden_store
+extern "C" fn callee_overwrites_spilled_fp_hidden_store() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = {array_map_8b} ll;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call 1;",
+            "if r0 == 0 goto 9f;",
+            "r9 = r0;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "*(u64 *)(r10 - 16) = r1;",
+            "r1 += -8;",
+            "*(u64 *)(r10 - 24) = r1;",
+            "*(u64 *)(r10 - 32) = r9;",
+            "r2 = r10;",
+            "r2 += -32;",
+            "call {copy_first_to_second};",
+            "r1 = *(u64 *)(r10 - 16);",
+            "*(u64 *)(r10 - 16) = r1;",
+            "r7 = *(u64 *)(r10 - 24);",
+            "*(u64 *)(r7 + 0) = r9;",
+            "r8 = *(u64 *)(r10 - 16);",
+            "8:",
+            "r1 = *(u64 *)(r10 - 8);",
+            "r2 = r9;",
+            "r2 += r1;",
+            "r0 = *(u8 *)(r2 + 0);",
+            "r1 += 1;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "*(u64 *)(r8 + 0) = 4096;",
+            "if r1 < 8 goto 8b;",
+            "9:",
+            "exit;",
+            array_map_8b = sym array_map_8b,
+            copy_first_to_second = sym copy_first_to_second,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
 // BPF_NAKED: shared_instance_must_write_overwrite
 extern "C" fn shared_instance_must_write_overwrite() {
     unsafe {
@@ -2679,6 +3138,7 @@ extern "C" fn mvs_leaf() {
     unsafe {
         core::arch::asm!(
             "*(u64 *)(r2 + 0) = 42;",
+            "r0 = r1;",
             "r0 = 0;",
             "exit;",
             options(nostack)
@@ -2920,6 +3380,80 @@ extern "C" fn imprecise_fill_cross_frame() {
             "r1 += r2;",
             "r1 = *(u64 *)(r1 + 0);",
             "r0 = *(u64 *)(r1 + 0);",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: imprecise_parent_fill_loses_older_frame
+extern "C" fn imprecise_parent_fill_loses_older_frame() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = 0;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "call {fill_older_frame_1};",
+            "r0 = *(u64 *)(r10 - 8);",
+            "exit;",
+            fill_older_frame_1 = sym fill_older_frame_1,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: fill_older_frame_1
+extern "C" fn fill_older_frame_1() {
+    unsafe {
+        core::arch::asm!(
+            "*(u64 *)(r10 - 8) = r1;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "call {fill_older_frame_2};",
+            "exit;",
+            fill_older_frame_2 = sym fill_older_frame_2,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: fill_older_frame_2
+extern "C" fn fill_older_frame_2() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u64 *)(r1 + 0);",
+            "*(u64 *)(r10 - 8) = r2;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "call {fill_older_frame_3};",
+            "exit;",
+            fill_older_frame_3 = sym fill_older_frame_3,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: fill_older_frame_3
+extern "C" fn fill_older_frame_3() {
+    unsafe {
+        core::arch::asm!(
+            "r6 = r1;",
+            "r7 = r2;",
+            "call 7;",
+            "if r0 == 0 goto +1;",
+            "r6 = r7;",
+            "r1 = *(u64 *)(r6 + 0);",
+            "*(u64 *)(r1 + 0) = 7;",
             "r0 = 0;",
             "exit;",
             options(nostack)

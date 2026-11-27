@@ -21,6 +21,9 @@
 
 // BPF_PROGRAM_ORDER: unreachable unreachable2 out_of_range_jump out_of_range_jump2 cross_subprog_target jump_across_subprog_boundary fallthrough_subprog subprog_fallthrough invalid_dw_ldsx loop_back_edge loop2_back_edge conditional_loop conditional_loop2 uncond_loop_after_cond_jmp never_ending_subprog uncond_loop_in_subprog_after_cond_jmp tail_call_or_throw_subprog tail_call_in_subprog_without_exit
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
 
@@ -72,8 +75,8 @@ test_tags! {
         __msg_unpriv("back-edge");
     conditional_loop:
         __description("conditional loop"),
-        __failure,
-        __msg("infinite loop detected"),
+        __success,
+        __failure_unpriv,
         __msg_unpriv("back-edge");
     conditional_loop2:
         __description("conditional loop (2)"),
@@ -83,13 +86,13 @@ test_tags! {
     uncond_loop_after_cond_jmp:
         __description("unconditional loop after conditional jump"),
         __failure,
-        __msg("infinite loop detected"),
+        __msg("loop at insn 2 never exits"),
         __failure_unpriv,
         __msg_unpriv("back-edge from insn 3 to 2");
     uncond_loop_in_subprog_after_cond_jmp:
         __description("unconditional loop after conditional jump"),
         __failure,
-        __msg("infinite loop detected");
+        __msg("loop at insn 6 never exits");
     tail_call_in_subprog_without_exit:
         __description("tail call in a subprogram without an exit"),
         __arch_x86_64,

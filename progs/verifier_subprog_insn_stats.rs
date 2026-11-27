@@ -20,7 +20,10 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: stats_main_only stats_chain_leaf stats_chain_parent stats_static_chain stats_shared_leaf stats_global_root stats_shared_roots stats_async_leaf stats_async_schedule stats_async_direct stats_async_nested_leaf stats_async_outer stats_async_nested_schedule stats_async_nested
+// BPF_PROGRAM_ORDER: stats_main_only stats_failure stats_chain_leaf stats_chain_parent stats_static_chain stats_shared_leaf stats_global_root stats_shared_roots stats_async_leaf stats_async_schedule stats_async_direct stats_async_nested_leaf stats_async_outer stats_async_nested_schedule stats_async_nested
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -31,6 +34,11 @@ test_tags! {
         __log_level("4"),
         __msg("subprog 0 (stats_main_only) main insns_self 2 insns_total 2 stack 0"),
         __msg("processed 2 insns");
+    stats_failure:
+        __failure,
+        __log_level("4"),
+        __msg("subprog 0 (stats_failure) main insns_self 5 insns_total 5 stack 0"),
+        __msg("processed 5 insns");
     stats_static_chain:
         __success,
         __log_level("4"),
@@ -48,18 +56,18 @@ test_tags! {
     stats_async_direct:
         __success,
         __log_level("4"),
-        __msg("subprog 0 (stats_async_direct) main insns_self 9 insns_total 18 stack 0"),
+        __msg("subprog 0 (stats_async_direct) main insns_self 8 insns_total 17 stack 0"),
         __msg("subprog {{[0-9]+}} (stats_async_schedule) static insns_self 7 insns_total 7 stack 0"),
         __msg("subprog {{[0-9]+}} (stats_async_leaf) static insns_self 2 insns_total 2 stack 0"),
-        __msg("processed 18 insns");
+        __msg("processed 17 insns");
     stats_async_nested:
         __success,
         __log_level("4"),
-        __msg("subprog 0 (stats_async_nested) main insns_self 9 insns_total 25 stack 0"),
+        __msg("subprog 0 (stats_async_nested) main insns_self 8 insns_total 24 stack 0"),
         __msg("subprog {{[0-9]+}} (stats_async_nested_schedule) static insns_self 7 insns_total 7 stack 0"),
         __msg("subprog {{[0-9]+}} (stats_async_outer) static insns_self 7 insns_total 7 stack 0"),
         __msg("subprog {{[0-9]+}} (stats_async_nested_leaf) static insns_self 2 insns_total 2 stack 0"),
-        __msg("processed 25 insns");
+        __msg("processed 24 insns");
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -97,6 +105,24 @@ extern "C" fn stats_main_only() -> i32 {
     unsafe {
         core::arch::asm!(
             "r0 = 0;",
+            "exit;",
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: stats_failure
+extern "C" fn stats_failure() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r0 = 0;",
+            "r0 = *(u64 *)(r10 + 8);",
             "exit;",
             out("r0") ret,
             options(nostack)

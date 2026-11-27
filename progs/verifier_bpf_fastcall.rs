@@ -20,7 +20,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: simple canary_arm64_riscv64 canary_zero_spills wrong_reg_in_pattern1 wrong_reg_in_pattern2 wrong_reg_in_pattern3 wrong_base_in_pattern wrong_insn_in_pattern wrong_off_in_pattern1 wrong_off_in_pattern2 wrong_size_in_pattern partial_pattern min_stack_offset bad_fixed_read bad_fixed_write bad_varying_read bad_varying_write bad_write_in_subprog bad_write_in_subprog_aux bad_helper_write helper_uninit_stack helper_uninit_stack_callee helper_uninit_stack_caller helper_reads_fastcall_spill read_caller_stack_callee callee_reads_fastcall_spill helper_zero_size_buffer invalidate_one_subprog invalidate_one_subprog_aux subprogs_use_independent_offsets subprogs_use_independent_offsets_aux helper_call_does_not_prevent_bpf_fastcall jump_to_first_spill jump_to_call jump_to_fill unconditional_jump_to_fill may_goto_interaction_x86_64 may_goto_interaction dummy_loop_callback bpf_loop_interaction1 bpf_loop_interaction2 cumulative_stack_depth cumulative_stack_depth_subprog kfunc_bpf_cast_to_kern_ctx kfunc_bpf_rdonly_cast kfunc_root
+// BPF_PROGRAM_ORDER: simple canary_arm64_riscv64 canary_zero_spills wrong_reg_in_pattern1 wrong_reg_in_pattern2 wrong_reg_in_pattern3 wrong_base_in_pattern wrong_insn_in_pattern wrong_off_in_pattern1 wrong_off_in_pattern2 wrong_size_in_pattern partial_pattern min_stack_offset bad_fixed_read bad_fixed_write bad_varying_read bad_varying_write bad_write_in_subprog bad_write_in_subprog_aux bad_helper_write helper_uninit_stack helper_uninit_stack_callee helper_uninit_stack_caller helper_reads_fastcall_spill read_caller_stack_callee callee_reads_fastcall_spill helper_zero_size_buffer helper_zero_size_at_max_offset invalidate_one_subprog invalidate_one_subprog_aux subprogs_use_independent_offsets subprogs_use_independent_offsets_aux helper_call_does_not_prevent_bpf_fastcall jump_to_first_spill jump_to_call jump_to_fill unconditional_jump_to_fill may_goto_interaction_x86_64 may_goto_interaction dummy_loop_callback bpf_loop_interaction1 bpf_loop_interaction2 cumulative_stack_depth cumulative_stack_depth_subprog kfunc_bpf_cast_to_kern_ctx kfunc_bpf_rdonly_cast kfunc_root
 
 // (from the hand file)
 // BTF_TYPE_ID: bpf_attr_type_id union bpf_attr
@@ -227,6 +227,11 @@ test_tags! {
         __xlated("0: r1 = 1"),
         __xlated("1: r0 ="),
         __success;
+    helper_zero_size_at_max_offset:
+        __arch_x86_64,
+        __log_level("4"),
+        __msg("subprog 0 (helper_zero_size_at_max_offset) main {{.*}} stack 128"),
+        __success;
     invalidate_one_subprog:
         __arch_x86_64,
         __xlated("1: *(u64 *)(r10 -8) = r1"),
@@ -304,42 +309,48 @@ test_tags! {
     may_goto_interaction_x86_64:
         __arch_x86_64,
         __log_level("4"),
-        __msg("subprog 0 (may_goto_interaction_x86_64) main {{.*}} stack 24"),
-        __xlated("0: *(u64 *)(r10 -24) ="),
-        __xlated("1: *(u64 *)(r10 -16) ="),
-        __xlated("2: r1 = 1"),
+        __msg("subprog 0 (may_goto_interaction_x86_64) main {{.*}} stack 8"),
+        __xlated("0: r0 = "),
+        __xlated("2: r0 = &(void __percpu *)(r0)"),
         __xlated("..."),
-        __xlated("4: r0 = &(void __percpu *)(r0)"),
+        __xlated("6: r1 = 1"),
         __xlated("..."),
-        __xlated("6: r12 = *(u64 *)(r10 -24)"),
-        __xlated("7: if r12 == 0x0 goto pc+6"),
-        __xlated("8: r12 -= 1"),
-        __xlated("9: if r12 != 0x0 goto pc+2"),
-        __xlated("10: r12 = -24"),
-        __xlated("11: call unknown"),
-        __xlated("12: *(u64 *)(r10 -24) = r12"),
-        __xlated("13: *(u64 *)(r10 -8) = r1"),
-        __xlated("14: exit"),
+        __xlated("8: r0 = &(void __percpu *)(r0)"),
+        __xlated("..."),
+        __xlated("10: r2 = "),
+        __xlated("12: r2 = &(void __percpu *)(r2)"),
+        __xlated("13: r13 = *(u64 *)(r2 +0)"),
+        __xlated("14: if r13 == 0x0 goto pc+6"),
+        __xlated("15: r13 -= 1"),
+        __xlated("16: if r13 != 0x0 goto pc+2"),
+        __xlated("17: r13 = r2"),
+        __xlated("18: call unknown"),
+        __xlated("19: *(u64 *)(r2 +0) = r13"),
+        __xlated("20: *(u64 *)(r10 -8) = r1"),
+        __xlated("21: exit"),
         __success;
     may_goto_interaction:
         __arch_arm64,
         __arch_riscv64,
         __arch_loongarch,
         __log_level("4"),
-        __msg("subprog 0 (may_goto_interaction) main {{.*}} stack 24"),
-        __xlated("0: *(u64 *)(r10 -24) ="),
-        __xlated("1: *(u64 *)(r10 -16) ="),
-        __xlated("2: r1 = 1"),
-        __xlated("3: call bpf_get_smp_processor_id"),
-        __xlated("4: r12 = *(u64 *)(r10 -24)"),
-        __xlated("5: if r12 == 0x0 goto pc+6"),
-        __xlated("6: r12 -= 1"),
-        __xlated("7: if r12 != 0x0 goto pc+2"),
-        __xlated("8: r12 = -24"),
-        __xlated("9: call unknown"),
-        __xlated("10: *(u64 *)(r10 -24) = r12"),
-        __xlated("11: *(u64 *)(r10 -8) = r1"),
-        __xlated("12: exit"),
+        __msg("subprog 0 (may_goto_interaction) main {{.*}} stack 8"),
+        __xlated("0: r0 = "),
+        __xlated("2: r0 = &(void __percpu *)(r0)"),
+        __xlated("..."),
+        __xlated("6: r1 = 1"),
+        __xlated("7: call bpf_get_smp_processor_id"),
+        __xlated("8: r2 = "),
+        __xlated("10: r2 = &(void __percpu *)(r2)"),
+        __xlated("11: r13 = *(u64 *)(r2 +0)"),
+        __xlated("12: if r13 == 0x0 goto pc+6"),
+        __xlated("13: r13 -= 1"),
+        __xlated("14: if r13 != 0x0 goto pc+2"),
+        __xlated("15: r13 = r2"),
+        __xlated("16: call unknown"),
+        __xlated("17: *(u64 *)(r2 +0) = r13"),
+        __xlated("18: *(u64 *)(r10 -8) = r1"),
+        __xlated("19: exit"),
         __success;
     bpf_loop_interaction1:
         __arch_x86_64,
@@ -940,6 +951,35 @@ extern "C" fn helper_zero_size_buffer() {
             "r2 = 0;",
             "r3 = 0;",
             "call 113;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: helper_zero_size_at_max_offset
+extern "C" fn helper_zero_size_at_max_offset() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r6 = r0;",
+            "if r6 > 128 goto 1f;",
+            "r1 = 1;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "call 8;",
+            "r1 = *(u64 *)(r10 - 8);",
+            "r1 = r10;",
+            "r1 += -128;",
+            "r1 += r6;",
+            "r2 = 128;",
+            "r2 -= r6;",
+            "r3 = 0;",
+            "call 113;",
+            "1:",
             "r0 = 0;",
             "exit;",
             options(nostack)

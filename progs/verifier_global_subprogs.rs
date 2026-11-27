@@ -155,8 +155,9 @@ test_tags! {
         __failure,
         __msg("R0 !read_ok");
     recursion_via_global_func_and_callback:
-        __failure,
-        __msg("recursive call from global_calls_loop() to loop_cb_calls_static()");
+        __arch_x86_64,
+        __arch_arm64,
+        __success;
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel

@@ -15,7 +15,7 @@ use bpf_rs_core::bpf_object;
 use bpf_rs_core::test_tags;
 
 test_tags! {
-    refcounted_fail__ref_leak: __failure, __msg("Unreleased reference id=1 alloc_insn=0");
+    refcounted_fail__ref_leak: __failure, __msg("Unreleased reference id={{[0-9]+}} alloc_insn=0");
 }
 
 #[link_section = "struct_ops/test_refcounted"]

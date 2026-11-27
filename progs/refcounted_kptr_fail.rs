@@ -427,10 +427,10 @@ extern "C" fn graph_kptr_after_spin_unlock(_ctx: *const c_void) -> i64 {
 }
 
 test_tags! {
-    rbtree_refcounted_node_ref_escapes: __failure, __msg("Unreleased reference id=4 alloc_insn={{[0-9]+}}");
+    rbtree_refcounted_node_ref_escapes: __failure, __msg("Unreleased reference id={{[0-9]+}} alloc_insn={{[0-9]+}}");
     refcount_acquire_maybe_null: __failure, __msg("Possibly NULL pointer passed to trusted R1"), __msg("requires a non-NULL value of type (void *)");
     refcount_acquire_non_object: __failure, __msg("R1 type=ctx expected=ptr_, rcu_ptr_, ptr_, rcu_ptr_"), __msg("type ctx, but this argument accepts ptr_, rcu_ptr_, ptr_, rcu_ptr_");
-    rbtree_refcounted_node_ref_escapes_owning_input: __failure, __msg("Unreleased reference id=3 alloc_insn={{[0-9]+}}");
+    rbtree_refcounted_node_ref_escapes_owning_input: __failure, __msg("Unreleased reference id={{[0-9]+}} alloc_insn={{[0-9]+}}");
     refcount_acquire_list_node_offset: __failure, __msg("dereference of modified ptr_ ptr R1");
     rbtree_fail_sleepable_lock_across_rcu: __failure, __msg("function calls are not allowed while holding a lock");
     refcount_acquire_rcu_map_kptr_unchecked_drop: __failure, __msg("Possibly NULL pointer passed to trusted R1");

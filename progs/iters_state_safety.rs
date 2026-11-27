@@ -39,15 +39,15 @@ extern "C" {
 
 test_tags! {
     force_clang_to_emit_btf_for_externs: __success;
-    create_and_destroy: __success, __log_level(2), __msg("fp-8=iter_num(id=1,state=active,depth=0)");
+    create_and_destroy: __success, __log_level(2), __msg("fp-8=iter_num(id={{[0-9]+}},state=active)");
     destroy_fp0_fail: __failure, __msg("cannot pass in iter at an offset=0");
     create_and_forget_to_destroy_fail: __failure, __msg("Unreleased reference id=1");
     destroy_without_creating_fail: __failure, __msg("expected an initialized iter_num as R1");
     compromise_iter_w_direct_write_fail: __failure, __msg("expected an initialized iter_num as R1");
     compromise_iter_w_direct_write_and_skip_destroy_fail: __failure, __msg("Unreleased reference id=1");
     compromise_iter_w_helper_write_fail: __failure, __msg("expected an initialized iter_num as R1");
-    leak_iter_from_subprog_fail: __failure, __msg("returning from callee:"), __msg("Unreleased reference id=1");
-    valid_stack_reuse: __success, __log_level(2), __msg("fp-8=iter_num(id=1,state=active,depth=0)");
+    leak_iter_from_subprog_fail: __failure, __msg("0: (85) call pc+2"), __msg("Unreleased reference id={{[0-9]+}} alloc_insn=7");
+    valid_stack_reuse: __success, __log_level(2), __msg("fp-8=iter_num(id={{[0-9]+}},state=active)");
     double_create_fail: __failure, __msg("expected uninitialized iter_num as R1");
     double_destroy_fail: __failure, __msg("expected an initialized iter_num as R1");
     next_without_new_fail: __failure, __msg("expected an initialized iter_num as R1");

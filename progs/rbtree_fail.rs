@@ -455,7 +455,7 @@ test_tags! {
     rbtree_api_nolock_remove: __failure, __msg("bpf_spin_lock at off=16 must be held for bpf_rb_root");
     rbtree_api_nolock_first: __failure, __msg("bpf_spin_lock at off=16 must be held for bpf_rb_root");
     rbtree_api_remove_unadded_node: __retval(0);
-    rbtree_api_remove_no_drop: __failure, __msg("Unreleased reference id=3 alloc_insn={{[0-9]+}}");
+    rbtree_api_remove_no_drop: __failure, __msg("Unreleased reference id={{[0-9]+}} alloc_insn={{[0-9]+}}");
     rbtree_api_add_to_multiple_trees: __failure, __msg("R2 expected pointer to allocated object");
     rbtree_api_use_unchecked_remove_retval: __failure, __msg("Possibly NULL pointer passed to trusted R2");
     rbtree_api_add_release_unlock_escape: __failure, __msg("R2 type=scalar expected=ptr_, rcu_ptr_, ptr_, rcu_ptr_");

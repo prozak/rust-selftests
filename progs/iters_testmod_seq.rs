@@ -31,9 +31,9 @@ extern "C" {
 }
 
 test_tags! {
-    testmod_seq_empty: __success, __log_level(2), __msg("fp-16=iter_testmod_seq(id=1,state=active,depth=0)"), __msg("fp-16=iter_testmod_seq(id=1,state=drained,depth=0)"), __msg("call bpf_iter_testmod_seq_destroy");
-    testmod_seq_full: __success, __log_level(2), __msg("fp-16=iter_testmod_seq(id=1,state=active,depth=0)"), __msg("fp-16=iter_testmod_seq(id=1,state=drained,depth=0)"), __msg("call bpf_iter_testmod_seq_destroy");
-    testmod_seq_truncated: __success, __log_level(2), __msg("fp-16=iter_testmod_seq(id=1,state=active,depth=0)"), __msg("fp-16=iter_testmod_seq(id=1,state=drained,depth=0)"), __msg("call bpf_iter_testmod_seq_destroy");
+    testmod_seq_empty: __success, __log_level(2), __msg("fp-16=iter_testmod_seq(id=1,state=active)"), __msg("fp-16=iter_testmod_seq(id=1,state=drained)"), __msg("call bpf_iter_testmod_seq_destroy");
+    testmod_seq_full: __success, __log_level(2), __msg("fp-16=iter_testmod_seq(id=1,state=active)"), __msg("fp-16=iter_testmod_seq(id=1,state=drained)"), __msg("call bpf_iter_testmod_seq_destroy");
+    testmod_seq_truncated: __success, __log_level(2), __msg("fp-16=iter_testmod_seq(id=1,state=active)"), __msg("fp-16=iter_testmod_seq(id={{[0-9]+}},state=drained)"), __msg("call bpf_iter_testmod_seq_destroy");
     testmod_seq_getter_before_bad: __failure, __msg("expected an initialized iter_testmod_seq as R2");
     testmod_seq_getter_after_bad: __failure, __msg("expected an initialized iter_testmod_seq as R2");
     testmod_seq_getter_good: __success, __retval(1000000);

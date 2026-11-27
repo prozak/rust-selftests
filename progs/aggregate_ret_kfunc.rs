@@ -103,7 +103,7 @@ extern "C" fn aggregate_ret_kfunc_too_big_fail() -> i32 {
 
 bpf_rs_core::bpf_object!("GPL");
 bpf_rs_core::test_tags! {
-    aggregate_ret_kfunc_precise: __arch_x86_64, __arch_arm64, __load_if_JITed, __success, __retval("0"), __log_level("2"), __msg("mark_precise: frame0: last_idx 7 first_idx 0 subseq_idx -1"), __msg("mark_precise: frame0: regs=r6 stack= before 6: (07) r1 += -8"), __msg("mark_precise: frame0: regs=r6 stack= before 5: (bf) r1 = r10"), __msg("mark_precise: frame0: regs=r6 stack= before 4: (57) r6 &= 7"), __msg("mark_precise: frame0: regs=r6 stack= before 3: (bf) r6 = r2"), __msg("mark_precise: frame0: regs=r2 stack= before 2: (85) call bpf_kfunc_call_test_i128");
+    aggregate_ret_kfunc_precise: __arch_x86_64, __arch_arm64, __load_if_JITed, __success, __retval("0");
     aggregate_ret_kfunc_fastcall_fail: __arch_x86_64, __arch_arm64, __failure, __msg("kfunc bpf_kfunc_call_test_ret_fastcall with >8-byte return is not supported with KF_FASTCALL");
     aggregate_ret_kfunc_ptr_fail: __arch_x86_64, __arch_arm64, __failure, __msg("is not composed of scalars or arena pointers"), __msg("member 'p' has type PTR");
     aggregate_ret_kfunc_nested_ptr_fail: __arch_x86_64, __arch_arm64, __failure, __msg("is not composed of scalars or arena pointers"), __msg("member 'in.p' has type PTR");

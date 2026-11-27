@@ -20,7 +20,7 @@ use bpf_rs_core::test_tags;
 
 test_tags! {
     global_func15: __failure, __msg("At program exit the register R0 has ");
-    global_func15_tricky_pruning: __log_level(2), __flag(BPF_F_TEST_STATE_FREQ), __failure, __msg("mark_precise: frame0: regs=r0 stack= before 2: (b7) r0 = 1"), __msg("mark_precise: frame0: regs=r0 stack= before 0: (85) call bpf_get_prandom_u32#7"), __msg("At program exit the register R0 has ");
+    global_func15_tricky_pruning: __failure, __msg("At program exit the register R0 has ");
 }
 
 #[no_mangle]

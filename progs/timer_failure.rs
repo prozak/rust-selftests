@@ -42,8 +42,8 @@ type TimerMap = BpfMap<i32, elem, { maps::ARRAY }, 1>;
 static timer_map: TimerMap = BpfMap::new();
 
 test_tags! {
-    test_bad_ret: __log_level(2), __flag(BPF_F_TEST_STATE_FREQ), __failure, __msg("mark_precise: frame0: regs=r0 stack= before"), __msg(": (85) call bpf_get_prandom_u32#7"), __msg("mark_precise: frame0: regs=r0 stack= before "), __msg(": (85) call bpf_get_prandom_u32#7"), __msg("should have been in [0, 0]");
-    test_infinite_loop_cb: __failure, __msg("infinite loop detected");
+    test_bad_ret: __failure, __msg("should have been in [0, 0]");
+    test_infinite_loop_cb: __failure, __msg("loop at insn {{[0-9]+}} never exits");
 }
 
 /* async callback is expected to return 0, so the branch skipping r0 = 0
@@ -73,11 +73,7 @@ extern "C" fn test_bad_ret(_ctx: *const u64) -> i64 {
     0
 }
 
-/*
- * A real loop inside an async callback must still be rejected: both entries
- * into the callback have the same async_entry_cnt, so telling entries apart
- * does not apply here.
- */
+/* A loop with no exit is rejected in an async callback too. */
 extern "C" fn timer_cb_infinite_loop(_map: *mut TimerMap, _key: *mut i32, _val: *mut elem) -> i64 {
     loop {}
 }

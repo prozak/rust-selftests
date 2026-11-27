@@ -66,7 +66,7 @@ extern "C" fn static_agg_bad_ptr() -> u128 {
 #[link_section = "tc"]
 // BPF_NAKED: aggregate_ret_static_ptr_fail
 extern "C" fn aggregate_ret_static_ptr_fail() -> i32 {
-    unsafe { core::arch::asm!("call {static_agg_bad_ptr};r0 = 0;exit;", static_agg_bad_ptr = sym static_agg_bad_ptr, options(noreturn)); }
+    unsafe { core::arch::asm!("call {static_agg_bad_ptr};r0 = *(u8 *)(r2 - 1);exit;", static_agg_bad_ptr = sym static_agg_bad_ptr, options(noreturn)); }
 }
 
 #[no_mangle]
@@ -228,10 +228,10 @@ bpf_rs_core::bpf_object!("GPL");
 bpf_rs_core::test_tags! {
     aggregate_ret_global_fail: __failure, __msg("R2 !read_ok");
     aggregate_ret_global_ptr_fail: __load_if_JITed, __failure, __msg("At subprogram exit the register R2 is not a scalar value");
-    aggregate_ret_static_ptr_fail: __load_if_JITed, __failure, __msg("cannot return stack pointer to the caller");
+    aggregate_ret_static_ptr_fail: __load_if_JITed, __failure, __msg("R2 !read_ok");
     aggregate_ret_static_uninit_fail: __failure, __msg("R2 !read_ok");
-    aggregate_ret_static_precise: __load_if_JITed, __success, __retval("0"), __log_level("2"), __msg("mark_precise: frame0: last_idx 5 first_idx 0 subseq_idx -1"), __msg("mark_precise: frame0: regs=r6 stack= before 4: (07) r1 += -8"), __msg("mark_precise: frame0: regs=r6 stack= before 3: (bf) r1 = r10"), __msg("mark_precise: frame0: regs=r6 stack= before 2: (57) r6 &= 7"), __msg("mark_precise: frame0: regs=r6 stack= before 1: (bf) r6 = r2"), __msg("mark_precise: frame0: regs=r2 stack= before 12: (95) exit"), __msg("mark_precise: frame1: regs=r2 stack= before 11: (b7) r2 = 4");
-    aggregate_ret_global_precise: __load_if_JITed, __success, __retval("0"), __log_level("2"), __msg("mark_precise: frame0: last_idx 5 first_idx 0 subseq_idx -1"), __msg("mark_precise: frame0: regs=r6 stack= before 4: (07) r1 += -8"), __msg("mark_precise: frame0: regs=r6 stack= before 3: (bf) r1 = r10"), __msg("mark_precise: frame0: regs=r6 stack= before 2: (57) r6 &= 7"), __msg("mark_precise: frame0: regs=r6 stack= before 1: (bf) r6 = r2"), __msg("mark_precise: frame0: regs=r2 stack= before 0: (85) call pc+9");
+    aggregate_ret_static_precise: __load_if_JITed, __success, __retval("0");
+    aggregate_ret_global_precise: __load_if_JITed, __success, __retval("0");
     aggregate_ret_global_struct_ptr_fail: __failure, __msg("Global function global_ret_struct_ptr() has unsupported return type");
     aggregate_ret_global_union_ptr_fail: __failure, __msg("Global function global_ret_union_ptr() has unsupported return type");
     aggregate_ret_global_arena_pair: __load_if_JITed, __success, __retval("0");

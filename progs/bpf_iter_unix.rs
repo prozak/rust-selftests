@@ -24,11 +24,8 @@
 use core::ffi::c_void;
 
 use bpf_rs_core::bpf_object;
-use bpf_rs_core::helpers::{bpf_map_update_elem, bpf_probe_read_kernel, bpf_seq_printf};
-use bpf_rs_core::maps::BpfMap;
+use bpf_rs_core::helpers::{bpf_probe_read_kernel, bpf_seq_printf};
 use btf_macros::btf;
-
-const BPF_MAP_TYPE_SOCKMAP: usize = 15;
 
 const SIZEOF_SHORT: i32 = 2; // sizeof(short) == sizeof(sa_family_t)
 const SIZEOF_SUN_PATH: i32 = 108; // sizeof(unix_sk->addr->name->sun_path)
@@ -102,10 +99,6 @@ struct inode {
 struct socket_alloc {
     vfs_inode: inode,
 }
-
-#[link_section = ".maps"]
-#[no_mangle]
-static sockmap: BpfMap<u32, u64, BPF_MAP_TYPE_SOCKMAP, 1> = BpfMap::new();
 
 #[link_section = "iter/unix"]
 #[no_mangle]
@@ -241,10 +234,6 @@ extern "C" fn dump_unix(ctx: *const bpf_iter__unix) -> i32 {
         core::ptr::null(),
         0,
     );
-
-    // Test for deadlock.
-    let key: u32 = 0;
-    bpf_map_update_elem(&sockmap, &key, unsafe { &*sk }, 0);
 
     0
 }

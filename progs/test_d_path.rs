@@ -106,7 +106,7 @@ extern "C" fn prog_stat(ctx: *const u64) -> i32 {
     0
 }
 
-#[link_section = "fentry/filp_close"]
+#[link_section = "fentry/filp_close_sync"]
 #[no_mangle]
 extern "C" fn prog_close(ctx: *const u64) -> i32 {
     let file_ptr = fentry_arg(ctx, 0) as *mut file;

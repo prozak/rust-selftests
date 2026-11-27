@@ -91,6 +91,8 @@ static flow_map: BpfMap<u32, u64, { maps::HASH }, 1> = BpfMap::new();
 
 #[no_mangle]
 static mut target_rate: u64 = 0;
+#[no_mangle]
+static mut tx_start_ns: u64 = 0;
 
 #[inline(always)]
 fn throttle_flow(skb: *mut __sk_buff) -> i32 {
@@ -141,7 +143,7 @@ fn throttle_flow(skb: *mut __sk_buff) -> i32 {
 }
 
 #[inline(always)]
-fn handle_tcp(skb: *mut __sk_buff, tcp: *const tcphdr) -> i32 {
+fn handle_tcp(skb: *mut __sk_buff, tcp: *const tcphdr, hdr_len: u32) -> i32 {
     let data_end = vload!((*skb).data_end) as usize;
 
     // drop malformed packets
@@ -151,6 +153,12 @@ fn handle_tcp(skb: *mut __sk_buff, tcp: *const tcphdr) -> i32 {
 
     let source = unsafe { core::ptr::read_unaligned(core::ptr::addr_of!((*tcp).source)) };
     if source == htons(9000) {
+        // Note when the first packet with data goes out
+        // (tcp->doff: the high nibble of byte 12)
+        let doff = (unsafe { core::ptr::read_unaligned((tcp as *const u8).add(12)) } >> 4) as u32;
+        if unsafe { tx_start_ns } == 0 && vload!((*skb).len) > hdr_len + doff * 4 {
+            unsafe { tx_start_ns = bpf_ktime_get_ns() };
+        }
         return throttle_flow(skb);
     }
 
@@ -179,7 +187,11 @@ fn handle_ipv4(skb: *mut __sk_buff) -> i32 {
 
     let protocol = unsafe { core::ptr::read_unaligned(core::ptr::addr_of!((*iph).protocol)) };
     if protocol == IPPROTO_TCP {
-        return handle_tcp(skb, (iph as usize + ihl) as *const tcphdr);
+        return handle_tcp(
+            skb,
+            (iph as usize + ihl) as *const tcphdr,
+            (core::mem::size_of::<ethhdr>() + ihl) as u32,
+        );
     }
 
     TC_ACT_OK

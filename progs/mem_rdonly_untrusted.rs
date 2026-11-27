@@ -39,8 +39,14 @@ struct nameidata {
 }
 
 #[btf]
+struct mm_struct {
+    arg_start: u64,
+}
+
+#[btf]
 struct task_struct {
     nameidata: *mut nameidata,
+    mm: *mut mm_struct,
 }
 
 #[allow(non_camel_case_types)]
@@ -134,6 +140,24 @@ extern "C" fn ldx_is_ok_bad_addr(_ctx: *const c_void) -> i32 {
         }
         let p = bpf_rdonly_cast(null(), 0) as *const i8;
         *p.add(0x7fff) as i32
+    }
+}
+
+#[link_section = "syscall"]
+#[no_mangle]
+extern "C" fn ldx_is_ok_tagged_user_addr(_ctx: *const c_void) -> i32 {
+    unsafe {
+        let task: *mut task_struct = bpf_get_current_task_btf();
+
+        if feat_rdonly_cast_to_void_exists() == 0 {
+            return 42;
+        }
+
+        /* arm64 ignores the top byte of a user address */
+        let mm: *mut mm_struct = *(&*task).mm().as_ptr();
+        let arg_start: u64 = *(&*mm).arg_start().as_ptr();
+        let p = bpf_rdonly_cast((arg_start | 1u64 << 60) as *const c_void, 0) as *const i8;
+        *p as i32
     }
 }
 
@@ -270,9 +294,9 @@ extern "C" fn mixed_mem_untrusted_btf_id_type(_ctx: *const c_void) -> i32 {
          */
         let v: u64;
         asm!(
-            "r7 = {p}",
-            "if {zero} != 0 goto +1",
             "r7 = {q}",
+            "if {zero} == 0 goto +1",
+            "r7 = {p}",
             "r8 = *(u64 *)(r7 + 0)",
             "{v} = r8",
             v = out(reg) v,
@@ -312,9 +336,9 @@ extern "C" fn mixed_mem_btf_id_type(_ctx: *const c_void) -> i32 {
          */
         let v: u64;
         asm!(
-            "r7 = {p}",
-            "if {zero} != 0 goto +1",
             "r7 = {q}",
+            "if {zero} == 0 goto +1",
+            "r7 = {p}",
             "r8 = *(u32 *)(r7 + 0)",
             "{v} = r8",
             v = out(reg) v,
@@ -360,9 +384,9 @@ extern "C" fn mixed_rdonly_mem_btf_id_type(_ctx: *const c_void) -> i32 {
          */
         let v: u64;
         asm!(
-            "r7 = {p}",
-            "if {zero} != 0 goto +1",
             "r7 = {q}",
+            "if {zero} == 0 goto +1",
+            "r7 = {p}",
             "r8 = *(u32 *)(r7 + 0)",
             "{v} = r8",
             v = out(reg) v,
@@ -394,9 +418,9 @@ extern "C" fn mixed_mem_mem_type(_ctx: *const c_void) -> i32 {
          */
         let v: u64;
         asm!(
-            "r7 = {q}",
-            "if {zero} == 0 goto +1",
             "r7 = {p}",
+            "if {zero} != 0 goto +1",
+            "r7 = {q}",
             "r8 = *(u64 *)(r7 + 0)",
             "{v} = r8",
             v = out(reg) v,
@@ -543,6 +567,7 @@ extern "C" fn ldx_is_ok_commuted_addr(_ctx: *const c_void) -> i32 {
 bpf_rs_core::test_tags! {
     btf_id_to_ptr_mem: __success, __log_level("2"), __msg("r8 = *(u64 *)(r7 +0)          ; R7=ptr_nameidata(imm={{[0-9]+}}) R8=rdonly_untrusted_mem(sz=0)"), __msg("r9 = *(u8 *)(r8 +0)           ; R8=rdonly_untrusted_mem(sz=0) R9=scalar");
     ldx_is_ok_bad_addr: __success, __retval("0");
+    ldx_is_ok_tagged_user_addr: __success, __retval("0");
     ldx_is_ok_good_addr: __success, __retval("1");
     offset_not_tracked: __success;
     stx_not_ok: __failure, __msg("cannot write into rdonly_untrusted_mem");

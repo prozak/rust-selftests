@@ -59,6 +59,14 @@ struct bpf_spin_lock {
     val: u32,
 }
 
+#[allow(non_upper_case_globals)]
+static kfunc_const_data: [u8; 17] = *b"read-only source\0";
+// C: `static const struct prog_test_pass1 kfunc_const_struct = { .x0 = 1 };`
+// (16 bytes, x0 first; a byte array for the reason given at
+// bpf_kfunc_call_test_pass1 below)
+#[allow(non_upper_case_globals)]
+static kfunc_const_struct: [u8; 16] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
 // C: `static struct bpf_spin_lock kfunc_call_lock SEC(".data.A");` -- a
 // private static keeps the BTF_VAR_STATIC linkage (see res_spin_lock.rs).
 #[allow(non_upper_case_globals)]
@@ -93,6 +101,8 @@ extern "C" {
     fn bpf_kfunc_call_test_pass2(p: *mut [u8; 88]);
     fn bpf_kfunc_call_test_mem_len_pass1(mem: *mut c_void, len: i32);
     fn bpf_kfunc_call_test_mem_len_fail2(mem: *mut u64, len: i32);
+    fn bpf_kfunc_call_test_const_mem(mem: *const c_void, mem__sz: i32);
+    fn bpf_kfunc_call_test_const_struct(p: *const [u8; 16]);
     fn bpf_kfunc_call_test_get_rdwr_mem(p: *mut ProgTestRefKfunc, size: i32) -> *mut i32;
     fn bpf_kfunc_call_test_get_rdonly_mem(p: *mut ProgTestRefKfunc, size: i32) -> *mut i32;
     fn bpf_kfunc_call_test_static_unused_arg(arg: u32, unused: u32) -> u32;
@@ -251,6 +261,31 @@ extern "C" fn kfunc_call_test_pass(skb: *const __sk_buff) -> i32 {
         bpf_kfunc_call_test_mem_len_fail2(&mut b as *mut u64, -1);
     }
 
+    0
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+extern "C" fn kfunc_call_test_const_mem(_skb: *const __sk_buff) -> i32 {
+    // C: `char stack_data[] = "read-write";`. Stored piecewise: a copy of the
+    // 11-byte literal becomes a call to a memcpy kfunc the kernel lacks.
+    let mut stack_data = core::mem::MaybeUninit::<[u8; 11]>::uninit();
+
+    unsafe {
+        let d = stack_data.as_mut_ptr() as *mut u8;
+        (d as *mut u64).write_unaligned(u64::from_le_bytes(*b"read-wri"));
+        (d.add(8) as *mut u16).write_unaligned(u16::from_le_bytes(*b"te"));
+        d.add(10).write(0);
+        bpf_kfunc_call_test_const_mem(
+            core::ptr::addr_of!(kfunc_const_data) as *const c_void,
+            core::mem::size_of_val(&kfunc_const_data) as i32,
+        );
+        bpf_kfunc_call_test_const_mem(
+            d as *const c_void,
+            11,
+        );
+        bpf_kfunc_call_test_const_struct(core::ptr::addr_of!(kfunc_const_struct));
+    }
     0
 }
 

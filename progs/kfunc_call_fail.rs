@@ -28,6 +28,9 @@ struct bpf_spin_lock {
     val: u32,
 }
 
+#[allow(non_upper_case_globals)]
+static kfunc_mem_rodata: [u8; 15] = *b"read-only data\0";
+
 // C: `static struct bpf_spin_lock kfunc_call_lock SEC(".data.A");` -- a
 // private static keeps the BTF_VAR_STATIC linkage (see res_spin_lock.rs).
 #[allow(non_upper_case_globals)]
@@ -87,6 +90,18 @@ extern "C" fn kfunc_syscall_test_null_fail(args: *mut syscall_test_args) -> i32 
         bpf_kfunc_call_test_mem_len_pass1(
             args as *mut c_void,
             core::mem::size_of::<syscall_test_args>() as i32,
+        );
+    }
+    0
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+extern "C" fn kfunc_call_test_mem_len_fail_readonly(_skb: *const __sk_buff) -> i32 {
+    unsafe {
+        bpf_kfunc_call_test_mem_len_pass1(
+            core::ptr::addr_of!(kfunc_mem_rodata) as *mut c_void,
+            core::mem::size_of_val(&kfunc_mem_rodata) as i32,
         );
     }
     0

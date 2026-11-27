@@ -29,7 +29,7 @@ extern "C" {
     fn bbr_undo_cwnd(sk: *mut c_void) -> u32;
     fn bbr_cwnd_event_tx_start(sk: *mut c_void);
     fn bbr_ssthresh(sk: *mut c_void) -> u32;
-    fn bbr_min_tso_segs(sk: *mut c_void) -> u32;
+    fn bbr_tso_segs(sk: *mut c_void, mss_now: u32) -> u32;
     fn bbr_set_state(sk: *mut c_void, new_state: u8);
 
     fn dctcp_init(sk: *mut c_void);
@@ -135,9 +135,10 @@ extern "C" fn ssthresh(ctx: *const u64) -> u32 {
 
 #[link_section = "struct_ops"]
 #[no_mangle]
-extern "C" fn min_tso_segs(ctx: *const u64) -> u32 {
+extern "C" fn tso_segs(ctx: *const u64) -> u32 {
     let sk = arg(ctx, 0) as *mut c_void;
-    unsafe { bbr_min_tso_segs(sk) }
+    let mss_now = arg(ctx, 1) as u32;
+    unsafe { bbr_tso_segs(sk, mss_now) }
 }
 
 #[link_section = "struct_ops"]
@@ -175,7 +176,7 @@ struct tcp_congestion_ops {
     cwnd_event: extern "C" fn(*const u64),
     cwnd_event_tx_start: extern "C" fn(*const u64),
     ssthresh: extern "C" fn(*const u64) -> u32,
-    min_tso_segs: extern "C" fn(*const u64) -> u32,
+    tso_segs: extern "C" fn(*const u64) -> u32,
     set_state: extern "C" fn(*const u64),
     pkts_acked: extern "C" fn(*const u64),
     name: [u8; 16],
@@ -195,7 +196,7 @@ static tcp_ca_kfunc: tcp_congestion_ops = tcp_congestion_ops {
     cwnd_event,
     cwnd_event_tx_start,
     ssthresh,
-    min_tso_segs,
+    tso_segs,
     set_state,
     pkts_acked,
     name: *b"tcp_ca_kfunc\0\0\0\0",

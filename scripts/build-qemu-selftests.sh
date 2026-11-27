@@ -54,7 +54,6 @@ make -C "${KSRC}/tools/testing/selftests/bpf" \
     OUTPUT="${OUT}/" \
     CLANG="${LLVM_PREFIX}/bin/clang" \
     LLC="${LLVM_PREFIX}/bin/llc" \
-    LD="${LLVM_PREFIX}/bin/ld.lld" \
     BPFTOOL="${BPFTOOL_OUT}/bpftool" \
     VMLINUX_BTF="${KSRC}/vmlinux" \
     ARCH=x86_64 SKIP_LLVM=1 BPF_STRICT_BUILD=0 \

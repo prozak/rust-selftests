@@ -17,9 +17,11 @@ pub static __ksock_ctx_map: BpfMap<i32, __ksock_ctx_value, ARRAY, 1> = BpfMap::n
 extern "C" {
     pub fn bpf_ksock_create(opts: *const bpf_ksock_create_opts, size: u32, err: *mut i32) -> *mut bpf_ksock;
     pub fn bpf_ksock_release(ks: *mut bpf_ksock);
+    pub fn bpf_ksock_bind(ks: *mut bpf_ksock, addr: *const c_void, size: u32) -> i32;
     pub fn bpf_ksock_connect(ks: *mut bpf_ksock, addr: *const c_void, size: u32) -> i32;
     pub fn bpf_ksock_acquire(ks: *mut bpf_ksock) -> *mut bpf_ksock;
     pub fn bpf_ksock_send(ks: *mut bpf_ksock, data: *const c_void, size: u32) -> i32;
+    pub fn bpf_ksock_sendto(ks: *mut bpf_ksock, data: *const c_void, size: u32, addr: *const c_void, addr_size: u32) -> i32;
     pub fn bpf_rcu_read_lock();
     pub fn bpf_rcu_read_unlock();
 }

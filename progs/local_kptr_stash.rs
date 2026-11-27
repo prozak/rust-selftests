@@ -2,6 +2,7 @@
 /* Copyright (c) 2023 Meta Platforms, Inc. and affiliates. */
 #![no_std]
 #![no_main]
+#![feature(asm_experimental_arch)]
 
 // Direct translation of tools/testing/selftests/bpf/progs/local_kptr_stash.c
 // (bpf-rs-core idiom).
@@ -152,6 +153,19 @@ extern "C" fn less(a: *mut bpf_rb_node, b: *const bpf_rb_node) -> bool {
     }
 }
 
+// C: `__attribute__((nomerge)) extern void bpf_obj_drop(void *p)`, "do not
+// make one call for the drop of plain_local and the drop of node_data": the
+// verifier rejects one call instruction used with two types. Rust has no
+// nomerge; the `goto +0` after the call (a nop the verifier removes) keeps
+// this call's tail different from that of the node_data drops, so LLVM
+// cannot fold them. An empty asm statement would do for LLVM but leaves two
+// line_info records at one instruction, which the kernel rejects.
+#[inline(always)]
+unsafe fn drop_plain_local(p: *mut plain_local) {
+    bpf_obj_drop(p.cast());
+    core::arch::asm!("goto +0", options(nomem, nostack, preserves_flags));
+}
+
 unsafe fn create_and_stash(idx: i32, val: i32) -> i32 {
     let mapval = bpf_map_lookup_elem(&some_nodes, &idx) as *mut map_value;
     if mapval.is_null() {
@@ -165,7 +179,7 @@ unsafe fn create_and_stash(idx: i32, val: i32) -> i32 {
 
     let res = bpf_obj_new(node_data_id()) as *mut node_data;
     if res.is_null() {
-        bpf_obj_drop(inner_local_kptr.cast());
+        drop_plain_local(inner_local_kptr);
         return 3;
     }
     (*res).key = val as i64;
@@ -177,7 +191,7 @@ unsafe fn create_and_stash(idx: i32, val: i32) -> i32 {
     .cast();
     if !inner_local_kptr.is_null() {
         // Should never happen, we just obj_new'd res
-        bpf_obj_drop(inner_local_kptr.cast());
+        drop_plain_local(inner_local_kptr);
         bpf_obj_drop(res.cast());
         return 4;
     }

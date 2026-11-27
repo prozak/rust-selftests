@@ -11,6 +11,8 @@ use bpf_rs_core::{helpers::{bpf_map_lookup_elem, bpf_kptr_xchg, bpf_get_current_
 #[no_mangle]
 static mut send_data: [u8; 32] = *b"hello from bpf ksock\0\0\0\0\0\0\0\0\0\0\0\0";
 #[no_mangle]
+static mut local_port: u16 = 0;
+#[no_mangle]
 static mut ipv4_remote: u32 = 0;
 #[no_mangle]
 static mut remote_port: u16 = 0;
@@ -31,7 +33,12 @@ extern "C" fn ksock_setup(_arg0: *const c_void) -> i32 {
     unsafe {
         let ks = bpf_ksock_create(&opts, 4, &mut err);
         if ks.is_null() { return err; }
-        let addr = SockAddr { family: 2, port: remote_port.to_be(), addr: ipv4_remote, rest: [0; 5] };
+        // 127.0.0.2
+        let mut addr = SockAddr { family: 2, port: local_port.to_be(), addr: 0x7f000002u32.to_be(), rest: [0; 5] };
+        err = bpf_ksock_bind(ks, (&addr as *const SockAddr).cast(), 28);
+        if err != 0 { bpf_ksock_release(ks); return err; }
+        addr.port = remote_port.to_be();
+        addr.addr = ipv4_remote;
         err = bpf_ksock_connect(ks, (&addr as *const SockAddr).cast(), 28);
         if err != 0 { bpf_ksock_release(ks); return err; }
         let v = bpf_map_lookup_elem(&__ksock_ctx_map, &0u32) as *mut __ksock_ctx_value;

@@ -376,7 +376,6 @@ extern "C" fn regalloc_in_callee() {
             "r7 = r0;",
             "call 7;",
             "r1 = r0;",
-            "r2 = r0;",
             "r3 = r7;",
             "call {regalloc_in_callee__1};",
             "l0_8:",
@@ -394,6 +393,7 @@ extern "C" fn regalloc_in_callee() {
 extern "C" fn regalloc_in_callee__1() {
     unsafe {
         core::arch::asm!(
+            "r2 = r1;",
             "if r1 s> 20 goto l0_9;",
             "if r2 s< 0 goto l0_9;",
             "r3 += r1;",

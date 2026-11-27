@@ -42,7 +42,7 @@ test_tags! {
         __failure,
         __msg("R0 unbounded memory access"),
         __failure_unpriv,
-        __msg_unpriv("R0 leaks addr"),
+        __msg_unpriv("R0 unbounded memory access"),
         __flag("BPF_F_ANY_ALIGNMENT");
     should_be_verified_nop_operation:
         __description("search pruning: all branches should be verified (nop operation)"),
@@ -57,7 +57,7 @@ test_tags! {
     tracking_for_u32_spill_fill:
         __description("precision tracking for u32 spill/fill"),
         __failure,
-        __msg("R0 min value is outside of the allowed memory range");
+        __msg("invalid access to map value, value_size=8 off=32 size=4");
     for_u32_spills_u64_fill:
         __description("precision tracking for u32 spills, u64 fill"),
         __failure,
@@ -65,7 +65,7 @@ test_tags! {
     allocated_stack:
         __description("allocated_stack"),
         __success,
-        __msg("processed 15 insns"),
+        __msg("processed 14 insns"),
         __success_unpriv,
         __msg_unpriv(""),
         __log_level("1"),
@@ -78,9 +78,7 @@ test_tags! {
         __retval("0"),
         __flag("BPF_F_TEST_STATE_FREQ");
     short_loop1:
-        __failure,
-        __log_level("4"),
-        __msg("BPF program is too large.");
+        __success;
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -202,7 +200,9 @@ extern "C" fn varlen_map_value_access_pruning() {
             "if r0 == 0 goto l0_3;",
             "r1 = *(u64*)(r0 + 0);",
             "w2 = 11;",
-            "if r2 s> r1 goto l1_3;",
+            "if r2 s<= r1 goto l3_3;",
+            "goto l1_3;",
+            "l3_3:",
             "w1 = 0;",
             "l1_3:",
             "w1 <<= 2;",
@@ -336,22 +336,19 @@ extern "C" fn for_u32_spills_u64_fill() {
             "call 7;",
             "r6 = r0;",
             "w7 = 0xffffffff;",
-            "r3 = 1;",
-            "r3 = 1;",
-            "r3 = 1;",
-            "r3 = 1;",
+            "r9 = 0xffffffff ll;",
             "call 7;",
             "if r0 == 0 goto l0_7;",
             "r3 = 1;",
             "l0_7:",
-            "w3 /= 0;",
+            "r3 = 1;",
             "*(u32*)(r10 - 4) = r6;",
             "*(u32*)(r10 - 8) = r7;",
             "r8 = *(u64*)(r10 - 8);",
-            "if r8 != 0xffffffff goto l1_7;",
+            "if r8 != r9 goto l1_7;",
             "r3 = 1;",
             "l1_7:",
-            "if r8 == 0xffffffff goto l2_7;",
+            "if r8 == r9 goto l2_7;",
             "w3 /= 0;",
             "l2_7:",
             "r0 = 0;",

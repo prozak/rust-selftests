@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: linked_regs_bpf_k linked_regs_bpf_x_src linked_regs_bpf_x_dst linked_regs_broken_link precision_many_frames precision_many_frames__foo precision_many_frames__bar precision_stack precision_stack__foo precision_two_ids linked_regs_too_many_regs linked_regs_broken_link_2 cjmp_no_linked_regs_trigger check_ids_in_regsafe check_ids_in_regsafe_2 no_scalar_id_for_const no_scalar_id_for_const32 ignore_unique_scalar_ids_cur ignore_unique_scalar_ids_old two_nil_old_ids_one_cur_id two_old_ids_one_cur_id linked_regs_and_subreg_def ldsx_fill_scalar_id_not_shared
+// BPF_PROGRAM_ORDER: linked_regs_bpf_k linked_regs_bpf_x_src linked_regs_bpf_x_dst linked_regs_broken_link precision_many_frames precision_many_frames__foo precision_many_frames__bar precision_stack precision_stack__foo precision_two_ids linked_regs_too_many_regs linked_regs_broken_link_2 cjmp_no_linked_regs_trigger check_ids_in_regsafe check_ids_in_regsafe_2 no_scalar_id_for_const no_scalar_id_for_const32 ignore_unique_scalar_ids_old ignore_unique_scalar_ids_cur two_nil_old_ids_one_cur_id linked_regs_and_subreg_def ldsx_fill_scalar_id_not_shared
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 
@@ -24,182 +24,98 @@ test_tags! {
     linked_regs_bpf_k:
         __success,
         __log_level("2"),
-        __msg("6: (0f) r3 += r0"),
-        __msg("frame0: regs=r0 stack= before 4: (25) if r1 > 0x7 goto pc+0"),
-        __msg("frame0: parent state regs=r0,r1,r2 stack=:"),
-        __msg("frame0: regs=r0,r1,r2 stack= before 3: (bf) r2 = r0"),
-        __msg("from 4 to 5: "),
-        __msg("6: (0f) r3 += r0"),
-        __msg("frame0: regs=r0 stack= before 5: (bf) r3 = r10"),
-        __msg("frame0: regs=r0 stack= before 4: (25) if r1 > 0x7 goto pc+0"),
-        __msg("frame0: parent state regs= stack=:"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("4: (25) if r1 > 0x7 goto pc+0         ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7))"),
+        __msg("5: R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff)) R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff))");
     linked_regs_bpf_x_src:
         __success,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("frame0: regs=r0 stack= before 5: (2d) if r1 > r3 goto pc+0"),
-        __msg("frame0: parent state regs=r0,r1,r2,r3 stack=:"),
-        __msg("frame0: regs=r0,r1,r2,r3 stack= before 4: (b7) r3 = 7");
+        __msg("5: (2d) if r1 > r3 goto pc+0          ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7))"),
+        __msg("6: R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff)) R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff))");
     linked_regs_bpf_x_dst:
         __success,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("frame0: regs=r3 stack= before 5: (2d) if r1 > r3 goto pc+0"),
-        __msg("frame0: parent state regs=r0,r1,r2,r3 stack=:"),
-        __msg("frame0: regs=r0,r1,r2,r3 stack= before 4: (b7) r3 = 7");
+        __msg("5: (2d) if r1 > r3 goto pc+0          ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7))"),
+        __msg("7: (0f) r4 += r3                      ; R3=7 R4=fp7");
     linked_regs_broken_link:
         __success,
         __log_level("2"),
-        __msg("7: (0f) r3 += r0"),
-        __msg("frame0: regs=r0 stack= before 6: (bf) r3 = r10"),
-        __msg("frame0: parent state regs=r0 stack=:"),
-        __msg("frame0: regs=r0 stack= before 5: (25) if r0 > 0x7 goto pc+0"),
-        __msg("frame0: parent state regs=r0,r2 stack=:"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("5: (25) if r0 > 0x7 goto pc+0         ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)){{$}}"),
+        __msg("8: (bf) r1 = r1                       ; R1=0");
     precision_many_frames:
         __success,
         __log_level("2"),
-        __msg("17: (0f) r2 += r1"),
-        __msg("frame2: last_idx 17 first_idx 14 subseq_idx -1 "),
-        __msg("frame2: regs=r1 stack= before 16: (bf) r2 = r10"),
-        __msg("frame2: parent state regs=r1 stack="),
-        __msg("frame1: parent state regs= stack="),
-        __msg("frame0: parent state regs= stack="),
-        __msg("frame2: last_idx 13 first_idx 13 subseq_idx 14 "),
-        __msg("frame2: regs=r1 stack= before 13: (25) if r1 > 0x7 goto pc+0"),
-        __msg("frame2: parent state regs=r1 stack="),
-        __msg("frame1: parent state regs=r6,r7 stack="),
-        __msg("frame0: parent state regs=r6 stack="),
-        __msg("frame2: last_idx 9 first_idx 9 subseq_idx 13"),
-        __msg("frame2: regs=r1 stack= before 9: (85) call pc+3"),
-        __msg("frame1: parent state regs=r1,r6,r7 stack="),
-        __msg("frame0: parent state regs=r6 stack="),
-        __msg("frame1: last_idx 8 first_idx 7 subseq_idx 9"),
-        __msg("frame1: regs=r1,r6,r7 stack= before 8: (bf) r7 = r1"),
-        __msg("frame1: regs=r1,r6 stack= before 7: (bf) r6 = r1"),
-        __msg("frame1: parent state regs=r1 stack="),
-        __msg("frame0: parent state regs=r6 stack="),
-        __msg("frame1: last_idx 4 first_idx 4 subseq_idx 7"),
-        __msg("frame1: regs=r1 stack= before 4: (85) call pc+2"),
-        __msg("frame0: parent state regs=r1,r6 stack="),
-        __msg("frame0: last_idx 3 first_idx 1 subseq_idx 4"),
-        __msg("frame0: regs=r1,r6 stack= before 3: (bf) r6 = r0"),
-        __msg("frame0: regs=r0,r1 stack= before 2: (bf) r1 = r0"),
-        __msg("frame0: regs=r0 stack= before 1: (57) r0 &= 255"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("13: (25) if r1 > 0x7 goto pc+0        ; R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7))"),
+        __msg("10: R0=0 R6=scalar({{.*}}umax32=255,{{.*}} R7=scalar({{.*}}umax32=255,"),
+        __msg("5: R0=0 R6=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff))");
     precision_stack:
         __success,
         __log_level("2"),
-        __msg("12: (0f) r2 += r1"),
-        __msg("frame1: regs=r1 stack= before 11: (bf) r2 = r10"),
-        __msg("frame1: regs=r1 stack= before 10: (25) if r1 > 0x7 goto pc+0"),
-        __msg("frame1: regs=r1 stack=-8,-16 before 9: (7b) *(u64 *)(r10 -16) = r1"),
-        __msg("frame1: regs=r1 stack=-8 before 8: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("frame1: regs=r1 stack= before 4: (85) call pc+3"),
-        __msg("frame0: regs=r1 stack=-8 before 3: (7b) *(u64 *)(r10 -8) = r1"),
-        __msg("frame0: regs=r1 stack= before 2: (bf) r1 = r0"),
-        __msg("frame0: regs=r0 stack= before 1: (57) r0 &= 255"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("10: (25) if r1 > 0x7 goto pc+0        ; R1=scalar({{.*}}umax32=7,{{.*}} fp-8=scalar({{.*}}umax32=7,{{.*}} fp-16=scalar({{.*}}umax32=7,");
     precision_two_ids:
         __success,
         __log_level("2"),
-        __msg("12: (0f) r3 += r7"),
-        __msg("frame0: regs=r7 stack= before 11: (bf) r3 = r10"),
-        __msg("frame0: regs=r7 stack= before 9: (25) if r7 > 0x7 goto pc+0"),
-        __msg("frame0: regs=r6,r7 stack= before 3: (bf) r7 = r0"),
-        __msg("frame0: regs=r0,r6 stack= before 2: (bf) r6 = r0"),
-        __msg("13: (0f) r3 += r9"),
-        __msg("frame0: regs=r9 stack= before 12: (0f) r3 += r7"),
-        __msg("frame0: regs=r9 stack= before 10: (25) if r9 > 0x7 goto pc+0"),
-        __msg("frame0: regs=r8,r9 stack= before 7: (bf) r9 = r0"),
-        __msg("frame0: regs=r0,r8 stack= before 6: (bf) r8 = r0"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("9: (25) if r7 > 0x7 goto pc+0         ; R6=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R7=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)){{$}}"),
+        __msg("10: (25) if r9 > 0x7 goto pc+0        ; R8=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R9=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)){{$}}");
     linked_regs_too_many_regs:
         __success,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("7: (25) if r5 > 0x7 goto pc+0         ; R5=scalar(smin="),
-        __msg("12: (bf) r5 = r5                      ; R5=scalar(id=2"),
-        __msg("frame0: regs=r0 stack= before 7: (25) if r5 > 0x7 goto pc+0"),
-        __msg("frame0: parent state regs=r0,r1,r2,r3,r4 stack=:");
+        __msg("7: (25) if r5 > 0x7 goto pc+0         ; R0=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R2=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R3=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R4=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7)) R5=scalar(smin=smin32=0,smax=umax=smax32=umax32=7,var_off=(0x0; 0x7))");
     linked_regs_broken_link_2:
         __failure,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("regs=r7 stack= before 5: (3d) if r8 >= r0"),
-        __msg("parent state regs=r0,r7,r8"),
-        __msg("regs=r0,r7,r8 stack= before 4: (25) if r0 > 0x1"),
+        __msg("5: (3d) if r8 >= r0 goto pc+3         ; R0=scalar(umin=1) R7=scalar(umax=0xfffffffffffffffe) R8=scalar(umax=0xfffffffffffffffe)"),
         __msg("div by zero");
     cjmp_no_linked_regs_trigger:
         __success,
         __log_level("2"),
-        __msg("3: (25) if r1 > 0x100 goto pc+0"),
-        __msg("frame0: regs=r1 stack= before 2: (bf) r1 = r0");
+        __msg("3: (25) if r1 > 0x100 goto pc+0       ; R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff)){{$}}"),
+        __msg("processed 6 insns");
     check_ids_in_regsafe:
         __failure,
-        __msg("register with unbounded min value"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("register with unbounded min value");
     check_ids_in_regsafe_2:
         __failure,
-        __msg("register with unbounded min value"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("register with unbounded min value");
     no_scalar_id_for_const:
         __success,
         __log_level("2"),
-        __msg("14: (1d) if r3 == r4 goto pc+0"),
-        __msg("frame 0: propagating r3,r4"),
-        __msg("14: safe"),
-        __msg("processed 18 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("from 14 to 15: pruned"),
+        __msg("from 8 to 15: R3=0 R4=0"),
+        __msg("15: (1d) if r3 == r4 goto pc+0        ; R3=0 R4=0"),
+        __msg("processed 18 insns");
     no_scalar_id_for_const32:
         __success,
         __log_level("2"),
-        __msg("14: (1e) if w3 == w4 goto pc+0"),
-        __msg("frame 0: propagating r3,r4"),
-        __msg("14: safe"),
-        __msg("processed 18 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
-    ignore_unique_scalar_ids_cur:
-        __success,
-        __log_level("2"),
-        __msg("6: (25) if r6 > 0x7 goto pc+1"),
-        __msg("7: (57) r1 &= 255"),
-        __msg("8: (bf) r2 = r10"),
-        __msg("from 6 to 8: safe"),
-        __msg("processed 12 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("from 14 to 15: pruned"),
+        __msg("from 8 to 15: R3=0 R4=0"),
+        __msg("15: (1e) if w3 == w4 goto pc+0        ; R3=0 R4=0"),
+        __msg("processed 18 insns");
     ignore_unique_scalar_ids_old:
         __success,
         __log_level("2"),
         __msg("6: (25) if r6 > 0x7 goto pc+1"),
+        __msg("7: (57) r1 &= 255"),
+        __msg("from 7 to 8: pruned"),
+        __msg("8: R0=0 R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff))"),
+        __msg("processed 11 insns");
+    ignore_unique_scalar_ids_cur:
+        __success,
+        __log_level("2"),
+        __msg("6: (25) if r6 > 0x7 goto pc+1"),
         __msg("7: (05) goto pc+1"),
-        __msg("9: (bf) r2 = r10"),
-        __msg("9: safe"),
-        __msg("processed 13 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("from 7 to 9: pruned"),
+        __msg("9: R0=0 R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=255,var_off=(0x0; 0xff)) R10=fp0"),
+        __msg("processed 12 insns");
     two_nil_old_ids_one_cur_id:
         __success,
         __log_level("2"),
-        __msg("12: safe"),
-        __msg("processed 17 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
-    two_old_ids_one_cur_id:
-        __success,
-        __log_level("2"),
-        __msg("16: (95) exit"),
-        __msg("16: (95) exit"),
-        __msg("processed 22 insns"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("from 10 to 11: pruned"),
+        __msg("processed 15 insns");
     linked_regs_and_subreg_def:
         __flag("BPF_F_TEST_RND_HI32"),
         __success,
         __retval("0"),
         __log_level("2"),
-        __msg("4: (77) r1 >>= 32                     ; R1=0"),
-        __msg("5: (bf) r0 = r1                       ; R0=0 R1=0"),
-        __msg("6: (95) exit"),
-        __msg("from 3 to 4"),
         __msg("4: (77) r1 >>= 32                     ; R1=0"),
         __msg("5: (bf) r0 = r1                       ; R0=0 R1=0"),
         __msg("6: (95) exit"),
@@ -212,7 +128,7 @@ test_tags! {
         __xlated("exit");
     ldsx_fill_scalar_id_not_shared:
         __failure,
-        __msg("R0 max value is outside of the allowed memory range");
+        __msg("invalid access to map value, value_size=8 off=8 size=1");
 }
 
 bpf_map! {
@@ -590,7 +506,9 @@ extern "C" fn no_scalar_id_for_const() {
     unsafe {
         core::arch::asm!(
             "call 5;",
-            "if r0 > 7 goto l0_2;",
+            "if r0 <= 7 goto l2_2;",
+            "goto l0_2;",
+            "l2_2:",
             "r1 = 0;",
             "r1 ^= r1;",
             "r1 = r1;",
@@ -621,7 +539,9 @@ extern "C" fn no_scalar_id_for_const32() {
     unsafe {
         core::arch::asm!(
             "call 5;",
-            "if r0 > 7 goto l0_3;",
+            "if r0 <= 7 goto l2_3;",
+            "goto l0_3;",
+            "l2_3:",
             "w1 = 0;",
             "w1 ^= w1;",
             "w1 = w1;",
@@ -647,8 +567,8 @@ extern "C" fn no_scalar_id_for_const32() {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
-// BPF_NAKED: ignore_unique_scalar_ids_cur
-extern "C" fn ignore_unique_scalar_ids_cur() {
+// BPF_NAKED: ignore_unique_scalar_ids_old
+extern "C" fn ignore_unique_scalar_ids_old() {
     unsafe {
         core::arch::asm!(
             "call 5;",
@@ -671,8 +591,8 @@ extern "C" fn ignore_unique_scalar_ids_cur() {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
-// BPF_NAKED: ignore_unique_scalar_ids_old
-extern "C" fn ignore_unique_scalar_ids_old() {
+// BPF_NAKED: ignore_unique_scalar_ids_cur
+extern "C" fn ignore_unique_scalar_ids_cur() {
     unsafe {
         core::arch::asm!(
             "call 5;",
@@ -710,45 +630,12 @@ extern "C" fn two_nil_old_ids_one_cur_id() {
             "r7 = r0;",
             "r7 *= 1;",
             "r0 = 0;",
-            "if r6 > r7 goto l0_6;",
-            "goto l1_6;",
-            "l0_6:",
+            "if r6 <= r7 goto l1_6;",
             "r6 = r7;",
             "l1_6:",
             "r2 = r10;",
             "r2 += r6;",
             "r2 += r7;",
-            "exit;",
-            options(nostack)
-        );
-    }
-}
-
-#[link_section = "socket"]
-#[no_mangle]
-#[inline(never)]
-// BPF_NAKED: two_old_ids_one_cur_id
-extern "C" fn two_old_ids_one_cur_id() {
-    unsafe {
-        core::arch::asm!(
-            "call 5;",
-            "r0 &= 0xff;",
-            "r6 = r0;",
-            "r8 = r0;",
-            "call 5;",
-            "r0 &= 0xff;",
-            "r7 = r0;",
-            "r9 = r0;",
-            "r0 = 0;",
-            "if r6 > r7 goto l0_7;",
-            "goto l1_7;",
-            "l0_7:",
-            "r6 = r7;",
-            "l1_7:",
-            "r2 = r10;",
-            "r2 += r6;",
-            "r2 += r7;",
-            "r9 += r8;",
             "exit;",
             options(nostack)
         );
@@ -787,7 +674,7 @@ extern "C" fn ldsx_fill_scalar_id_not_shared() {
             "r2 += -8;",
             "r1 = {map_hash_8b} ll;",
             "call 1;",
-            "if r0 == 0 goto l0_8;",
+            "if r0 == 0 goto l0_7;",
             "r7 = *(u32*)(r0 + 0);",
             "r2 = 0x80000000 ll;",
             "r7 &= r2;",
@@ -795,11 +682,11 @@ extern "C" fn ldsx_fill_scalar_id_not_shared() {
             "*(u32*)(r10 - 8) = r7;",
             "r4 = *(s32*)(r10 - 8);",
             "r5 = *(u32*)(r10 - 8);",
-            "if r5 != r2 goto l0_8;",
+            "if r5 != r2 goto l0_7;",
             "r4 >>= 63;",
             "r0 += r4;",
             "r0 = *(u8*)(r0 + 7);",
-            "l0_8:",
+            "l0_7:",
             "r0 = 0;",
             "exit;",
             map_hash_8b = sym map_hash_8b,

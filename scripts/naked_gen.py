@@ -1108,11 +1108,16 @@ class Generator:
                     or re.fullmatch(r"(\.quad|\.8byte) ([A-Za-z_]\w*);", s)     # a table entry
                 if m and m.group(2) in funcs:
                     target = rust_fn(m.group(2))
-                    if target not in bindings:
-                        bindings[target] = f"sym {target}"
+                    # the same function can also be an __imm_ptr ("r")
+                    # operand of this template: that binding is a register
+                    key = target
+                    if not bindings.get(key, f"sym {target}").startswith("sym "):
+                        key = f"{target}_sym"
+                    if key not in bindings:
+                        bindings[key] = f"sym {target}"
                     sep = "" if m.group(1).endswith(" = ") else " "
                     tail = " ll;" if s.endswith(" ll;") else ";"
-                    stmts[i] = f"{m.group(1)}{sep}{{{target}}}{tail}"
+                    stmts[i] = f"{m.group(1)}{sep}{{{key}}}{tail}"
                     self.count("text-sym")
             f.stmts = stmts
             # C tolerates an operand the template never uses; asm! does not

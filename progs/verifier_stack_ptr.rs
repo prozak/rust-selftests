@@ -80,7 +80,7 @@ test_tags! {
     to_stack_check_high_7:
         __description("PTR_TO_STACK check high 7"),
         __failure,
-        __msg("fp pointer offset"),
+        __msg("invalid unbounded variable-offset write to stack R1"),
         __msg_unpriv("R1 stack pointer arithmetic goes out of range");
     to_stack_check_low_1:
         __description("PTR_TO_STACK check low 1"),
@@ -131,7 +131,7 @@ test_tags! {
     to_stack_check_low_7:
         __description("PTR_TO_STACK check low 7"),
         __failure,
-        __msg("fp pointer offset"),
+        __msg("invalid unbounded variable-offset write to stack R1"),
         __msg_unpriv("R1 stack pointer arithmetic goes out of range");
     stack_mixed_reg_k_1:
         __description("PTR_TO_STACK mixed reg/k, 1"),
@@ -185,12 +185,10 @@ test_tags! {
     stack_ptr_subrange_in_loop:
         __success,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("loop header at 3, widening r7 to -72..-16 step 8"),
         __msg("R7=fp(smin=smin32=-64,smax=smax32=-8"),
-        __msg("loop header at 3, clamping r7 to -64..-16 step 8"),
-        __msg("from 5 to 3: safe"),
-        __msg("processed 9 insns");
+        __msg("R7=fp-16 R8=fp-16 loop_stack=5"),
+        __msg("from 8 to 5: pruned"),
+        __msg("processed 16 insns");
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -829,10 +827,14 @@ extern "C" fn stack_ptr_subrange_in_loop() {
         core::arch::asm!(
             "r7 = r10;",
             "r7 += -72;",
+            "r8 = r10;",
+            "r8 += -16;",
             "r6 = 0;",
+            "1:",
             "r7 += 8;",
+            "r7 = r8;",
             "r6 += 1;",
-            "if r6 < 8 goto -3;",
+            "if r6 < 8 goto 1b;",
             "r0 = 0;",
             "exit;",
             options(nostack)

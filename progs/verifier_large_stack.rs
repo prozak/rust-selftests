@@ -17,7 +17,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: single_frame_2048 single_frame_2048_no_large_stack frame_512_leaf frame_512_depth_2 frame_512_depth_3 frame_512_depth_4 four_frames_of_512 five_frames_of_512 frame_1536_leaf uneven_frames_fit uneven_frames_exceed frame_2048_with_may_goto var_off_write_to_2048 var_off_write_to_2056 priv_stack_frame_2048 private_stack_two_frames tail_call_from_large_frame clone_redirect_keeps_512 redirect_keeps_2048 global_frame_1536 global_subprog_fits global_subprog_exceeds loop_cb_1536 loop_callback_fits loop_callback_exceeds
+// BPF_PROGRAM_ORDER: single_frame_2048 single_frame_2048_no_large_stack frame_512_leaf frame_512_depth_2 frame_512_depth_3 frame_512_depth_4 four_frames_of_512 five_frames_of_512 callee_in_front_of_caller frame_1536_leaf uneven_frames_fit uneven_frames_exceed frame_2048_with_may_goto var_off_write_to_2048 var_off_write_to_2056 priv_stack_frame_2048 private_stack_two_frames tail_call_from_large_frame clone_redirect_keeps_512 redirect_keeps_2048 global_frame_1536 global_subprog_fits global_subprog_exceeds loop_cb_1536 loop_callback_fits loop_callback_exceeds
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 
@@ -44,6 +44,11 @@ test_tags! {
         __load_if_large_stack,
         __failure,
         __msg("combined stack size of 5 calls is 2560. Too large");
+    callee_in_front_of_caller:
+        __description("the frame that exceeds the 2 KiB budget is reported, not its callee"),
+        __load_if_large_stack,
+        __failure,
+        __msg("combined stack size of 3 calls is 2064. Too large");
     uneven_frames_fit:
         __description("512-byte frame calling a 1536-byte frame"),
         __load_if_large_stack,
@@ -256,6 +261,26 @@ extern "C" fn five_frames_of_512() {
     }
 }
 
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callee_in_front_of_caller
+extern "C" fn callee_in_front_of_caller() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 5;",
+            "*(u64 *)(r10 - 1040) = r1;",
+            "call {frame_512_leaf};",
+            "call {frame_512_depth_3};",
+            "r0 = 0;",
+            "exit;",
+            frame_512_leaf = sym frame_512_leaf,
+            frame_512_depth_3 = sym frame_512_depth_3,
+            options(nostack)
+        );
+    }
+}
+
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: frame_1536_leaf
@@ -382,7 +407,7 @@ extern "C" fn priv_stack_frame_2048() {
     }
 }
 
-#[link_section = "kprobe"]
+#[link_section = "kprobe.multi"]
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: private_stack_two_frames

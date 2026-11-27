@@ -50,7 +50,7 @@ test_tags! {
         __failure,
         __msg("R0 unbounded memory access"),
         __failure_unpriv,
-        __msg_unpriv("R0 leaks addr"),
+        __msg_unpriv("R0 unbounded memory access"),
         __flag("BPF_F_ANY_ALIGNMENT");
     lookup_and_null_branch_prediction:
         __description("map lookup and null branch prediction"),

@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: step_arith64_no_overflow step_arith32_no_overflow step_neg_value_range step_arith32_overflow step_arith64_overflow step_mov32_truncate step_mov32_negative step_movsx step_linked_regs_add64 step_bounds_resync_after_arith step_movsx_bounds_on_line step_prune_hit_multiple step_prune_miss_non_multiple step_prune_hit_const_on_line step_prune_miss_const_off_line
+// BPF_PROGRAM_ORDER: step_arith64_no_overflow step_arith32_no_overflow step_neg_value_range step_arith32_overflow step_arith64_overflow step_mov32_truncate step_mov32_negative step_movsx step_linked_regs_add64 step_bounds_resync_after_arith step_movsx_bounds_on_line step_prune_hit_multiple step_prune_miss_non_multiple step_prune_hit_const_on_line step_prune_miss_const_off_line step_with_no_bounds
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 
@@ -35,9 +35,7 @@ test_tags! {
         __msg("w0 += 1 {{.*}}step=1+3)"),
         __msg("w0 *= 2 {{.*}}step=2+6)"),
         __msg("w1 = w0 {{.*}}R0=scalar({{.*}}step=2+6) R1=scalar({{.*}}step=2+6)"),
-        __msg("w0 <<= 1 {{.*}}smax=umax=smax32=umax32=3064,"),
-        __not_msg("step="),
-        __msg("\n");
+        __msg("w0 <<= 1 {{.*}}smax=umax=smax32=umax32=3064,{{.*}}step=4+12)");
     step_neg_value_range:
         __success,
         __log_level("2"),
@@ -49,30 +47,18 @@ test_tags! {
         __not_msg("step="),
         __msg("\n"),
         __msg("r2 = r0 {{.*}}R0=scalar({{.*}}step=0+3) R2=scalar({{.*}}step=0+3)"),
-        __msg("w0 += 4 {{.*}}smax=umax=smax32=umax32=3,"),
-        __not_msg("step="),
-        __msg("\n"),
-        __msg("w2 <<= 1 {{.*}}smax=umax=umax32=0xfffffffe,"),
-        __not_msg("step="),
-        __msg("\n");
+        __msg("w0 += 4 {{.*}}smax=umax=smax32=umax32=3,{{.*}}step=0+3)"),
+        __msg("w2 <<= 1 {{.*}}smax=umax=umax32=0xfffffffe,{{.*}}step=2+6)");
     step_arith64_overflow:
         __success,
         __log_level("2"),
-        __msg("r0 *= 3 {{.*}}smax=0x8000000000000004,"),
-        __not_msg("step="),
-        __msg("\n"),
+        __msg("r0 *= 3 {{.*}}smax=0x8000000000000004,{{.*}}step=2+3)"),
         __msg("r0 += r1 {{.*}}step=0+3)"),
-        __msg("r0 += 5 {{.*}}smax=0x8000000000000003,"),
-        __not_msg("step="),
-        __msg("\n"),
+        __msg("r0 += 5 {{.*}}smax=0x8000000000000003,{{.*}}step=1+3)"),
         __msg("r0 += r1 {{.*}}step=2+3)"),
-        __msg("r0 += -5 {{.*}}umax=0x7fffffffffffffff,"),
-        __not_msg("step="),
-        __msg("\n"),
+        __msg("r0 += -5 {{.*}}umax=0x7fffffffffffffff,{{.*}}step=1+3)"),
         __msg("r0 += r1 {{.*}}step=0+3)"),
-        __msg("r0 <<= 1 {{.*}}smax=0x8000000000000016,"),
-        __not_msg("step="),
-        __msg("\n");
+        __msg("r0 <<= 1 {{.*}}smax=0x8000000000000016,{{.*}}step=2+6)");
     step_mov32_truncate:
         __success,
         __log_level("2"),
@@ -91,17 +77,11 @@ test_tags! {
         __success,
         __log_level("2"),
         __msg("r0 += 128 {{.*}}step=2+3)"),
-        __msg("r0 = (s8)r0 {{.*}}smax=smax32=-125,"),
-        __not_msg("step="),
-        __msg("\n"),
+        __msg("r0 = (s8)r0 {{.*}}smax=smax32=-125,{{.*}}step=1+3)"),
         __msg("r0 += 32768 {{.*}}step=2+3)"),
-        __msg("r0 = (s16)r0 {{.*}}smax=smax32=-32765,"),
-        __not_msg("step="),
-        __msg("\n"),
+        __msg("r0 = (s16)r0 {{.*}}smax=smax32=-32765,{{.*}}step=1+3)"),
         __msg("r0 += r1 {{.*}}step=2+3)"),
-        __msg("r0 = (s32)r0 {{.*}}smax=0xffffffff80000003,"),
-        __not_msg("step="),
-        __msg("\n");
+        __msg("r0 = (s32)r0 {{.*}}smax=0xffffffff80000003,{{.*}}step=1+3)");
     step_linked_regs_add64:
         __success,
         __log_level("2"),
@@ -112,47 +92,51 @@ test_tags! {
         __log_level("2"),
         __msg("r0 += 8 {{.*}}smin=umin=smin32=umin32=8,smax=umax=smax32=umax32=176,{{.*}}step=8+24)"),
         __msg("from 4 to 6: R0=scalar(smin=umin=smin32=umin32=32,smax=umax=smax32=umax32=176,{{.*}}step=8+24)"),
-        __msg("r1 = r0 {{.*}}R1=scalar(id={{[0-9]+}},smin=umin=smin32=umin32=104,smax=umax=smax32=umax32=176,{{.*}}step=8+24)"),
+        __msg("r1 = r0 {{.*}}R1=scalar(smin=umin=smin32=umin32=104,smax=umax=smax32=umax32=176,{{.*}}step=8+24)"),
         __msg("r1 += 24 {{.*}}R1=scalar({{.*}}smin=umin=smin32=umin32=128,smax=umax=smax32=umax32=200,{{.*}}step=8+24)");
     step_movsx_bounds_on_line:
         __success,
         __log_level("2"),
-        __msg("r1 = (s16)r0 {{.*}}R1=scalar(id={{[0-9]+}},smin=smin32=0,smax=umax=smax32=umax32=168,{{.*}}step=0+24)"),
+        __msg("r1 = (s16)r0 {{.*}}R1=scalar(smin=smin32=0,smax=umax=smax32=umax32=168,{{.*}}step=0+24)"),
         __msg("r2 = (s16)r0 {{.*}}R2=scalar(smin=smin32=-24,smax=smax32=144,{{.*}}step=0+24)"),
-        __msg("r3 = (s8)r0 {{.*}}R3=scalar(smin=smin32=-128,smax=smax32=127)"),
-        __msg("w4 = (s16)w1 {{.*}}R4=scalar(id={{[0-9]+}},smin=smin32=0,smax=umax=smax32=umax32=168,{{.*}}step=0+24)"),
-        __msg("w5 = (s8)w1 {{.*}}R5=scalar({{.*}}smin32=-128,smax32=127,var_off=(0x0; 0xffffffff))");
+        __msg("r3 = (s8)r0 {{.*}}R3=scalar(smin=smin32=-128,smax=smax32=120,var_off=(0x0; 0xfffffffffffffff8))"),
+        __msg("w4 = (s16)w1 {{.*}}R4=scalar(smin=smin32=0,smax=umax=smax32=umax32=168,{{.*}}step=0+24)"),
+        __msg("w5 = (s8)w1 {{.*}}R5=scalar({{.*}}smin32=-128,smax32=120,var_off=(0x0; 0xfffffff8))");
     step_prune_hit_multiple:
         __success,
         __log_level("2"),
         __msg("7: (27) r6 *= 4                       ; R6=scalar({{.*}}umin32=8,{{.*}}umax32=68,{{.*}},step=0+4)"),
         __msg("10: (27) r7 *= 2                      ; R7=scalar({{.*}}umin32=4,{{.*}}umax32=130,{{.*}},step=0+2)"),
         __msg("11: (25) if r0 > 0x2a goto pc+1"),
-        __msg("from 11 to 13: safe"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("13: R6=scalar({{.*}}umin32=4,{{.*}}umax32=130,{{.*}},step=0+2) R10=fp0"),
+        __msg("processed 18 insns");
     step_prune_miss_non_multiple:
         __success,
         __log_level("2"),
         __msg("6: (27) r6 *= 2                       ; R6=scalar({{.*}}smin32=0,{{.*}}umax32=30,{{.*}},step=0+2)"),
         __msg("8: (27) r7 *= 3                       ; R7=scalar({{.*}}smin32=0,{{.*}}umax32=189,{{.*}},step=0+3)"),
         __msg("9: (25) if r0 > 0x2a goto pc+1"),
-        __msg("17: (95) exit"),
-        __msg("from 9 to 11: R6=scalar({{.*}},step=0+2)"),
-        __flag("BPF_F_TEST_STATE_FREQ");
+        __msg("11: R6=scalar({{.*}}umax32=189,var_off=(0x0; 0xff)) R10=fp0");
     step_prune_hit_const_on_line:
         __success,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("14: (27) r1 *= 3"),
         __msg("16: (b7) r1 = 6"),
-        __msg("17: safe");
+        __msg("14: (27) r1 *= 3"),
+        __msg("from 15 to 17: joined"),
+        __msg("17: R1=scalar({{.*}},step=0+3) R7=");
     step_prune_miss_const_off_line:
         __success,
         __log_level("2"),
-        __flag("BPF_F_TEST_STATE_FREQ"),
-        __msg("14: (27) r1 *= 3"),
         __msg("16: (b7) r1 = 7"),
-        __msg("19: R0=map_value({{.*}}imm=7) R1=7");
+        __msg("14: (27) r1 *= 3"),
+        __msg("from 15 to 17: joined"),
+        __msg("17: R1=scalar({{.*}}var_off=(0x0; 0x3ff)) R7=");
+    step_with_no_bounds:
+        __failure,
+        __log_level("2"),
+        __msg("(bf) r7 = r6 {{.*}}R6=scalar(step=0+3)"),
+        __msg("if r7 > 0xa {{.*}}R6=scalar(smin=smin32=0,smax=umax=smax32=umax32=9,"),
+        __msg("div by zero");
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -508,7 +492,7 @@ extern "C" fn step_prune_hit_const_on_line() {
             "r7 = r0;",
             "r1 = r6;",
             "r1 &= 0xff;",
-            "if r6 > 0 goto l_cur_2;",
+            "if r6 > 0xff goto l_cur_2;",
             "r1 *= 3;",
             "goto l_join_2;",
             "l_cur_2:",
@@ -545,7 +529,7 @@ extern "C" fn step_prune_miss_const_off_line() {
             "r7 = r0;",
             "r1 = r6;",
             "r1 &= 0xff;",
-            "if r6 > 0 goto l_cur_3;",
+            "if r6 > 0xff goto l_cur_3;",
             "r1 *= 3;",
             "goto l_join_3;",
             "l_cur_3:",
@@ -558,6 +542,54 @@ extern "C" fn step_prune_miss_const_off_line() {
             "r0 = 0;",
             "exit;",
             step_map = sym step_map,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: step_with_no_bounds
+extern "C" fn step_with_no_bounds() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r8 = r0;",
+            "call 7;",
+            "r6 = r0;",
+            "r6 <<= 32;",
+            "r6 s>>= 2;",
+            "r1 = 0x2800000000000000 ll;",
+            "r2 = -0x2800000000000000 ll;",
+            "if r6 s> r1 goto l_out_4;",
+            "if r6 s< r2 goto l_out_4;",
+            "r6 |= r8;",
+            "if r6 s> r1 goto l_out_4;",
+            "if r6 s< r2 goto l_out_4;",
+            "if r8 < 100 goto l_all_4;",
+            "r1 s>>= 1;",
+            "r2 s>>= 1;",
+            "if r6 s> r1 goto l_high_4;",
+            "if r6 s> r2 goto l_out_4;",
+            "r6 *= 3;",
+            "goto l_ends_4;",
+            "l_high_4:",
+            "r6 *= 3;",
+            "l_ends_4:",
+            "r0 = 0;",
+            "goto l_join_4;",
+            "l_all_4:",
+            "r6 *= 3;",
+            "l_join_4:",
+            "r7 = r6;",
+            "r7 += 1;",
+            "if r7 > 10 goto l_out_4;",
+            "if r6 != 9 goto l_out_4;",
+            "r0 /= 0;",
+            "l_out_4:",
+            "r0 = 0;",
+            "exit;",
             options(nostack)
         );
     }

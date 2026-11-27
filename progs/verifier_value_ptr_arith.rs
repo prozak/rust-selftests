@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: value_ptr_unknown_vs_const value_ptr_const_vs_unknown ptr_const_vs_const_ne ptr_const_vs_const_eq ptr_unknown_vs_unknown_eq ptr_unknown_vs_unknown_lt ptr_unknown_vs_unknown_gt value_ptr_from_different_maps known_scalar_from_different_maps maps_but_same_value_properties value_pointer_and_scalar_1 value_pointer_and_scalar_2 alu_with_different_scalars_1 alu_with_different_scalars_2 alu_with_different_scalars_3 upper_oob_arith_test_1 upper_oob_arith_test_2 upper_oob_arith_test_3 lower_oob_arith_test_1 lower_oob_arith_test_2 lower_oob_arith_test_3 access_known_scalar_value_ptr_1 value_ptr_known_scalar_1 value_ptr_known_scalar_2_1 value_ptr_known_scalar_3 value_ptr_known_scalar_4 value_ptr_known_scalar_5 value_ptr_known_scalar_6 value_ptr_n_known_scalar unknown_scalar_value_ptr_1 unknown_scalar_value_ptr_2 unknown_scalar_value_ptr_3 unknown_scalar_value_ptr_4 value_ptr_unknown_scalar_1 value_ptr_unknown_scalar_2_1 value_ptr_unknown_scalar_3 access_value_ptr_value_ptr_1 access_known_scalar_value_ptr_2 access_value_ptr_known_scalar value_ptr_known_scalar_2_2 access_unknown_scalar_value_ptr access_value_ptr_unknown_scalar value_ptr_unknown_scalar_2_2 access_value_ptr_value_ptr_2 to_leak_tainted_dst_reg _32bit_pkt_ptr_scalar _32bit_scalar_pkt_ptr
+// BPF_PROGRAM_ORDER: value_ptr_unknown_vs_const value_ptr_const_vs_unknown ptr_const_vs_const_ne ptr_const_vs_const_eq ptr_unknown_vs_unknown_eq ptr_unknown_vs_unknown_lt ptr_unknown_vs_unknown_gt value_ptr_from_different_maps known_scalar_from_different_maps maps_but_same_value_properties value_pointer_and_scalar_1 value_pointer_and_scalar_2 alu_with_different_scalars_1 alu_with_different_scalars_2 alu_with_different_scalars_3 upper_oob_arith_test_1 upper_oob_arith_test_2 upper_oob_arith_test_3 lower_oob_arith_test_1 lower_oob_arith_test_2 lower_oob_arith_test_3 access_known_scalar_value_ptr_1 value_ptr_known_scalar_1 value_ptr_known_scalar_2_1 value_ptr_known_scalar_3 loop_offset_settles loop_offset_grows value_ptr_known_scalar_4 value_ptr_known_scalar_5 value_ptr_known_scalar_6 value_ptr_n_known_scalar unknown_scalar_value_ptr_1 unknown_scalar_value_ptr_2 unknown_scalar_value_ptr_3 unknown_scalar_value_ptr_4 value_ptr_unknown_scalar_1 value_ptr_unknown_scalar_2_1 value_ptr_unknown_scalar_3 access_value_ptr_value_ptr_1 access_known_scalar_value_ptr_2 access_value_ptr_known_scalar value_ptr_known_scalar_2_2 access_unknown_scalar_value_ptr access_value_ptr_unknown_scalar value_ptr_unknown_scalar_2_2 access_value_ptr_value_ptr_2 to_leak_tainted_dst_reg _32bit_pkt_ptr_scalar _32bit_scalar_pkt_ptr
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 
@@ -24,20 +24,26 @@ test_tags! {
     value_ptr_unknown_vs_const:
         __description("map access: known scalar += value_ptr unknown vs const"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 tried to add from different maps, paths or scalars"),
+        __success_unpriv,
+        __xlated_unpriv("w13 = 3"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("r13 &= r1"),
         __retval("1");
     value_ptr_const_vs_unknown:
         __description("map access: known scalar += value_ptr const vs unknown"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 tried to add from different maps, paths or scalars"),
+        __success_unpriv,
+        __xlated_unpriv("w13 = 3"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("r13 &= r1"),
         __retval("1");
     ptr_const_vs_const_ne:
         __description("map access: known scalar += value_ptr const vs const (ne)"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 tried to add from different maps, paths or scalars"),
+        __success_unpriv,
+        __xlated_unpriv("w13 = 5"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("r13 &= r1"),
         __retval("1");
     ptr_const_vs_const_eq:
         __description("map access: known scalar += value_ptr const vs const (eq)"),
@@ -52,14 +58,12 @@ test_tags! {
     ptr_unknown_vs_unknown_lt:
         __description("map access: known scalar += value_ptr unknown vs unknown (lt)"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 tried to add from different maps, paths or scalars"),
+        __success_unpriv,
         __retval("1");
     ptr_unknown_vs_unknown_gt:
         __description("map access: known scalar += value_ptr unknown vs unknown (gt)"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 tried to add from different maps, paths or scalars"),
+        __success_unpriv,
         __retval("1");
     value_ptr_from_different_maps:
         __description("map access: known scalar += value_ptr from different maps"),
@@ -80,14 +84,28 @@ test_tags! {
     value_pointer_and_scalar_1:
         __description("map access: mixing value pointer and scalar, 1"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R2 tried to add from different maps, paths or scalars, pointer arithmetic with it prohibited for !root"),
+        __success_unpriv,
+        __xlated_unpriv("goto pc+2"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r2 += r3"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("exit"),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r0 = *(u8 *)(r0 +0)"),
         __retval("0");
     value_pointer_and_scalar_2:
         __description("map access: mixing value pointer and scalar, 2"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R2 tried to add from different maps, paths or scalars, pointer arithmetic with it prohibited for !root"),
+        __success_unpriv,
+        __xlated_unpriv("goto pc+2"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r2 += r3"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("exit"),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r0 = *(u8 *)(r0 +0)"),
         __retval("0");
     alu_with_different_scalars_1:
         __description("sanitation: alu with different scalars 1"),
@@ -156,6 +174,13 @@ test_tags! {
         __failure,
         __msg("R0 min value is negative"),
         __failure_unpriv;
+    loop_offset_settles:
+        __description("map access: the offset of a value pointer grows in the first trip of a loop"),
+        __success;
+    loop_offset_grows:
+        __description("map access: the offset of a value pointer grows in every trip of a loop"),
+        __failure,
+        __msg("invalid access to map value, value_size=48 off=48 size=1");
     value_ptr_known_scalar_4:
         __description("map access: value_ptr += known scalar, 4"),
         __success,
@@ -219,8 +244,9 @@ test_tags! {
     access_value_ptr_value_ptr_1:
         __description("map access: value_ptr += value_ptr"),
         __failure,
-        __msg("R0 pointer += pointer prohibited"),
-        __failure_unpriv;
+        __msg("R0 invalid mem access 'scalar'"),
+        __failure_unpriv,
+        __msg_unpriv("R0 pointer += pointer prohibited");
     access_known_scalar_value_ptr_2:
         __description("map access: known scalar -= value_ptr"),
         __failure,
@@ -261,9 +287,9 @@ test_tags! {
         __msg_unpriv("R0 pointer -= pointer prohibited");
     to_leak_tainted_dst_reg:
         __description("map access: trying to leak tainted dst reg"),
-        __failure,
-        __msg("math between map_value pointer and 4294967295 is not allowed"),
-        __failure_unpriv;
+        __success,
+        __failure_unpriv,
+        __msg_unpriv("R2 pointer arithmetic of map value goes out of range");
     _32bit_pkt_ptr_scalar:
         __description("32bit pkt_ptr -= scalar"),
         __success,
@@ -1163,6 +1189,67 @@ extern "C" fn value_ptr_known_scalar_3() {
             "r1 = *(u8*)(r0 + 0);",
             "l0_22:",
             "r0 = 1;",
+            "exit;",
+            map_array_48b = sym map_array_48b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: loop_offset_settles
+extern "C" fn loop_offset_settles() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_array_48b} ll;",
+            "call 1;",
+            "if r0 == 0 goto 2f;",
+            "r6 = r0;",
+            "r2 = r6;",
+            "1:",
+            "r5 = *(u8 *)(r2 + 0);",
+            "r5 &= 31;",
+            "r2 = r6;",
+            "r2 += r5;",
+            "may_goto 2f;",
+            "goto 1b;",
+            "2:",
+            "r0 = 0;",
+            "exit;",
+            map_array_48b = sym map_array_48b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: loop_offset_grows
+extern "C" fn loop_offset_grows() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_array_48b} ll;",
+            "call 1;",
+            "if r0 == 0 goto 2f;",
+            "r2 = r0;",
+            "1:",
+            "r5 = *(u8 *)(r2 + 0);",
+            "r2 += 1;",
+            "may_goto 2f;",
+            "goto 1b;",
+            "2:",
+            "r0 = 0;",
             "exit;",
             map_array_48b = sym map_array_48b,
             options(nostack)

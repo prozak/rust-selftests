@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: socket_for_jne_false_branch unchanged_for_jne_true_branch socket_for_jeq_true_branch unchanged_for_jeq_false_branch null_ptr_to_map_value jeq_reg_reg_null_check jne_reg_reg_null_check untrusted_mem_does_not_infer_map_value_non_null unbounded_offset_does_not_infer_map_value_non_null bounded_offset_infers_map_value_non_null jmp32_ptr_vs_zero_jne imprecise_zero_does_not_infer_map_value_non_null kfunc_root
+// BPF_PROGRAM_ORDER: socket_for_jne_false_branch unchanged_for_jne_true_branch socket_for_jeq_true_branch unchanged_for_jeq_false_branch null_ptr_to_map_value jeq_reg_reg_null_check jne_reg_reg_null_check jne_of_two_map_values_goes_both_ways untrusted_mem_does_not_infer_map_value_non_null unbounded_offset_does_not_infer_map_value_non_null bounded_offset_infers_map_value_non_null jmp32_ptr_vs_zero_jne imprecise_zero_does_not_infer_map_value_non_null kfunc_root
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -60,6 +60,9 @@ test_tags! {
         __log_level("2"),
         __msg("r0 = *(u32 *)(r0 +0)"),
         __msg("from 7 to 9");
+    jne_of_two_map_values_goes_both_ways:
+        __failure,
+        __msg("R1 invalid mem access 'scalar'");
     untrusted_mem_does_not_infer_map_value_non_null:
         __failure,
         __msg("error: invalid dereference of R0 (a nullable map value pointer)"),
@@ -281,6 +284,38 @@ extern "C" fn jne_reg_reg_null_check() {
             "r0 = 0;",
             "exit;",
             map_xskmap = sym map_xskmap,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: jne_of_two_map_values_goes_both_ways
+extern "C" fn jne_of_two_map_values_goes_both_ways() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u32 *)(r10 - 4) = r1;",
+            "r2 = r10;",
+            "r2 += -4;",
+            "r1 = {map_hash} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_5;",
+            "r6 = r0;",
+            "r2 = r10;",
+            "r2 += -4;",
+            "r1 = {map_hash} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_5;",
+            "if r6 != r0 goto l0_5;",
+            "r1 = 0;",
+            "r0 = *(u64 *)(r1 + 0);",
+            "l0_5:",
+            "r0 = 0;",
+            "exit;",
+            map_hash = sym map_hash,
             options(nostack)
         );
     }

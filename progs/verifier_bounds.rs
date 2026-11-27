@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: bounds_map_value_variant_1 bounds_map_value_variant_2 subtraction_on_pointers_for_unpriv based_on_zero_extended_mov on_sign_extended_mov_test1 on_sign_extended_mov_test2 var_off_insn_off_test1 var_off_insn_off_test2 of_non_boundary_crossing_range of_boundary_crossing_range_1 of_boundary_crossing_range_2 after_wrapping_32_bit_addition shift_with_oversized_count_operand shift_of_maybe_negative_number shift_with_64_bit_input size_signed_32bit_overflow_test1 size_signed_32bit_overflow_test2 size_signed_32bit_overflow_test3 size_signed_32bit_overflow_test4 _32bit_and_64bit_arithmetic_test1 _32bit_and_64bit_arithmetic_test2 for_wa_0_wb_wa reg_0_reg_xor_1 reg32_0_reg32_xor_1 reg_2_reg_xor_3 reg_any_reg_xor_3 reg32_any_reg32_xor_3 reg_0_reg_xor_3 reg32_0_reg32_xor_3 non_const_xor_src_dst non_const_or_src_dst non_const_mul_regs _32_bit_truncation_test_1 _32_bit_truncation_test_2 crossing_64_bit_signed_boundary_1 crossing_64_bit_signed_boundary_2 bound_greater_than_u32_max crossing_32_bit_signed_boundary_1 crossing_32_bit_signed_boundary_2 reg_not_equal_const reg_equal_const mult_mixed0_sign mult_mixed1_sign mult_sign_bounds mult_no_sign_crossing mult_unsign_ovf mult_sign_ovf add64_full_overflow add64_partial_overflow add32_full_overflow add32_partial_overflow sub64_full_overflow sub64_partial_overflow sub32_full_overflow sub32_partial_overflow jset_range_analysis bounds_deduct_negative_overlap bounds_deduct_positive_overlap bounds_deduct_two_overlaps jne_disagreeing_tnums jeq_disagreeing_tnums condition_jump_on_same_register jset_on_same_register_1 jset_on_same_register_2 jset_on_same_register_3 jset_on_same_register_4 jset_on_same_register_5 bounds_refinement_tnum_umax bounds_refinement_tnum_umin bounds_refinement_tnum_middle bounds_refinement_several_overlaps bounds_refinement_multiple_overlaps signed_unsigned_intersection32_case1 signed_unsigned_intersection32_case2 refinement_32bounds_not_overwriting_64bounds or_scalar_fork_rejects_oob and_scalar_fork_still_works or_scalar_fork_allows_inbounds tnums_equal_impossible_constant deduce64_from_32_before_block_start deduce64_from_32_wrapping_32bit spec_ptr_alu_const_offset range_within_cnum_cross_both_boundaries
+// BPF_PROGRAM_ORDER: bounds_map_value_variant_1 bounds_map_value_variant_2 subtraction_on_pointers_for_unpriv based_on_zero_extended_mov on_sign_extended_mov_test1 on_sign_extended_mov_test2 var_off_insn_off_test1 var_off_insn_off_test2 of_non_boundary_crossing_range of_boundary_crossing_range_1 of_boundary_crossing_range_2 after_wrapping_32_bit_addition shift_with_oversized_count_operand shift_of_maybe_negative_number shift_with_64_bit_input size_signed_32bit_overflow_test1 size_signed_32bit_overflow_test2 size_signed_32bit_overflow_test3 size_signed_32bit_overflow_test4 _32bit_and_64bit_arithmetic_test1 _32bit_and_64bit_arithmetic_test2 for_wa_0_wb_wa reg_0_reg_xor_1 reg32_0_reg32_xor_1 reg_2_reg_xor_3 reg_any_reg_xor_3 reg32_any_reg32_xor_3 reg_0_reg_xor_3 reg32_0_reg32_xor_3 non_const_xor_src_dst non_const_or_src_dst non_const_mul_regs _32_bit_truncation_test_1 _32_bit_truncation_test_2 crossing_64_bit_signed_boundary_1 crossing_64_bit_signed_boundary_2 bound_greater_than_u32_max crossing_32_bit_signed_boundary_1 crossing_32_bit_signed_boundary_2 reg_not_equal_const reg_equal_const mult_mixed0_sign mult_mixed1_sign mult_sign_bounds mult_no_sign_crossing mult_unsign_ovf mult_sign_ovf add64_full_overflow add64_partial_overflow add32_full_overflow add32_partial_overflow sub64_full_overflow sub64_partial_overflow sub32_full_overflow sub32_partial_overflow jset_range_analysis bounds_deduct_negative_overlap bounds_deduct_positive_overlap bounds_deduct_two_overlaps jne_disagreeing_tnums jeq_disagreeing_tnums condition_jump_on_same_register jset_on_same_register_1 jset_on_same_register_2 jset_on_same_register_3 jset_on_same_register_4 jset_on_same_register_5 bounds_refinement_tnum_umax bounds_refinement_tnum_umin bounds_refinement_tnum_middle bounds_refinement_several_overlaps bounds_refinement_multiple_overlaps range_crossing_0_no_tnum_overlap range_crossing_0_tnum_overlap_below_0 dead_branch_live_branch_is_refined signed_unsigned_intersection32_case1 signed_unsigned_intersection32_case2 refinement_32bounds_not_overwriting_64bounds or_scalar_fork_rejects_oob and_scalar_fork_still_works or_scalar_fork_allows_inbounds and_scalar_fork_at_join_rejects_oob and32_scalar32_fork_at_join_rejects_oob and_scalar_fork_at_long_loop_head_rejects_oob and_scalar_16_forks_in_a_block tnums_equal_impossible_constant deduce64_from_32_before_block_start deduce64_from_32_wrapping_32bit spec_ptr_alu_const_offset range_within_cnum_cross_both_boundaries
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -31,7 +31,7 @@ test_tags! {
         __description("subtraction bounds (map value) variant 2"),
         __failure,
         __msg("R0 min value is negative, either use unsigned index or do a if (index >=0) check."),
-        __msg_unpriv("R1 has unknown scalar with mixed signed bounds");
+        __failure_unpriv;
     subtraction_on_pointers_for_unpriv:
         __description("check subtraction on pointers for unpriv"),
         __success,
@@ -46,7 +46,7 @@ test_tags! {
     on_sign_extended_mov_test1:
         __description("bounds check based on sign-extended MOV. test1"),
         __failure,
-        __msg("map_value pointer and 4294967295"),
+        __msg("R0 min value is outside of the allowed memory range"),
         __failure_unpriv;
     on_sign_extended_mov_test2:
         __description("bounds check based on sign-extended MOV. test2"),
@@ -56,11 +56,11 @@ test_tags! {
     var_off_insn_off_test1:
         __description("bounds check based on reg_off + var_off + insn_off. test1"),
         __failure,
-        __msg("map_value pointer offset 1073741822 is not allowed");
+        __msg("R0 min value is outside of the allowed memory range");
     var_off_insn_off_test2:
         __description("bounds check based on reg_off + var_off + insn_off. test2"),
         __failure,
-        __msg("value 1073741823");
+        __msg("R0 min value is outside of the allowed memory range");
     of_non_boundary_crossing_range:
         __description("bounds check after truncation of non-boundary-crossing range"),
         __success,
@@ -94,27 +94,27 @@ test_tags! {
     shift_with_64_bit_input:
         __description("bounds check after 32-bit right shift with 64-bit input"),
         __failure,
-        __msg("math between map_value pointer and 4294967294 is not allowed"),
+        __msg("R0 min value is outside of the allowed memory range"),
         __failure_unpriv;
     size_signed_32bit_overflow_test1:
         __description("bounds check map access with off+size signed 32bit overflow. test1"),
         __failure,
-        __msg("map_value pointer and 2147483646"),
+        __msg("R0 min value is outside of the allowed memory range"),
         __failure_unpriv;
     size_signed_32bit_overflow_test2:
         __description("bounds check map access with off+size signed 32bit overflow. test2"),
         __failure,
-        __msg("pointer offset 1073741822"),
+        __msg("R0 min value is outside of the allowed memory range"),
         __msg_unpriv("R0 pointer arithmetic of map value goes out of range");
     size_signed_32bit_overflow_test3:
         __description("bounds check map access with off+size signed 32bit overflow. test3"),
         __failure,
-        __msg("pointer offset -1073741822"),
+        __msg("R0 min value is negative"),
         __msg_unpriv("R0 pointer arithmetic of map value goes out of range");
     size_signed_32bit_overflow_test4:
         __description("bounds check map access with off+size signed 32bit overflow. test4"),
         __failure,
-        __msg("map_value pointer and 1000000000000"),
+        __msg("R0 min value is outside of the allowed memory range"),
         __failure_unpriv;
     _32bit_and_64bit_arithmetic_test1:
         __description("bounds check mixed 32bit and 64bit arithmetic. test1"),
@@ -123,7 +123,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("exit");
     _32bit_and_64bit_arithmetic_test2:
         __description("bounds check mixed 32bit and 64bit arithmetic. test2"),
@@ -132,7 +132,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("exit");
     for_wa_0_wb_wa:
         __description("assigning 32bit bounds to 64bit for wA = 0, wB = wA"),
@@ -146,7 +146,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if r1 != 0x0 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("r0 = 0");
     reg32_0_reg32_xor_1:
         __description("bounds check for reg32 = 0, reg32 xor 1"),
@@ -155,7 +155,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if w1 != 0x0 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("r0 = 0");
     reg_2_reg_xor_3:
         __description("bounds check for reg = 2, reg xor 3"),
@@ -164,7 +164,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if r1 > 0x0 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("r0 = 0");
     reg_any_reg_xor_3:
         __description("bounds check for reg = any, reg xor 3"),
@@ -183,7 +183,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if r1 >= 0x0 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("r0 = 0");
     reg32_0_reg32_xor_3:
         __description("bounds check for reg32 > 0, reg32 xor 3"),
@@ -192,7 +192,7 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if w1 >= 0x0 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("r0 = 0");
     non_const_xor_src_dst:
         __description("bounds check for non const xor src dst"),
@@ -313,7 +313,7 @@ test_tags! {
         __description("64-bit subtraction, partial overflow, result in unbounded reg"),
         __success,
         __log_level("2"),
-        __msg("3: (1f) r3 -= r2 {{.*}} R3=scalar(id=1-1)"),
+        __msg("3: (1f) r3 -= r2 {{.*}} R3=scalar()"),
         __retval("0");
     sub32_full_overflow:
         __description("32-bit subtraction overflow, all outcomes underflow"),
@@ -336,7 +336,7 @@ test_tags! {
         __description("bounds deduction cross sign boundary, negative overlap"),
         __success,
         __log_level("2"),
-        __msg("7: (1f) r0 -= r6 {{.*}} R0=scalar(smin=smin32=-655,smax=smax32=-146,umin=0xfffffffffffffd71,umax=0xffffffffffffff6e,umin32=0xfffffd71,umax32=0xffffff6e,var_off=(0xfffffffffffffc00; 0x3ff))"),
+        __msg("7: (1f) r0 -= r6 {{.*}} R0=scalar(smin=smin32=-400,smax=smax32=-273,umin=0xfffffffffffffe70,umax=0xfffffffffffffeef,umin32=0xfffffe70,umax32=0xfffffeef,var_off=(0xfffffffffffffe00; 0xff))"),
         __retval("0");
     bounds_deduct_positive_overlap:
         __description("bounds deduction cross sign boundary, positive overlap"),
@@ -347,6 +347,7 @@ test_tags! {
     bounds_deduct_two_overlaps:
         __description("bounds deduction cross sign boundary, two overlaps"),
         __failure,
+        __log_level("2"),
         __msg("3: (2d) if r0 > r1 {{.*}} R0=scalar(smin=smin32=-128,smax=smax32=127)"),
         __msg("frame pointer is read only");
     jne_disagreeing_tnums:
@@ -377,20 +378,20 @@ test_tags! {
         __retval("0");
     jset_on_same_register_3:
         __description("jset on same register, scalar value unknown branch 1"),
-        __msg("3: (b7) r0 = 0 {{.*}} R0=0"),
         __msg("5: (b7) r0 = 1 {{.*}} R0=1"),
+        __msg("3: (b7) r0 = 0 {{.*}} R0=0"),
         __success,
         __log_level("2");
     jset_on_same_register_4:
         __description("jset on same register, scalar value unknown branch 2"),
-        __msg("4: (b7) r0 = 0 {{.*}} R0=0"),
         __msg("6: (b7) r0 = 1 {{.*}} R0=1"),
+        __msg("4: (b7) r0 = 0 {{.*}} R0=0"),
         __success,
         __log_level("2");
     jset_on_same_register_5:
         __description("jset on same register, scalar value unknown branch 3"),
-        __msg("4: (b7) r0 = 0 {{.*}} R0=0"),
         __msg("6: (b7) r0 = 1 {{.*}} R0=1"),
+        __msg("4: (b7) r0 = 0 {{.*}} R0=0"),
         __success,
         __log_level("2");
     bounds_refinement_tnum_umax:
@@ -418,6 +419,16 @@ test_tags! {
         __msg("2: (25) if r0 > 0x10 {{.*}} R0=scalar(smin=umin=smin32=umin32=15,smax=umax=smax32=umax32=16,var_off=(0x0; 0x1f))"),
         __failure,
         __log_level("2");
+    range_crossing_0_no_tnum_overlap:
+        __description("dead branch: tnum and a range that crosses 0 don't overlap"),
+        __success;
+    range_crossing_0_tnum_overlap_below_0:
+        __description("tnum overlaps the negative part of a range that crosses 0"),
+        __failure,
+        __msg("frame pointer is read only");
+    dead_branch_live_branch_is_refined:
+        __description("dead branch: the live branch is refined"),
+        __success;
     signed_unsigned_intersection32_case1:
         __success;
     signed_unsigned_intersection32_case2:
@@ -440,6 +451,24 @@ test_tags! {
         __description("maybe_fork_scalars: OR with constant allows in-bounds"),
         __success,
         __retval("0");
+    and_scalar_fork_at_join_rejects_oob:
+        __description("maybe_fork_scalars: AND where paths meet rejects OOB"),
+        __failure,
+        __msg("invalid access to map value");
+    and32_scalar32_fork_at_join_rejects_oob:
+        __description("maybe_fork_scalars: 32-bit AND of a 32-bit range where paths meet rejects OOB"),
+        __failure,
+        __msg("invalid access to map value");
+    and_scalar_fork_at_long_loop_head_rejects_oob:
+        __description("maybe_fork_scalars: AND at the head of a counted loop rejects OOB"),
+        __failure,
+        __msg("invalid access to map value");
+    and_scalar_16_forks_in_a_block:
+        __description("maybe_fork_scalars: 16 forks in a block"),
+        __success,
+        __retval("0"),
+        __log_level("4"),
+        __msg("processed {{[0-9][0-9]?[0-9]?}} insns");
     tnums_equal_impossible_constant:
         __description("dead branch: tnums give impossible constant if equal"),
         __success;
@@ -665,8 +694,8 @@ extern "C" fn var_off_insn_off_test1() {
             "r6 += 536870911;",
             "r0 += r6;",
             "r0 += 536870911;",
-            "l0_6:",
             "r0 = *(u8*)(r0 + 3);",
+            "l0_6:",
             "r0 = 0;",
             "exit;",
             map_hash_8b = sym map_hash_8b,
@@ -694,8 +723,8 @@ extern "C" fn var_off_insn_off_test2() {
             "r6 += 1073741823;",
             "r0 += r6;",
             "r0 += 536870911;",
-            "l0_7:",
             "r0 = *(u8*)(r0 + 3);",
+            "l0_7:",
             "r0 = 0;",
             "exit;",
             map_hash_8b = sym map_hash_8b,
@@ -901,7 +930,7 @@ extern "C" fn shift_with_64_bit_input() {
             "w1 >>= 31;",
             "w1 -= 2;",
             "r0 += r1;",
-            "r0 = 0;",
+            "r0 = *(u8*)(r0 + 0);",
             "l0_14:",
             "exit;",
             map_hash_8b = sym map_hash_8b,
@@ -2269,6 +2298,75 @@ extern "C" fn bounds_refinement_multiple_overlaps(_ctx: *mut c_void) {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
+// BPF_NAKED: range_crossing_0_no_tnum_overlap
+extern "C" fn range_crossing_0_no_tnum_overlap(_ctx: *mut c_void) {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r0 <<= 35;",
+            "r1 = 0x500000000 ll;",
+            "r0 += r1;",
+            "r1 = -0x200000000 ll;",
+            "if r0 s< r1 goto 1f;",
+            "r1 = 0x100000000 ll;",
+            "if r0 s> r1 goto 1f;",
+            "r10 = 0;",
+            "1:",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: range_crossing_0_tnum_overlap_below_0
+extern "C" fn range_crossing_0_tnum_overlap_below_0(_ctx: *mut c_void) {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r0 <<= 35;",
+            "r1 = 0x500000000 ll;",
+            "r0 += r1;",
+            "r1 = -0x300000000 ll;",
+            "if r0 s< r1 goto 1f;",
+            "r1 = 0x100000000 ll;",
+            "if r0 s> r1 goto 1f;",
+            "r10 = 0;",
+            "1:",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: dead_branch_live_branch_is_refined
+extern "C" fn dead_branch_live_branch_is_refined(_ctx: *mut c_void) {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r0 <<= 3;",
+            "r0 += 5;",
+            "if r0 s< -2 goto 1f;",
+            "if r0 s> 1 goto +1;",
+            "exit;",
+            "r0 s>>= 63;",
+            "if r0 == 0 goto 1f;",
+            "r10 = 0;",
+            "1:",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
 // BPF_NAKED: signed_unsigned_intersection32_case1
 extern "C" fn signed_unsigned_intersection32_case1(_ctx: *mut c_void) {
     unsafe {
@@ -2420,6 +2518,199 @@ extern "C" fn or_scalar_fork_allows_inbounds() {
 #[link_section = "socket"]
 #[no_mangle]
 #[inline(never)]
+// BPF_NAKED: and_scalar_fork_at_join_rejects_oob
+extern "C" fn and_scalar_fork_at_join_rejects_oob() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u64*)(r10 - 8) = r1;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_hash_8b} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_51;",
+            "r9 = r0;",
+            "r1 = *(u64*)(r9 + 0);",
+            "r6 = -1;",
+            "if r1 == 0 goto l1_51;",
+            "r6 = 0;",
+            "l1_51:",
+            "r6 &= 8;",
+            "r6 ^= 8;",
+            "r9 += r6;",
+            "r0 = *(u8*)(r9 + 0);",
+            "l0_51:",
+            "r0 = 0;",
+            "exit;",
+            map_hash_8b = sym map_hash_8b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and32_scalar32_fork_at_join_rejects_oob
+extern "C" fn and32_scalar32_fork_at_join_rejects_oob() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u64*)(r10 - 8) = r1;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_hash_8b} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_52;",
+            "r9 = r0;",
+            "r1 = *(u64*)(r9 + 0);",
+            "w6 = -1;",
+            "if r1 == 0 goto l1_52;",
+            "r6 = 0;",
+            "l1_52:",
+            "w6 &= 8;",
+            "r6 ^= 8;",
+            "r9 += r6;",
+            "r0 = *(u8*)(r9 + 0);",
+            "l0_52:",
+            "r0 = 0;",
+            "exit;",
+            map_hash_8b = sym map_hash_8b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_scalar_fork_at_long_loop_head_rejects_oob
+extern "C" fn and_scalar_fork_at_long_loop_head_rejects_oob() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u64*)(r10 - 8) = r1;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_hash_8b} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_53;",
+            "r9 = r0;",
+            "r7 = 0;",
+            "r6 = -1;",
+            "l1_53:",
+            "r6 &= 8;",
+            "r6 ^= 8;",
+            "r1 = r9;",
+            "r1 += r6;",
+            "r0 = *(u8*)(r1 + 0);",
+            "r1 = *(u64*)(r9 + 0);",
+            "r6 = -1;",
+            "if r1 == 0 goto l2_53;",
+            "r6 = 0;",
+            "l2_53:",
+            "r7 += 1;",
+            "if r7 < 100 goto l1_53;",
+            "l0_53:",
+            "r0 = 0;",
+            "exit;",
+            map_hash_8b = sym map_hash_8b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_scalar_16_forks_in_a_block
+extern "C" fn and_scalar_16_forks_in_a_block() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 0;",
+            "*(u64*)(r10 - 8) = r1;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_hash_8b} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_54;",
+            "r9 = r0;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "r6 = *(u64*)(r9 + 0);",
+            "r6 s>>= 63;",
+            "r6 &= 4;",
+            "*(u64*)(r9 + 0) = r6;",
+            "l0_54:",
+            "r0 = 0;",
+            "exit;",
+            map_hash_8b = sym map_hash_8b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
 // BPF_NAKED: tnums_equal_impossible_constant
 extern "C" fn tnums_equal_impossible_constant(_ctx: *mut c_void) {
     unsafe {
@@ -2509,15 +2800,15 @@ extern "C" fn spec_ptr_alu_const_offset() {
             "r2 += -8;",
             "r1 = {map_hash_8b} ll;",
             "call 1;",
-            "if r0 == 0 goto l0_51;",
+            "if r0 == 0 goto l0_55;",
             "r1 = *(u64*)(r10 - 16);",
             "r2 = 0x40000000;",
-            "if r1 > r2 goto l0_51;",
-            "if r1 s> 1 goto l0_51;",
+            "if r1 > r2 goto l0_55;",
+            "if r1 s> 1 goto l0_55;",
             "r0 += r1;",
             "r9 = r0;",
             "*(u8*)(r0 + 0) = r1;",
-            "l0_51:",
+            "l0_55:",
             "r0 = 0;",
             "exit;",
             map_hash_8b = sym map_hash_8b,

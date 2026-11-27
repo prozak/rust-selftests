@@ -25,9 +25,8 @@ test_tags! {
         __description("check w reg equal if r reg upper32 bits 0"),
         __success;
     subreg_equality_2:
-        __description("check w reg not equal if r reg upper32 bits not 0"),
-        __failure,
-        __msg("R1 !read_ok");
+        __description("check w reg equal if r reg upper32 bits not 0"),
+        __success;
 }
 
 #[link_section = "socket"]

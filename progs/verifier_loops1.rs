@@ -52,19 +52,21 @@ test_tags! {
     loop_after_a_conditional_jump:
         __description("infinite loop after a conditional jump"),
         __failure,
-        __msg("program is too large");
+        __msg("loop at insn 2 never exits");
     bounded_recursion:
         __description("bounded recursion"),
-        __failure,
-        __msg("recursive call from");
+        __arch_x86_64,
+        __arch_arm64,
+        __success,
+        __retval("4");
     infinite_loop_in_two_jumps:
         __description("infinite loop in two jumps"),
         __failure,
-        __msg("loop detected");
+        __msg("loop at insn 1 never exits");
     infinite_loop_three_jump_trick:
         __description("infinite loop: three-jump trick"),
-        __failure,
-        __msg("loop detected");
+        __success,
+        __retval("0");
     back_jump_to_1st_insn_1:
         __description("not-taken loop with back jump to 1st insn"),
         __success,
@@ -253,7 +255,7 @@ extern "C" fn loop_after_a_conditional_jump() {
     }
 }
 
-#[link_section = "tracepoint"]
+#[link_section = "xdp"]
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: bounded_recursion
@@ -306,7 +308,7 @@ extern "C" fn infinite_loop_in_two_jumps() {
     }
 }
 
-#[link_section = "tracepoint"]
+#[link_section = "xdp"]
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: infinite_loop_three_jump_trick

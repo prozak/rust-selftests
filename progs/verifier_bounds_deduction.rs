@@ -25,51 +25,53 @@ test_tags! {
         __description("check deducing bounds from const, 1"),
         __failure,
         __msg("R0 tried to subtract pointer from scalar"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation");
+        __failure_unpriv;
     deducing_bounds_from_const_2:
         __description("check deducing bounds from const, 2"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 has pointer with unsupported alu operation"),
+        __success_unpriv,
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r1 -= r0"),
         __retval("1");
     deducing_bounds_from_const_3:
         __description("check deducing bounds from const, 3"),
         __failure,
         __msg("R0 tried to subtract pointer from scalar"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation");
+        __failure_unpriv;
     deducing_bounds_from_const_4:
         __description("check deducing bounds from const, 4"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R6 has pointer with unsupported alu operation"),
+        __success_unpriv,
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r6 -= r0"),
         __retval("0");
     deducing_bounds_from_const_5:
         __description("check deducing bounds from const, 5"),
         __failure,
         __msg("R0 tried to subtract pointer from scalar"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation");
+        __failure_unpriv;
     deducing_bounds_from_const_6:
         __description("check deducing bounds from const, 6"),
         __failure,
         __msg("R0 tried to subtract pointer from scalar"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation");
+        __failure_unpriv;
     deducing_bounds_from_const_7:
         __description("check deducing bounds from const, 7"),
         __failure,
         __msg("dereference of modified ctx ptr"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation"),
+        __failure_unpriv,
         __flag("BPF_F_ANY_ALIGNMENT");
     deducing_bounds_from_const_8:
         __description("check deducing bounds from const, 8"),
         __failure,
         __msg("negative offset ctx ptr R1 off=-1 disallowed"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation"),
+        __failure_unpriv,
         __flag("BPF_F_ANY_ALIGNMENT");
     deducing_bounds_from_const_9:
         __description("check deducing bounds from const, 9"),
         __failure,
         __msg("R0 tried to subtract pointer from scalar"),
-        __msg_unpriv("R1 has pointer with unsupported alu operation");
+        __failure_unpriv;
     deducing_bounds_from_const_10:
         __description("check deducing bounds from const, 10"),
         __failure,

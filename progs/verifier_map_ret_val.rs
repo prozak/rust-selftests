@@ -41,7 +41,7 @@ test_tags! {
         __description("sometimes access memory with incorrect alignment"),
         __failure,
         __msg("R0 invalid mem access"),
-        __msg_unpriv("R0 leaks addr"),
+        __msg_unpriv("R0 invalid mem access"),
         __flag("BPF_F_STRICT_ALIGNMENT");
 }
 

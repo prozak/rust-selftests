@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: invalid_and_of_negative_number invalid_range_check known_subreg_with_unknown_reg
+// BPF_PROGRAM_ORDER: invalid_and_of_negative_number invalid_range_check known_subreg_with_unknown_reg and_clears_no_bit and_clears_no_low_bit and_clears_no_bit_umax and_split_step and_split_known_one and_split_known_zero
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 
@@ -40,8 +40,33 @@ test_tags! {
         __retval("0"),
         __xlated_unpriv("if w0 < 0x1 goto pc+2"),
         __xlated_unpriv("nospec"),
-        __xlated_unpriv("goto pc-1"),
+        __xlated_unpriv("goto pc-2"),
         __xlated_unpriv("r0 = 0");
+    and_clears_no_bit:
+        __description("and that clears no bit"),
+        __success,
+        __log_level("2"),
+        __msg("(54) w0 &= 255 {{.*}}R0=scalar(smin=umin=smin32=umin32=1,smax=umax=smax32=umax32=16");
+    and_clears_no_low_bit:
+        __description("and that clears no bit of the low half"),
+        __success,
+        __retval("0");
+    and_clears_no_bit_umax:
+        __description("and that clears no bit gives an unsigned range"),
+        __success,
+        __retval("0");
+    and_split_step:
+        __description("and splits the state: the step leaves no value"),
+        __success,
+        __retval("0");
+    and_split_known_one:
+        __description("and splits the state: a known bit leaves no value"),
+        __success,
+        __retval("0");
+    and_split_known_zero:
+        __description("and splits the state: a known bit stays"),
+        __success,
+        __retval("0");
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -82,9 +107,9 @@ extern "C" fn invalid_and_of_negative_number() {
             "r1 &= -4;",
             "r1 <<= 2;",
             "r0 += r1;",
-            "l0_0:",
             "r1 = 4;",
             "*(u64*)(r0 + 0) = r1;",
+            "l0_0:",
             "exit;",
             map_hash_48b = sym map_hash_48b,
             options(nostack)
@@ -141,6 +166,161 @@ extern "C" fn known_subreg_with_unknown_reg() {
             "if w0 < 1 goto l0_2;",
             "r1 = *(u32*)(r1 + 512);",
             "l0_2:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_clears_no_bit
+extern "C" fn and_clears_no_bit() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r0 &= 15;",
+            "r0 += 1;",
+            "w0 &= 255;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_clears_no_low_bit
+extern "C" fn and_clears_no_low_bit() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "if w0 < 1 goto l0_3;",
+            "if w0 > 16 goto l0_3;",
+            "w0 &= 255;",
+            "if w0 == 0 goto l1_3;",
+            "call 5;",
+            "if w0 < 1 goto l0_3;",
+            "if w0 > 16 goto l0_3;",
+            "r0 &= 255;",
+            "if r0 != 0 goto l0_3;",
+            "l1_3:",
+            "r0 /= 0;",
+            "l0_3:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_clears_no_bit_umax
+extern "C" fn and_clears_no_bit_umax() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "if r0 & 2 goto l0_4;",
+            "r0 &= -3;",
+            "if r0 s< -1 goto l0_4;",
+            "if r0 s> 7 goto l0_4;",
+            "r0 >>= 60;",
+            "if r0 == 0 goto l0_4;",
+            "r0 /= 0;",
+            "l0_4:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_split_step
+extern "C" fn and_split_step() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r0 >>= 20;",
+            "r0 *= 11;",
+            "r0 += 7;",
+            "if w0 s> 0 goto l0_5;",
+            "if w0 s< -1 goto l0_5;",
+            "r1 = 0x1ffffffff ll;",
+            "if r0 < r1 goto l0_5;",
+            "r1 = 0x5ffffffff ll;",
+            "if r0 > r1 goto l0_5;",
+            "r0 &= -1;",
+            "r0 += 1;",
+            "r0 >>= 32;",
+            "if r0 <= 6 goto l0_5;",
+            "r0 /= 0;",
+            "l0_5:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_split_known_one
+extern "C" fn and_split_known_one() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r1 = 0x200000000 ll;",
+            "r0 |= r1;",
+            "if w0 s> 0 goto l0_6;",
+            "if w0 s< -1 goto l0_6;",
+            "if r0 s< -1 goto l0_6;",
+            "r1 = 0x1ffffffff ll;",
+            "if r0 s> r1 goto l0_6;",
+            "r0 &= -1;",
+            "if w0 > 100 goto l1_6;",
+            "goto l0_6;",
+            "l1_6:",
+            "r0 &= 1;",
+            "if r0 != 0 goto l0_6;",
+            "r0 /= 0;",
+            "l0_6:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: and_split_known_zero
+extern "C" fn and_split_known_zero() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r1 = 0x10000000000 ll;",
+            "if r0 & r1 goto l0_7;",
+            "if w0 s> 0 goto l0_7;",
+            "if w0 s< -1 goto l0_7;",
+            "r1 = 0xfffffffdffffffff ll;",
+            "if r0 s< r1 goto l0_7;",
+            "if r0 s> 0 goto l0_7;",
+            "r0 &= -1;",
+            "r0 >>= 40;",
+            "r0 &= 1;",
+            "if r0 == 0 goto l0_7;",
+            "r0 /= 0;",
+            "l0_7:",
             "r0 = 0;",
             "exit;",
             options(nostack)

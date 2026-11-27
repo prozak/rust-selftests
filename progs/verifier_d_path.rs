@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: d_path_accept d_path_reject
+// BPF_PROGRAM_ORDER: d_path_accept d_path_reject d_path_fexit_reject
 
 use bpf_rs_core::{bpf_object, test_tags};
 
@@ -27,6 +27,10 @@ test_tags! {
         __retval("0");
     d_path_reject:
         __description("d_path reject"),
+        __failure,
+        __msg("helper call is not allowed in probe");
+    d_path_fexit_reject:
+        __description("d_path fexit reject"),
         __failure,
         __msg("helper call is not allowed in probe");
 }
@@ -57,6 +61,27 @@ extern "C" fn d_path_accept() {
 #[inline(never)]
 // BPF_NAKED: d_path_reject
 extern "C" fn d_path_reject() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64 *)(r1 + 0);",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r6 = 0;",
+            "*(u64*)(r2 + 0) = r6;",
+            "r3 = 8 ll;",
+            "call 147;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "fexit/filp_close_sync"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: d_path_fexit_reject
+extern "C" fn d_path_fexit_reject() {
     unsafe {
         core::arch::asm!(
             "r1 = *(u64 *)(r1 + 0);",

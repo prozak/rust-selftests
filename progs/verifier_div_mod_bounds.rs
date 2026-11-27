@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: udiv32_pos_divisor udiv32_zero_divisor udiv64_pos_divisor udiv64_zero_divisor sdiv32_pos_divisor_1 sdiv32_pos_divisor_2 sdiv32_pos_divisor_3 sdiv32_neg_divisor_1 sdiv32_neg_divisor_2 sdiv32_neg_divisor_3 sdiv32_zero_divisor sdiv32_overflow_1 sdiv32_overflow_2 sdiv64_pos_divisor_1 sdiv64_pos_divisor_2 sdiv64_pos_divisor_3 sdiv64_neg_divisor_1 sdiv64_neg_divisor_2 sdiv64_neg_divisor_3 sdiv64_zero_divisor sdiv64_overflow_1 sdiv64_overflow_2 umod32_pos_divisor umod32_pos_divisor_unchanged umod32_zero_divisor umod64_pos_divisor umod64_pos_divisor_unchanged umod64_zero_divisor smod32_pos_divisor_1 smod32_pos_divisor_2 smod32_pos_divisor_3 smod32_pos_divisor_unchanged smod32_neg_divisor_1 smod32_neg_divisor_2 smod32_neg_divisor_3 smod32_neg_divisor_unchanged smod32_zero_divisor smod32_overflow_1 smod32_overflow_2 smod64_pos_divisor_1 smod64_pos_divisor_2 smod64_pos_divisor_3 smod64_pos_divisor_unchanged smod64_neg_divisor_1 smod64_neg_divisor_2 smod64_neg_divisor_3 smod64_neg_divisor_unchanged smod64_zero_divisor smod64_overflow_1 smod64_overflow_2
+// BPF_PROGRAM_ORDER: udiv32_pos_divisor udiv32_zero_divisor udiv64_pos_divisor udiv64_zero_divisor sdiv32_pos_divisor_1 sdiv32_pos_divisor_2 sdiv32_pos_divisor_3 sdiv32_neg_divisor_1 sdiv32_neg_divisor_2 sdiv32_neg_divisor_3 sdiv32_zero_divisor sdiv32_overflow_1 sdiv32_overflow_2 sdiv64_pos_divisor_1 sdiv64_pos_divisor_2 sdiv64_pos_divisor_3 sdiv64_neg_divisor_1 sdiv64_neg_divisor_2 sdiv64_neg_divisor_3 sdiv64_zero_divisor sdiv64_overflow_1 sdiv64_overflow_2 umod32_pos_divisor umod32_pos_divisor_unchanged umod32_zero_divisor umod64_pos_divisor umod64_pos_divisor_unchanged umod64_zero_divisor smod32_pos_divisor_1 smod32_pos_divisor_2 smod32_pos_divisor_3 smod32_pos_divisor_unchanged smod32_neg_divisor_1 smod32_neg_divisor_2 smod32_neg_divisor_3 smod32_neg_divisor_unchanged smod32_zero_divisor smod32_overflow_1 smod32_overflow_2 smod64_pos_divisor_1 smod64_pos_divisor_2 smod64_pos_divisor_3 smod64_pos_divisor_unchanged smod64_neg_divisor_1 smod64_neg_divisor_2 smod64_neg_divisor_3 smod64_neg_divisor_unchanged smod64_zero_divisor smod64_overflow_1 smod64_overflow_2 rsh32_of_wide rsh32_of_wide_bad div32_of_wide div32_of_wide_bad mod32_of_wide mod32_of_wide_bad rsh_by_0 rsh_by_0_bad div_by_1 div_by_1_bad
 
 use bpf_rs_core::{test_tags};
 
@@ -321,6 +321,31 @@ test_tags! {
         __retval("0"),
         __log_level("2"),
         __msg("r1 s%= -1 {{.*}}; R1=0");
+    rsh32_of_wide:
+        __success;
+    rsh32_of_wide_bad:
+        __failure,
+        __msg("div by zero");
+    div32_of_wide:
+        __success;
+    div32_of_wide_bad:
+        __failure,
+        __msg("div by zero");
+    mod32_of_wide:
+        __success;
+    mod32_of_wide_bad:
+        __failure,
+        __msg("div by zero");
+    rsh_by_0:
+        __success;
+    rsh_by_0_bad:
+        __failure,
+        __msg("div by zero");
+    div_by_1:
+        __success;
+    div_by_1_bad:
+        __failure,
+        __msg("div by zero");
 }
 
 #[link_section = "socket"]
@@ -1534,6 +1559,226 @@ extern "C" fn smod64_overflow_2() {
             "exit;",
             "l0_49:",
             "r0 = *(u64 *)(r1 + 0);",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: rsh32_of_wide
+extern "C" fn rsh32_of_wide() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "w6 >>= 2;",
+            "if r7 > 200 goto l0_50;",
+            "if r6 <= 50 goto l0_50;",
+            "r0 /= 0;",
+            "l0_50:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: rsh32_of_wide_bad
+extern "C" fn rsh32_of_wide_bad() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "w6 >>= 2;",
+            "if r7 > 200 goto l0_51;",
+            "if r6 <= 49 goto l0_51;",
+            "r0 /= 0;",
+            "l0_51:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: div32_of_wide
+extern "C" fn div32_of_wide() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "w6 /= 5;",
+            "if r7 > 200 goto l0_52;",
+            "if r6 <= 40 goto l0_52;",
+            "r0 /= 0;",
+            "l0_52:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: div32_of_wide_bad
+extern "C" fn div32_of_wide_bad() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "w6 /= 5;",
+            "if r7 > 200 goto l0_53;",
+            "if r6 <= 39 goto l0_53;",
+            "r0 /= 0;",
+            "l0_53:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: mod32_of_wide
+extern "C" fn mod32_of_wide() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "w6 %= 1000;",
+            "if r7 > 200 goto l0_54;",
+            "if r6 <= 200 goto l0_54;",
+            "r0 /= 0;",
+            "l0_54:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: mod32_of_wide_bad
+extern "C" fn mod32_of_wide_bad() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "w6 %= 1000;",
+            "if r7 > 200 goto l0_55;",
+            "if r6 <= 199 goto l0_55;",
+            "r0 /= 0;",
+            "l0_55:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: rsh_by_0
+extern "C" fn rsh_by_0() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "r6 >>= 0;",
+            "if r7 > 200 goto l0_56;",
+            "if r6 <= 200 goto l0_56;",
+            "r0 /= 0;",
+            "l0_56:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: rsh_by_0_bad
+extern "C" fn rsh_by_0_bad() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "r6 >>= 0;",
+            "if r7 > 200 goto l0_57;",
+            "if r6 <= 199 goto l0_57;",
+            "r0 /= 0;",
+            "l0_57:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: div_by_1
+extern "C" fn div_by_1() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "r6 /= 1;",
+            "if r7 > 200 goto l0_58;",
+            "if r6 <= 200 goto l0_58;",
+            "r0 /= 0;",
+            "l0_58:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: div_by_1_bad
+extern "C" fn div_by_1_bad() {
+    unsafe {
+        core::arch::asm!(
+            "call 5;",
+            "r7 = r0;",
+            "r6 = r0;",
+            "r6 /= 1;",
+            "if r7 > 200 goto l0_59;",
+            "if r6 <= 199 goto l0_59;",
+            "r0 /= 0;",
+            "l0_59:",
+            "r0 = 0;",
             "exit;",
             options(nostack)
         );

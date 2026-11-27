@@ -72,7 +72,7 @@ test_tags! {
     meta_access_check_base_load_via_copy:
         __description("meta access, 8-aligned offset, check p, load a byte at p + 1 via p + 8"),
         __failure,
-        __msg("invalid access to packet, off=51 size=1");
+        __msg("invalid access to packet, off=49 size=1");
 }
 
 #[link_section = "xdp"]

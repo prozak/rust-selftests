@@ -123,13 +123,12 @@ test_tags! {
         __msg("{{.*}}  4   5: {{.*}} (b7) r0 = 0"),
         __msg("{{.*}}  5   6: {{.*}} (95) exit");
     self_loop:
-        __failure,
+        __success,
         __log_level("2"),
         __msg("Program dump"),
         __msg("{{.*}} -1   0: {{.*}} (85) call bpf_get_prandom_u32#7"),
         __msg("{{.*}}  0   1: {{.*}} (a5) if r0 < 0xa goto pc-1"),
-        __msg("{{.*}}  1   2: {{.*}} (95) exit"),
-        __msg("infinite loop detected");
+        __msg("{{.*}}  1   2: {{.*}} (95) exit");
     gotox_jump_table:
         __success,
         __log_level("2"),

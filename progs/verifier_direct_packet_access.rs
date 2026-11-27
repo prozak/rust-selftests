@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: end_pkt_start_is_allowed direct_packet_access_test1 direct_packet_access_test2 direct_packet_access_test3 direct_packet_access_test4_write pkt_end_reg_good_access pkt_end_reg_bad_access pkt_end_reg_both_accesses test8_double_test_variant_1 test9_double_test_variant_2 packet_access_test10_write_invalid access_test11_shift_good_access access_test12_and_good_access access_test13_branches_good_access _0_const_imm_good_access access_test15_spill_with_xadd test16_arith_on_data_end packet_access_test17_pruning_alignment test18_imm_pkt_ptr_1 test19_imm_pkt_ptr_2 test20_x_pkt_ptr_1 test21_x_pkt_ptr_2 test22_x_pkt_ptr_3 test23_x_pkt_ptr_4 test24_x_pkt_ptr_5 test25_marking_on_good_access test26_marking_on_bad_access test27_marking_on_good_access test28_marking_on_bad_access reg_pkt_end_in_subprog reg_pkt_end_in_subprog__1 id_in_regsafe_bad_access access_non_linear_test31 access_non_linear_test32 access_non_linear_test33 access_non_linear_test34 access_non_linear_test35 access_non_linear_test36 access_non_linear_linearized pkt_range_clear_after_sub pkt_range_clear_after_add pkt_same_id_check_copy_load_base pkt_same_id_check_base_load_via_copy pkt_same_id_check_base_4_load_via_copy pkt_sub_unknown_keeps_range pkt_same_id_pruning pkt_spilled_copy_gets_range
+// BPF_PROGRAM_ORDER: end_pkt_start_is_allowed direct_packet_access_test1 direct_packet_access_test2 direct_packet_access_test3 direct_packet_access_test4_write pkt_end_reg_good_access pkt_end_reg_bad_access pkt_end_reg_both_accesses test8_double_test_variant_1 test9_double_test_variant_2 packet_access_test10_write_invalid access_test11_shift_good_access access_test12_and_good_access access_test13_branches_good_access _0_const_imm_good_access access_test15_spill_with_xadd test16_arith_on_data_end packet_access_test17_pruning_alignment test18_imm_pkt_ptr_1 test19_imm_pkt_ptr_2 test20_x_pkt_ptr_1 test21_x_pkt_ptr_2 test22_x_pkt_ptr_3 test23_x_pkt_ptr_4 test24_x_pkt_ptr_5 test25_marking_on_good_access test26_marking_on_bad_access test27_marking_on_good_access test28_marking_on_bad_access reg_pkt_end_in_subprog reg_pkt_end_in_subprog__1 id_in_regsafe_bad_access access_non_linear_test31 access_non_linear_test32 access_non_linear_test33 access_non_linear_test34 access_non_linear_test35 access_non_linear_test36 access_non_linear_linearized pkt_range_clear_after_sub pkt_range_clear_after_add pkt_same_id_check_copy_load_base pkt_same_id_check_base_load_via_copy pkt_same_id_check_base_4_load_via_copy pkt_sub_unknown_keeps_range pkt_add_unknown_keeps_range pkt_add_negative pkt_add_negative_below pkt_add_negative_above pkt_sub_negative pkt_sub_negative_above pkt_comes_back pkt_comes_back_above pkt_comes_back_from_far pkt_comes_back_from_far_above pkt_min_len_prune pkt_min_len_prune_bad_1 pkt_min_len_prune_bad_2 pkt_min_len_join pkt_min_len_join_bad_1 pkt_min_len_join_bad_2 pkt_add_up_to_range_clears_range pkt_add_unknown_gets_new_id pkt_add_unknown_var_off pkt_add_counter_alignment pkt_same_id_pruning pkt_spilled_copy_gets_range pkt_refined_is_not_beyond_end pkt_refined_is_not_at_end pkt_refined_id_last_byte pkt_refined_id_after_end
 
 use bpf_rs_core::{bpf_object, test_tags};
 
@@ -122,7 +122,7 @@ test_tags! {
     test23_x_pkt_ptr_4:
         __description("direct packet access: test23 (x += pkt_ptr, 4)"),
         __failure,
-        __msg("invalid access to packet, off=31 size=8, R5(id=3,off=31,r=0)"),
+        __msg("invalid access to packet, off=31 size=8, R5(id={{[0-9]+}},off=31,r=0)"),
         __flag("BPF_F_ANY_ALIGNMENT");
     test24_x_pkt_ptr_5:
         __description("direct packet access: test24 (x += pkt_ptr, 5)"),
@@ -205,16 +205,81 @@ test_tags! {
     pkt_same_id_check_base_load_via_copy:
         __description("direct packet access: 8-aligned offset, check p, load past it via p + 8"),
         __failure,
-        __msg("invalid access to packet, off=51 size=1");
+        __msg("invalid access to packet, off=49 size=1");
     pkt_same_id_check_base_4_load_via_copy:
         __description("direct packet access: 8-aligned offset, check p + 4, 4-byte load at p + 2"),
         __failure,
-        __msg("invalid access to packet, off=52 size=4");
+        __msg("invalid access to packet, off=50 size=4");
     pkt_sub_unknown_keeps_range:
         __description("direct packet access: checked pointer minus non-negative unknown keeps range"),
         __success,
         __retval("0"),
         __flag("BPF_F_ANY_ALIGNMENT");
+    pkt_add_unknown_keeps_range:
+        __description("direct packet access: checked pointer plus non-negative unknown keeps range"),
+        __success,
+        __retval("0"),
+        __flag("BPF_F_ANY_ALIGNMENT");
+    pkt_add_negative:
+        __description("direct packet access: checked pointer plus unknown that may be negative"),
+        __success,
+        __retval("0");
+    pkt_add_negative_below:
+        __description("direct packet access: the same before the packet"),
+        __failure,
+        __msg("R2 min value is negative");
+    pkt_add_negative_above:
+        __description("direct packet access: the same after what is checked"),
+        __failure,
+        __msg("invalid access to packet");
+    pkt_sub_negative:
+        __success;
+    pkt_sub_negative_above:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_comes_back:
+        __success;
+    pkt_comes_back_above:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_comes_back_from_far:
+        __success;
+    pkt_comes_back_from_far_above:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_min_len_prune:
+        __success;
+    pkt_min_len_prune_bad_1:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_min_len_prune_bad_2:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_min_len_join:
+        __success;
+    pkt_min_len_join_bad_1:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_min_len_join_bad_2:
+        __failure,
+        __msg("invalid access to packet");
+    pkt_add_up_to_range_clears_range:
+        __description("direct packet access: checked pointer plus unknown that can get to the range"),
+        __failure,
+        __msg("invalid access to packet, off=0 size=1, R2(id={{[0-9]+}},off=0,r=0)");
+    pkt_add_unknown_gets_new_id:
+        __description("direct packet access: sum that keeps range is checked, old pointer is used"),
+        __failure,
+        __msg("invalid access to packet, off=106 size=1, R6(id=0,off=106,r=54)");
+    pkt_add_unknown_var_off:
+        __description("direct packet access: var_off lowers umax of a sum that keeps range"),
+        __failure,
+        __msg("invalid access to packet, off=64 size=1, R2(id={{[0-9]+}},off=64,r=64)");
+    pkt_add_counter_alignment:
+        __description("direct packet access: checked pointer plus loop counter, alignment"),
+        __success,
+        __retval("0"),
+        __flag("BPF_F_STRICT_ALIGNMENT");
     pkt_same_id_pruning:
         __description("direct packet access: no pruning of a path whose checks prove fewer bytes"),
         __failure,
@@ -225,6 +290,22 @@ test_tags! {
         __description("direct packet access: spilled copy of checked pointer, load past range"),
         __failure,
         __msg("invalid access to packet, off=262 size=1, R7(id={{[0-9]+}},off=262,r=262)");
+    pkt_refined_is_not_beyond_end:
+        __description("direct packet access: a jump refines the pointer, it is not beyond the end"),
+        __failure,
+        __msg("div by zero");
+    pkt_refined_is_not_at_end:
+        __description("direct packet access: a jump refines the pointer, it is not at the end"),
+        __failure,
+        __msg("div by zero");
+    pkt_refined_id_last_byte:
+        __description("direct packet access: a jump refines two pointers of an id, last byte"),
+        __success,
+        __retval("0");
+    pkt_refined_id_after_end:
+        __description("direct packet access: a jump refines two pointers of an id, after the end"),
+        __failure,
+        __msg("invalid access to packet, off=40 size=1, R5(id={{[0-9]+}},off=40,r=40)");
 }
 
 #[link_section = "tc"]
@@ -1355,6 +1436,601 @@ extern "C" fn pkt_sub_unknown_keeps_range() {
 #[link_section = "tc"]
 #[no_mangle]
 #[inline(never)]
+// BPF_NAKED: pkt_add_unknown_keeps_range
+extern "C" fn pkt_add_unknown_keeps_range() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_43;",
+            "if r4 > 38 goto l0_43;",
+            "r2 += r4;",
+            "r0 = *(u64*)(r2 + 8);",
+            "l0_43:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_negative
+extern "C" fn pkt_add_negative() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_44;",
+            "if r4 > 8 goto l0_44;",
+            "r4 += -4;",
+            "r2 += 20;",
+            "r2 += r4;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_44:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_negative_below
+extern "C" fn pkt_add_negative_below() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_45;",
+            "if r4 > 8 goto l0_45;",
+            "r4 += -4;",
+            "r2 += 3;",
+            "r2 += r4;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_45:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_negative_above
+extern "C" fn pkt_add_negative_above() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_46;",
+            "if r4 > 8 goto l0_46;",
+            "r4 += -4;",
+            "r2 += 50;",
+            "r2 += r4;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_46:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_sub_negative
+extern "C" fn pkt_sub_negative() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_47;",
+            "if r4 > 8 goto l0_47;",
+            "r4 += -4;",
+            "r2 += 49;",
+            "r2 -= r4;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_47:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_sub_negative_above
+extern "C" fn pkt_sub_negative_above() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_48;",
+            "if r4 > 8 goto l0_48;",
+            "r4 += -4;",
+            "r2 += 50;",
+            "r2 -= r4;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_48:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_comes_back
+extern "C" fn pkt_comes_back() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_49;",
+            "if r4 > 8 goto l0_49;",
+            "r4 += -4;",
+            "r2 += 60;",
+            "r2 += r4;",
+            "r2 += -11;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_49:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_comes_back_above
+extern "C" fn pkt_comes_back_above() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_50;",
+            "if r4 > 8 goto l0_50;",
+            "r4 += -4;",
+            "r2 += 60;",
+            "r2 += r4;",
+            "r2 += -10;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_50:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_comes_back_from_far
+extern "C" fn pkt_comes_back_from_far() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_51;",
+            "if r4 > 8 goto l0_51;",
+            "r4 += -4;",
+            "r2 += 100000;",
+            "r2 -= 99947;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_51:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_comes_back_from_far_above
+extern "C" fn pkt_comes_back_from_far_above() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_52;",
+            "if r4 > 8 goto l0_52;",
+            "r4 += -4;",
+            "r2 += 100000;",
+            "r2 -= 99946;",
+            "r0 = *(u8*)(r2 + 0);",
+            "l0_52:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_min_len_prune
+extern "C" fn pkt_min_len_prune() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = *(u32*)(r1 + 32);",
+            "r4 &= 31;",
+            "r4 += 60;",
+            "r0 = r2;",
+            "if r5 != 0 goto l1_53;",
+            "r0 += 54;",
+            "if r0 > r3 goto l0_53;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "goto l2_53;",
+            "l1_53:",
+            "r0 += 32;",
+            "if r0 > r3 goto l0_53;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "l2_53:",
+            "r2 += -60;",
+            "r0 = *(u8*)(r2 + 0);",
+            "r0 += r5;",
+            "l0_53:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_min_len_prune_bad_1
+extern "C" fn pkt_min_len_prune_bad_1() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = *(u32*)(r1 + 32);",
+            "r4 &= 31;",
+            "r4 += 60;",
+            "r0 = r2;",
+            "if r5 != 0 goto l1_54;",
+            "r0 += 54;",
+            "if r0 > r3 goto l0_54;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "goto l2_54;",
+            "l1_54:",
+            "r0 += 31;",
+            "if r0 > r3 goto l0_54;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "l2_54:",
+            "r2 += -60;",
+            "r0 = *(u8*)(r2 + 0);",
+            "r0 += r5;",
+            "l0_54:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_min_len_prune_bad_2
+extern "C" fn pkt_min_len_prune_bad_2() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = *(u32*)(r1 + 32);",
+            "r4 &= 31;",
+            "r4 += 60;",
+            "r0 = r2;",
+            "if r5 != 0 goto l1_55;",
+            "r0 += 31;",
+            "if r0 > r3 goto l0_55;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "goto l2_55;",
+            "l1_55:",
+            "r0 += 54;",
+            "if r0 > r3 goto l0_55;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "l2_55:",
+            "r2 += -60;",
+            "r0 = *(u8*)(r2 + 0);",
+            "r0 += r5;",
+            "l0_55:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_min_len_join
+extern "C" fn pkt_min_len_join() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = *(u32*)(r1 + 32);",
+            "r4 &= 31;",
+            "r4 += 60;",
+            "r0 = r2;",
+            "if r5 != 0 goto l1_56;",
+            "r0 += 54;",
+            "if r0 > r3 goto l0_56;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "goto l2_56;",
+            "l1_56:",
+            "r0 += 32;",
+            "if r0 > r3 goto l0_56;",
+            "r2 += r4;",
+            "r5 = 2;",
+            "l2_56:",
+            "r2 += -60;",
+            "r0 = *(u8*)(r2 + 0);",
+            "r0 += r5;",
+            "l0_56:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_min_len_join_bad_1
+extern "C" fn pkt_min_len_join_bad_1() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = *(u32*)(r1 + 32);",
+            "r4 &= 31;",
+            "r4 += 60;",
+            "r0 = r2;",
+            "if r5 != 0 goto l1_57;",
+            "r0 += 54;",
+            "if r0 > r3 goto l0_57;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "goto l2_57;",
+            "l1_57:",
+            "r0 += 31;",
+            "if r0 > r3 goto l0_57;",
+            "r2 += r4;",
+            "r5 = 2;",
+            "l2_57:",
+            "r2 += -60;",
+            "r0 = *(u8*)(r2 + 0);",
+            "r0 += r5;",
+            "l0_57:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_min_len_join_bad_2
+extern "C" fn pkt_min_len_join_bad_2() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = *(u32*)(r1 + 32);",
+            "r4 &= 31;",
+            "r4 += 60;",
+            "r0 = r2;",
+            "if r5 != 0 goto l1_58;",
+            "r0 += 31;",
+            "if r0 > r3 goto l0_58;",
+            "r2 += r4;",
+            "r5 = 1;",
+            "goto l2_58;",
+            "l1_58:",
+            "r0 += 54;",
+            "if r0 > r3 goto l0_58;",
+            "r2 += r4;",
+            "r5 = 2;",
+            "l2_58:",
+            "r2 += -60;",
+            "r0 = *(u8*)(r2 + 0);",
+            "r0 += r5;",
+            "l0_58:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_up_to_range_clears_range
+extern "C" fn pkt_add_up_to_range_clears_range() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_59;",
+            "if r4 < 1 goto l0_59;",
+            "if r4 > 54 goto l0_59;",
+            "r2 += r4;",
+            "r0 = *(u8*)(r2 - 1);",
+            "l0_59:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_unknown_gets_new_id
+extern "C" fn pkt_add_unknown_gets_new_id() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_60;",
+            "r6 = r2;",
+            "r4 &= 7;",
+            "r2 += r4;",
+            "r5 = r2;",
+            "r5 += 100;",
+            "if r5 > r3 goto l0_60;",
+            "r0 = *(u8*)(r6 + 106);",
+            "l0_60:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_unknown_var_off
+extern "C" fn pkt_add_unknown_var_off() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_61;",
+            "r4 &= 0x38;",
+            "if r4 > 50 goto l0_61;",
+            "r2 += r4;",
+            "r5 = r2;",
+            "r5 += 16;",
+            "if r5 > r3 goto l0_61;",
+            "r4 &= 8;",
+            "r2 += r4;",
+            "r0 = *(u8*)(r2 + 7);",
+            "r0 = *(u8*)(r2 + 8);",
+            "l0_61:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_add_counter_alignment
+extern "C" fn pkt_add_counter_alignment() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r5 = r2;",
+            "r5 += 54;",
+            "if r5 > r3 goto l0_62;",
+            "r4 = 4;",
+            "l1_62:",
+            "r5 = r2;",
+            "r5 += 4;",
+            "r5 += r4;",
+            "r0 = *(u64*)(r5 + 6);",
+            "r4 += 8;",
+            "if r4 < 40 goto l1_62;",
+            "l0_62:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
 // BPF_NAKED: pkt_same_id_pruning
 extern "C" fn pkt_same_id_pruning() {
     unsafe {
@@ -1366,19 +2042,19 @@ extern "C" fn pkt_same_id_pruning() {
             "r4 &= 0xff;",
             "r5 = r2;",
             "r5 += r4;",
-            "if r0 != 0 goto l1_43;",
+            "if r0 != 0 goto l1_63;",
             "r6 = r5;",
             "r6 += 8;",
-            "if r6 > r3 goto l0_43;",
-            "goto l2_43;",
-            "l1_43:",
-            "if r5 > r3 goto l0_43;",
+            "if r6 > r3 goto l0_63;",
+            "goto l2_63;",
+            "l1_63:",
+            "if r5 > r3 goto l0_63;",
             "r6 = r5;",
             "r6 += 7;",
-            "if r6 > r3 goto l0_43;",
-            "l2_43:",
+            "if r6 > r3 goto l0_63;",
+            "l2_63:",
             "r0 = *(u64*)(r5 + 0);",
-            "l0_43:",
+            "l0_63:",
             "r0 = 0;",
             "exit;",
             options(nostack)
@@ -1400,13 +2076,115 @@ extern "C" fn pkt_spilled_copy_gets_range() {
             "r5 = r2;",
             "r5 += r4;",
             "*(u64*)(r10 - 8) = r5;",
-            "if r5 > r3 goto l0_44;",
+            "if r5 > r3 goto l0_64;",
             "r6 = r5;",
             "r6 += 7;",
-            "if r6 > r3 goto l0_44;",
+            "if r6 > r3 goto l0_64;",
             "r7 = *(u64*)(r10 - 8);",
             "r0 = *(u8*)(r7 + 7);",
-            "l0_44:",
+            "l0_64:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_refined_is_not_beyond_end
+extern "C" fn pkt_refined_is_not_beyond_end() {
+    unsafe {
+        core::arch::asm!(
+            "r6 = r1;",
+            "call 5;",
+            "r2 = *(u32*)(r6 + 76);",
+            "r3 = *(u32*)(r6 + 80);",
+            "if r0 s< -20 goto l0_65;",
+            "r2 += r0;",
+            "if r0 s> -3 goto l0_65;",
+            "if r2 > r3 goto l0_65;",
+            "r0 /= 0;",
+            "l0_65:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_refined_is_not_at_end
+extern "C" fn pkt_refined_is_not_at_end() {
+    unsafe {
+        core::arch::asm!(
+            "r6 = r1;",
+            "call 5;",
+            "r2 = *(u32*)(r6 + 76);",
+            "r3 = *(u32*)(r6 + 80);",
+            "if r0 s< -20 goto l0_66;",
+            "r2 += r0;",
+            "if r0 s> -2 goto l0_66;",
+            "if r2 >= r3 goto l0_66;",
+            "r0 /= 0;",
+            "l0_66:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_refined_id_last_byte
+extern "C" fn pkt_refined_id_last_byte() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r4 &= 0x2c;",
+            "r4 |= 0x10;",
+            "r2 += r4;",
+            "r5 = r2;",
+            "r5 += -16;",
+            "if r4 < 20 goto l0_67;",
+            "if r4 > 40 goto l0_67;",
+            "if r2 > r3 goto l0_67;",
+            "r0 = *(u8*)(r5 + 15);",
+            "l0_67:",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: pkt_refined_id_after_end
+extern "C" fn pkt_refined_id_after_end() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = *(u32*)(r1 + 76);",
+            "r3 = *(u32*)(r1 + 80);",
+            "r4 = *(u32*)(r1 + 8);",
+            "r4 &= 0x2c;",
+            "r4 |= 0x10;",
+            "r2 += r4;",
+            "r5 = r2;",
+            "r5 += -16;",
+            "if r4 < 20 goto l0_68;",
+            "if r4 > 40 goto l0_68;",
+            "if r2 > r3 goto l0_68;",
+            "r0 = *(u8*)(r5 + 16);",
+            "l0_68:",
             "r0 = 0;",
             "exit;",
             options(nostack)

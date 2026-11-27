@@ -16,15 +16,18 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: exp_sub7 exp_sub6 exp_sub5 exp_sub4 exp_sub3 exp_sub2 exp_sub1 liveness_exponential_complexity
+// BPF_PROGRAM_ORDER: exp_sub7 exp_sub6 exp_sub5 exp_sub4 exp_sub3 exp_sub2 exp_sub1 liveness_exponential_complexity liveness_many_calls liveness_many_rounds
 
 use bpf_rs_core::{bpf_object, test_tags};
 
 test_tags! {
     liveness_exponential_complexity:
         __failure,
-        __log_level("2"),
-        __msg("liveness analysis exceeded complexity limit");
+        __msg("BPF program is too complex");
+    liveness_many_calls:
+        __success;
+    liveness_many_rounds:
+        __success;
 }
 
 #[no_mangle]
@@ -34,6 +37,7 @@ extern "C" fn exp_sub7() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r0 = 0;",
             "exit;",
             out("r0") ret,
@@ -50,6 +54,7 @@ extern "C" fn exp_sub6() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub7};",
@@ -217,6 +222,7 @@ extern "C" fn exp_sub5() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub6};",
@@ -384,6 +390,7 @@ extern "C" fn exp_sub4() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub5};",
@@ -551,6 +558,7 @@ extern "C" fn exp_sub3() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub4};",
@@ -718,6 +726,7 @@ extern "C" fn exp_sub2() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub3};",
@@ -885,6 +894,7 @@ extern "C" fn exp_sub1() -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub2};",
@@ -1053,6 +1063,7 @@ extern "C" fn liveness_exponential_complexity() -> i32 {
     let ret: i32;
     unsafe {
         core::arch::asm!(
+            "r0 = r1;",
             "r1 = r10;",
             "r1 += -8;",
             "call {exp_sub1};",
@@ -1206,6 +1217,66 @@ extern "C" fn liveness_exponential_complexity() -> i32 {
             "r0 = 0;",
             "exit;",
             exp_sub1 = sym exp_sub1,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: liveness_many_calls
+extern "C" fn liveness_many_calls() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            ".rept 12000;",
+            "r1 = r10;",
+            "r1 += -8;",
+            "call {exp_sub7};",
+            ".endr;",
+            "r0 = 0;",
+            "exit;",
+            exp_sub7 = sym exp_sub7,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?raw_tp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: liveness_many_rounds
+extern "C" fn liveness_many_rounds() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r6 = 0;",
+            "r2 = r10;",
+            ".rept 64;",
+            "r2 += -8;",
+            "*(u64 *)(r2 + 0) = r6;",
+            ".endr;",
+            ".rept 100000;",
+            "r0 = 0;",
+            ".endr;",
+            "1:",
+            "r2 = r10;",
+            "r2 += -512;",
+            ".rept 63;",
+            "r1 = *(u64 *)(r2 + 8);",
+            "*(u64 *)(r2 + 0) = r1;",
+            "r2 += 8;",
+            ".endr;",
+            "*(u64 *)(r10 - 8) = r10;",
+            "r6 += 1;",
+            "if r6 < 3 goto 1b;",
+            "r0 = 0;",
+            "exit;",
             out("r0") ret,
             options(nostack)
         );

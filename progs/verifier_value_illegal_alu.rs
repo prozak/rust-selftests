@@ -16,7 +16,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: value_illegal_alu_op_1 value_illegal_alu_op_2 value_illegal_alu_op_3 value_illegal_alu_op_4 value_illegal_alu_op_5 map_ptr_illegal_alu_op ptr_tag_and_shift ptr_tag_cap_bpf number_mul_ptr ptr_tag_cleared_deref ptr_or_null_shift map_ptr_and ptr_and32 flow_keys_illegal_variable_offset_alu bad_offset_divx bad_offset_modk bad_offset_addx bad_offset_divx2 bad_offset_modk2 bad_offset_addx2
+// BPF_PROGRAM_ORDER: value_illegal_alu_op_1 value_illegal_alu_op_2 value_illegal_alu_op_3 value_illegal_alu_op_4 value_illegal_alu_op_5 map_ptr_illegal_alu_op ptr_tag_and_shift ptr_tag_cap_bpf number_mul_ptr ptr_tag_cleared_deref ptr_or_null_shift map_ptr_and ptr_and32 ptr_add32 ptr_or_ptr flow_keys_illegal_variable_offset_alu bad_offset_divx bad_offset_modk bad_offset_addx bad_offset_divx2 bad_offset_modk2 bad_offset_addx2 bad_offset_mulx bad_offset_mulk bad_uhmul32_x bad_shmul32_k
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 
@@ -30,8 +30,9 @@ test_tags! {
     value_illegal_alu_op_2:
         __description("map element value illegal alu op, 2"),
         __failure,
-        __msg("R0 32-bit pointer arithmetic prohibited"),
-        __failure_unpriv;
+        __msg("R0 invalid mem access 'scalar'"),
+        __failure_unpriv,
+        __msg_unpriv("R0 32-bit pointer arithmetic prohibited");
     value_illegal_alu_op_3:
         __description("map element value illegal alu op, 3"),
         __failure,
@@ -99,6 +100,18 @@ test_tags! {
         __retval("0"),
         __failure_unpriv,
         __msg_unpriv("R0 32-bit pointer arithmetic prohibited");
+    ptr_add32:
+        __description("32-bit add to a pointer"),
+        __success,
+        __retval("0"),
+        __failure_unpriv,
+        __msg_unpriv("R0 32-bit pointer arithmetic prohibited");
+    ptr_or_ptr:
+        __description("or of two pointers"),
+        __failure,
+        __msg("R1 invalid mem access 'scalar'"),
+        __failure_unpriv,
+        __msg_unpriv("R1 pointer |= pointer prohibited");
     flow_keys_illegal_variable_offset_alu:
         __description("flow_keys illegal alu op with variable offset"),
         __failure,
@@ -119,6 +132,18 @@ test_tags! {
         __failure,
         __msg("BPF_ALU uses reserved fields");
     bad_offset_addx2:
+        __failure,
+        __msg("BPF_ALU uses reserved fields");
+    bad_offset_mulx:
+        __failure,
+        __msg("BPF_ALU uses reserved fields");
+    bad_offset_mulk:
+        __failure,
+        __msg("BPF_ALU uses reserved fields");
+    bad_uhmul32_x:
+        __failure,
+        __msg("BPF_ALU uses reserved fields");
+    bad_shmul32_k:
         __failure,
         __msg("BPF_ALU uses reserved fields");
 }
@@ -461,6 +486,47 @@ extern "C" fn ptr_and32() {
     }
 }
 
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: ptr_add32
+extern "C" fn ptr_add32() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = 0;",
+            "*(u64*)(r2 + 0) = r1;",
+            "r1 = {map_hash_48b} ll;",
+            "call 1;",
+            "if r0 == 0 goto l0_10;",
+            "w0 += 1;",
+            "l0_10:",
+            "r0 = 0;",
+            "exit;",
+            map_hash_48b = sym map_hash_48b,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: ptr_or_ptr
+extern "C" fn ptr_or_ptr() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = r10;",
+            "r1 |= r10;",
+            "r0 = 0;",
+            "*(u64*)(r1 - 8) = r0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
 #[link_section = "flow_dissector"]
 #[no_mangle]
 #[inline(never)]
@@ -570,6 +636,70 @@ extern "C" fn bad_offset_addx2() {
         core::arch::asm!(
             "r0 = 1;",
             ".8byte 65551;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: bad_offset_mulx
+extern "C" fn bad_offset_mulx() {
+    unsafe {
+        core::arch::asm!(
+            "r0 = 1;",
+            ".8byte 4294901807;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: bad_offset_mulk
+extern "C" fn bad_offset_mulk() {
+    unsafe {
+        core::arch::asm!(
+            "r0 = 1;",
+            ".8byte 196647;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: bad_uhmul32_x
+extern "C" fn bad_uhmul32_x() {
+    unsafe {
+        core::arch::asm!(
+            "r0 = 1;",
+            ".8byte 65580;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: bad_shmul32_k
+extern "C" fn bad_shmul32_k() {
+    unsafe {
+        core::arch::asm!(
+            "r0 = 1;",
+            ".8byte 131108;",
             "r0 = 0;",
             "exit;",
             options(nostack)

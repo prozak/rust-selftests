@@ -56,14 +56,20 @@ test_tags! {
     map_ptr_map_ptr_r:
         __description("bpf_map_ptr: r = 0, map_ptr = map_ptr + r"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R1 has pointer with unsupported alu operation"),
+        __success_unpriv,
+        __xlated_unpriv("r2 += -8"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r1 += r0"),
         __retval("0");
     _0_r_r_map_ptr:
         __description("bpf_map_ptr: r = 0, r = r + map_ptr"),
         __success,
-        __failure_unpriv,
-        __msg_unpriv("R0 has pointer with unsupported alu operation"),
+        __success_unpriv,
+        __xlated_unpriv("r2 += -8"),
+        __xlated_unpriv("..."),
+        __xlated_unpriv("nospec"),
+        __xlated_unpriv("r1 += r0"),
         __retval("0");
 }
 

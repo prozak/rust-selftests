@@ -104,6 +104,18 @@ export KERNEL_SRC SELFTESTS_SRC SELFTESTS_OUTPUT LLVM_PREFIX RUSTBPF
 
 all: $(addprefix $(BLDDIR)/,$(addsuffix .bpf.o,$(PROGS))) $(BLDDIR)/vmlinux.btf
 
+# What the objects take from rust-bpf, built with this LLVM and this rustc.
+# Not its default goal: that builds the sched_ext ports and the corpus,
+# which need an LLVM with the arena passes and a nightly rustc.
+RUSTBPF_TOOLCHAIN = $(shell $(RUSTC) --print sysroot)
+rustbpf-deps:
+	$(MAKE) -C $(RUSTBPF) LLVM_PREFIX=$(LLVM_PREFIX) \
+		RUST_TOOLCHAIN=$(RUSTBPF_TOOLCHAIN) RUSTC=$(RUSTBPF_TOOLCHAIN)/bin/rustc \
+		CARGO=$(RUSTBPF_TOOLCHAIN)/bin/cargo RUST_SRC=$(RUST_SRC) \
+		DEPDIR=$(DEPDIR) \
+		$(BPF_POSTPROC) $(BTF_MACROS) $(DEPDIR)/liballoc.rlib $(DEPDIR)/libbtf.rlib \
+		$(DEPDIR)/extracted $(DEPDIR)/multi3.bc
+
 # Raw kernel BTF for the equivalence checker (CO-RE target, kfunc protos):
 # much faster to load than vmlinux, and tied to it so a rebuilt kernel
 # cannot leave a stale copy behind.
@@ -341,7 +353,7 @@ clean:
            $(BLDDIR)/%-opt.bc $(BLDDIR)/%-ksyms.bc $(BLDDIR)/%.keep \
            $(SELFTESTS_OUTPUT)/%.bpf.o.corig
 
-.PHONY: all verify status check-kernel-commit clean
+.PHONY: all rustbpf-deps verify status check-kernel-commit clean
 
 # --- equivalence regression guard + translation linter ---
 # Python with z3-solver and pytest (pip install -r requirements.txt); a

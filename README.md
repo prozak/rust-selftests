@@ -203,8 +203,7 @@ first use), cmake and ninja for LLVM, Python 3.12.
 ```sh
 git clone --recurse-submodules https://github.com/prozak/rust-selftests
 git clone https://github.com/4ast/rust-bpf            # next to it
-git -C rust-bpf fetch origin pull/6/head              # #[btf_tag], not merged yet
-git -C rust-bpf checkout FETCH_HEAD
+git -C rust-bpf checkout $(cat rust-selftests/rustbpf-commit)
 cd rust-selftests
 
 scripts/build-llvm.sh             # LLVM release/23.x + patches/llvm/ -> .build/llvm  (40 min on 32 CPUs, 2 GB)
@@ -216,23 +215,22 @@ The LLVM is built from source because the translations need a BPF backend
 fix the release tarballs do not carry yet (`patches/llvm/`, issue #49);
 `scripts/fetch-llvm.sh` installs a release tarball instead once they do.
 
-Build rust-bpf's support libraries with the same LLVM and the same rustc
-(its Makefile defaults to nightly; run this from `rust-selftests/` so the
-toolchain file resolves `rustc`):
+Build what the objects take from rust-bpf (`bpf-postproc`, the `#[btf]`
+macros, `core`/`alloc`/`btf` and `__multi3`) with the same LLVM and the same
+rustc:
 
 ```sh
-make -C ../rust-bpf \
-  LLVM_PREFIX=$PWD/.build/llvm \
-  RUSTC=$(rustup which rustc) \
-  RUST_SRC=$(rustc --print sysroot)/lib/rustlib/src/rust/library
+make rustbpf-deps
 ```
 
-Tested with rust-bpf at `1dc4bb7` plus pull request #6 (`3e35246`), which
-adds the `#[btf_tag]` decl tags the translations use (that exact tree is
-[prozak/rust-bpf `pr6-on-master`](https://github.com/prozak/rust-bpf/tree/pr6-on-master));
-`make` stops with a
-message if the checkout lacks the PR's `btf_tags.py`. A checkout elsewhere
-than `../rust-bpf` is passed as `make RUSTBPF=/path/to/rust-bpf`.
+rust-bpf's own default goal builds its sched_ext ports and test corpus,
+which need an LLVM with arena passes that are not upstream yet; this target
+leaves them out. The translations are built with rust-bpf at
+[`rustbpf-commit`](rustbpf-commit): later rust-bpf lowers every panic to
+an unwind (`llvm.bpf.unwind.exit`) and drops the mode these objects use,
+and its README asks for an LLVM and a kernel with parts that are not
+upstream yet. A checkout elsewhere than `../rust-bpf` is passed as
+`make RUSTBPF=/path/to/rust-bpf`.
 
 Then:
 
@@ -275,7 +273,7 @@ directory.
 | | |
 |---|---|
 | `progs/` | the translations, one per kernel `progs/*.c` |
-| `kernel-commit`, `pahole-commit` | the pinned bpf-next and pahole revisions |
+| `kernel-commit`, `pahole-commit`, `rustbpf-commit` | the pinned bpf-next, pahole and rust-bpf revisions |
 | `kernel/config-x86_64` | the guest kernel's configuration |
 | `patches/kernel/` | patches applied to the pinned kernel before building: none are needed |
 | `qemu/gate/baseline.tsv` | the recorded runtime verdict of every translation |

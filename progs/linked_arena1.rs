@@ -17,7 +17,7 @@
 // the C object's extern VAR in the `.addr_space.1` DATASEC the C keeps it
 // in, so the static linker resolves it against the definition). Each
 // dereference is the C's addr_space_cast, hand-encoded as `cast_kern`
-// (data_in_arena_decl.rs, arena_atomics.rs), after the ld_imm64 of the
+// (arena_atomics.rs), after the ld_imm64 of the
 // global. The C's __BPF_FEATURE_ADDR_SPACE_CAST branch is the live one
 // (the reference object is built with clang's cast), so `skip_tests` is
 // false in `.data`, as the C forces it.

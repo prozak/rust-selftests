@@ -14,9 +14,9 @@
 // `b_val` is this half's `__arena_global` (section `.addr_space.1`),
 // `a_val` linked_arena1's (`// BTF_EXTERN:`, scripts/ksym_vars.py mirrors
 // the C object's extern VAR in the `.addr_space.1` DATASEC). The arena
-// map itself is linked_arena1's; this object has none, like the C
-// (data_in_arena_nomap.rs). Each dereference is the C's addr_space_cast,
-// hand-encoded as `cast_kern` (data_in_arena_decl.rs).
+// map itself is linked_arena1's; this object has none, like the C. Each
+// dereference is the C's addr_space_cast, hand-encoded as `cast_kern`
+// (arena_atomics.rs).
 
 use core::ffi::c_void;
 use core::ptr::addr_of_mut;

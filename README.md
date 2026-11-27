@@ -115,6 +115,14 @@ its own.
 
 ## Status
 
+**Kernel bump in progress (2026-11-27).** The pin moved to bpf-next
+`7bba28b399b3`; 131 of the 951 translations have a C original that changed
+upstream. The runtime gate on the new pin: 857 PASS, 77 FAIL, 17 NO-ORACLE
+over 946 objects (five translations that no longer build are set aside).
+All 77 FAIL are among the 131 and are being repaired; the proof sweep on
+the new pin has not been run yet. The numbers below are the last complete
+run, on the previous pin.
+
 From `make ci-nightly` on 2026-10-17 (`nightly/20261017-verifier-sweep`,
 the sources of commit 88992f1, the end of the verifier sweep) on bpf-next
 `645f5fcf7a55` with no patches, pahole v1.32, LLVM 23.1.4 (release/23.x

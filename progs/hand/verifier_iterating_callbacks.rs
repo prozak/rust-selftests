@@ -55,6 +55,15 @@ fn oob_state_machine(ctx: *mut num_context) -> i64 {
     0
 }
 
+/// An element of arr_foo, the C's anonymous `struct { int a; int b; }`: the
+/// generated file names that type after its BTF id, which moves with the
+/// kernel pin.
+#[repr(C)]
+struct ArrFooElem {
+    a: i32,
+    b: i32,
+}
+
 // HAND: unsafe_on_2nd_iter_cb -- translate the C below (see the file comment)
 //   static int unsafe_on_2nd_iter_cb(__u32 idx, struct buf_context *ctx)
 //   {
@@ -86,7 +95,7 @@ extern "C" fn unsafe_on_2nd_iter_cb(idx: u64, ctx: *mut buf_context) -> i64 {
 //   __failure __msg("R1 type=scalar expected=fp")
 //   int unsafe_on_2nd_iter(void *unused)
 //   {
-//       char buf[4];
+//       char buf[8];
 //       struct buf_context loop_ctx = { .buf = buf };
 //
 //       bpf_loop(100, unsafe_on_2nd_iter_cb, &loop_ctx, 0);
@@ -95,7 +104,7 @@ extern "C" fn unsafe_on_2nd_iter_cb(idx: u64, ctx: *mut buf_context) -> i64 {
 #[link_section = "?raw_tp"]
 #[no_mangle]
 extern "C" fn unsafe_on_2nd_iter(_unused: *mut c_void) -> i32 {
-    let mut lbuf = core::mem::MaybeUninit::<[i8; 4]>::uninit();
+    let mut lbuf = core::mem::MaybeUninit::<[i8; 8]>::uninit();
     let mut loop_ctx = buf_context { buf: lbuf.as_mut_ptr() as *mut i8 };
     bpf_loop(100, unsafe_on_2nd_iter_cb, &mut loop_ctx, 0);
     0
@@ -182,7 +191,7 @@ extern "C" fn loop_detection_cb(_idx: u64, _ctx: *mut num_context) -> i64 {
 
 // HAND: loop_detection -- translate the C below (see the file comment)
 //   SEC("?raw_tp")
-//   __failure __msg("infinite loop detected")
+//   __failure __msg("loop at insn {{[0-9]+}} never exits")
 //   int loop_detection(void *unused)
 //   {
 //       struct num_context loop_ctx = { .i = 0 };
@@ -401,10 +410,9 @@ extern "C" fn iter_limit_level1_cb(_idx: u64, ctx: *mut num_context) -> i64 {
 //       /* This makes 'c' zero, but neither clang nor verifier know it. */
 //       c /= 10;
 //       /* Make sure that verifier does not visit 'impossible' states:
-//        * enumerate all possible callback visit masks.
+//        * one more call of any of the callbacks gives more than that.
 //        */
-//       if (a != 0 && a != 1 && a != 11 && a != 101 && a != 111 &&
-//           b != 0 && b != 1 && b != 11 && b != 101 && b != 111)
+//       if (a > 111 || b > 111)
 //           asm volatile ("r0 /= 0;" ::: "r0");
 //       return 1000 * a + b + c;
 //   }
@@ -423,10 +431,8 @@ extern "C" fn bpf_loop_iter_limit_nested(_unused: *mut c_void) -> i32 {
     // this makes c zero, but neither the compiler nor the verifier know it
     c /= 10;
     // make sure the verifier does not visit 'impossible' states:
-    // enumerate all possible callback visit masks
-    if a != 0 && a != 1 && a != 11 && a != 101 && a != 111
-        && b != 0 && b != 1 && b != 11 && b != 101 && b != 111
-    {
+    // one more call of any of the callbacks gives more than that
+    if a > 111 || b > 111 {
         unsafe { core::arch::asm!("r0 /= 0;", out("r0") _, options(nostack)) };
     }
     (1000u64.wrapping_mul(a).wrapping_add(b).wrapping_add(c)) as i32
@@ -669,7 +675,11 @@ extern "C" fn static_subprog() -> i32 {
 //   {
 //       int cnt1 = zero, cnt2;
 //
-//       for (;;) {
+//       /*
+//        * There is one time slice for all may_goto of the prog. When it's used up a function that
+//        * is called after that makes no iteration. So this loop has an end.
+//        */
+//       for (; cnt1 < 100;) {
 //           cond_break;
 //           cnt1++;
 //       }
@@ -683,7 +693,10 @@ extern "C" fn static_subprog() -> i32 {
 #[no_mangle]
 extern "C" fn cond_break5(_ctx: *const c_void) -> i32 {
     let mut cnt1: i32 = unsafe { zero };
-    loop {
+    // There is one time slice for all may_goto of the prog. When it's used up
+    // a function that is called after that makes no iteration. So this loop
+    // has an end.
+    while cnt1 < 100 {
         if !unsafe { can_loop() } {
             break;
         }
@@ -874,7 +887,7 @@ extern "C" fn test3(_ctx: *const c_void) -> i32 {
     while i < ARR_LONG_SZ && unsafe { can_loop() } {
         barrier_var(&mut i);
         unsafe {
-            let e = core::ptr::addr_of_mut!(arr_foo).cast::<__anon_type637>().add(i as usize);
+            let e = core::ptr::addr_of_mut!(arr_foo).cast::<ArrFooElem>().add(i as usize);
             (*e).a = i as i32;
             (*e).b = i as i32;
         }
@@ -906,11 +919,155 @@ extern "C" fn test4(_ctx: *const c_void) -> i32 {
         barrier_var(&mut iu);
         i = iu as i64;
         unsafe {
-            let e = core::ptr::addr_of_mut!(arr_foo).cast::<__anon_type637>().add(i as usize);
+            let e = core::ptr::addr_of_mut!(arr_foo).cast::<ArrFooElem>().add(i as usize);
             (*e).a = i as i32;
             (*e).b = i as i32;
         }
         i -= 1;
+    }
+    0
+}
+
+// The C's `struct key_ctx { __u32 *key; }` and `struct value_ctx { __u64 *value; }`
+#[allow(non_camel_case_types)]
+#[repr(C)]
+struct key_ctx {
+    key: *mut u32,
+}
+
+#[allow(non_camel_case_types)]
+#[repr(C)]
+struct value_ctx {
+    value: *mut u64,
+}
+
+// HAND: park_key_cb -- translate the C below (see the file comment)
+//   static long park_key_cb(struct bpf_map *map, __u32 *key, __u64 *value,
+//               void *context)
+//   {
+//       struct key_ctx *c = context;
+//
+//       c->key = key;
+//       return 0;
+//   }
+#[no_mangle]
+#[inline(never)]
+extern "C" fn park_key_cb(_map: *mut c_void, key: *mut u32, _value: *mut u64, context: *mut key_ctx) -> i64 {
+    unsafe { (*context).key = key };
+    0
+}
+
+// HAND: array_park_map_key -- translate the C below (see the file comment)
+//   /* bpf_for_each_array_elem() passes a key from its own stack frame. */
+//   SEC("?raw_tp")
+//   __failure __msg("invalid mem access 'scalar'")
+//   int array_park_map_key(void *ctx)
+//   {
+//       struct key_ctx c = {};
+//
+//       bpf_for_each_map_elem(&map, park_key_cb, &c, 0);
+//       if (c.key)
+//           return *c.key;
+//       return 0;
+//   }
+#[link_section = "?raw_tp"]
+#[no_mangle]
+extern "C" fn array_park_map_key(_ctx: *mut c_void) -> i32 {
+    let mut c = key_ctx { key: core::ptr::null_mut() };
+
+    bpf_for_each_map_elem(&map as *const _ as *const c_void, park_key_cb, &mut c, 0);
+    if !c.key.is_null() {
+        return unsafe { *c.key } as i32;
+    }
+    0
+}
+
+// HAND: percpu_array_park_map_key -- translate the C below (see the file comment)
+//   SEC("?raw_tp")
+//   __failure __msg("invalid mem access 'scalar'")
+//   int percpu_array_park_map_key(void *ctx)
+//   {
+//       struct key_ctx c = {};
+//
+//       bpf_for_each_map_elem(&percpu_map, park_key_cb, &c, 0);
+//       if (c.key)
+//           return *c.key;
+//       return 0;
+//   }
+#[link_section = "?raw_tp"]
+#[no_mangle]
+extern "C" fn percpu_array_park_map_key(_ctx: *mut c_void) -> i32 {
+    let mut c = key_ctx { key: core::ptr::null_mut() };
+
+    bpf_for_each_map_elem(&percpu_map as *const _ as *const c_void, park_key_cb, &mut c, 0);
+    if !c.key.is_null() {
+        return unsafe { *c.key } as i32;
+    }
+    0
+}
+
+// HAND: hash_park_map_key -- translate the C below (see the file comment)
+//   /* A hash key points into the element, which outlives the callback. */
+//   SEC("?raw_tp")
+//   __success
+//   int hash_park_map_key(void *ctx)
+//   {
+//       struct key_ctx c = {};
+//
+//       bpf_for_each_map_elem(&hash_map, park_key_cb, &c, 0);
+//       if (c.key)
+//           return *c.key;
+//       return 0;
+//   }
+#[link_section = "?raw_tp"]
+#[no_mangle]
+extern "C" fn hash_park_map_key(_ctx: *mut c_void) -> i32 {
+    let mut c = key_ctx { key: core::ptr::null_mut() };
+
+    bpf_for_each_map_elem(&hash_map as *const _ as *const c_void, park_key_cb, &mut c, 0);
+    if !c.key.is_null() {
+        return unsafe { *c.key } as i32;
+    }
+    0
+}
+
+// HAND: park_value_cb -- translate the C below (see the file comment)
+//   static long park_value_cb(struct bpf_map *map, __u32 *key, __u64 *value,
+//                 void *context)
+//   {
+//       struct value_ctx *c = context;
+//
+//       c->value = value;
+//       return 0;
+//   }
+#[no_mangle]
+#[inline(never)]
+extern "C" fn park_value_cb(_map: *mut c_void, _key: *mut u32, value: *mut u64, context: *mut value_ctx) -> i64 {
+    unsafe { (*context).value = value };
+    0
+}
+
+// HAND: array_park_map_value -- translate the C below (see the file comment)
+//   /* Only the key is frame-scoped; the element lives until map teardown. */
+//   SEC("?raw_tp")
+//   __success
+//   int array_park_map_value(void *ctx)
+//   {
+//       struct value_ctx c = {};
+//
+//       bpf_for_each_map_elem(&map, park_value_cb, &c, 0);
+//       if (c.value)
+//           return *c.value;
+//       return 0;
+//   }
+#[link_section = "?raw_tp"]
+#[no_mangle]
+extern "C" fn array_park_map_value(_ctx: *mut c_void) -> i32 {
+    let mut c = value_ctx { value: core::ptr::null_mut() };
+
+    bpf_for_each_map_elem(&map as *const _ as *const c_void, park_value_cb, &mut c, 0);
+    if !c.value.is_null() {
+        return unsafe { *c.value } as i32;
     }
     0
 }

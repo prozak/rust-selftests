@@ -8,7 +8,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_iterating_callbacks.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_iterating_callbacks.rs
-// (include!d below): unsafe_on_2nd_iter_cb, unsafe_on_2nd_iter, unsafe_on_zero_iter_cb, unsafe_on_zero_iter, widening_cb, widening, loop_detection_cb, loop_detection, for_each_map_elem_cb, unsafe_for_each_map_elem, ringbuf_drain_cb, unsafe_ringbuf_drain, find_vma_cb, unsafe_find_vma, iter_limit_cb, bpf_loop_iter_limit_ok, bpf_loop_iter_limit_overflow, iter_limit_level2a_cb, iter_limit_level2b_cb, iter_limit_level1_cb, bpf_loop_iter_limit_nested, iter_limit_bug, cond_break1, cond_break2, loop, cond_break3, cond_break4, static_subprog, cond_break5, loop_inside_iter, loop_inside_iter_signed, loop_inside_iter_volatile_limit, test1, test2, test3, test4.
+// (include!d below): unsafe_on_2nd_iter_cb, unsafe_on_2nd_iter, unsafe_on_zero_iter_cb, unsafe_on_zero_iter, widening_cb, widening, loop_detection_cb, loop_detection, for_each_map_elem_cb, unsafe_for_each_map_elem, ringbuf_drain_cb, unsafe_ringbuf_drain, find_vma_cb, unsafe_find_vma, iter_limit_cb, bpf_loop_iter_limit_ok, bpf_loop_iter_limit_overflow, iter_limit_level2a_cb, iter_limit_level2b_cb, iter_limit_level1_cb, bpf_loop_iter_limit_nested, iter_limit_bug, cond_break1, cond_break2, loop, cond_break3, cond_break4, static_subprog, cond_break5, loop_inside_iter, loop_inside_iter_signed, loop_inside_iter_volatile_limit, test1, test2, test3, test4, park_key_cb, array_park_map_key, percpu_array_park_map_key, hash_park_map_key, park_value_cb, array_park_map_value.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -20,11 +20,14 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: unsafe_on_2nd_iter_cb unsafe_on_2nd_iter unsafe_on_zero_iter_cb unsafe_on_zero_iter widening_cb widening loop_detection_cb loop_detection for_each_map_elem_cb unsafe_for_each_map_elem ringbuf_drain_cb unsafe_ringbuf_drain find_vma_cb unsafe_find_vma iter_limit_cb bpf_loop_reject_pointer bpf_loop_iter_limit_ok bpf_loop_iter_limit_overflow iter_limit_level2a_cb iter_limit_level2b_cb iter_limit_level1_cb bpf_loop_iter_limit_nested iter_limit_bug_cb jgt_imm64_and_may_goto may_goto_self may_goto_neg_off iter_limit_bug ja_and_may_goto ja_and_may_goto2 jlt_and_may_goto gotol_and_may_goto ja_and_may_goto_subprog subprog_with_may_goto cond_break1 cond_break2 loop cond_break3 cond_break4 static_subprog cond_break5 loop_inside_iter loop_inside_iter_signed loop_inside_iter_volatile_limit test1 test2 test3 test4 check_add_const check_add_const_3regs check_add_const_3regs_2if check_add_const_regsafe_off
+// BPF_PROGRAM_ORDER: unsafe_on_2nd_iter_cb unsafe_on_2nd_iter unsafe_on_zero_iter_cb unsafe_on_zero_iter widening_cb widening loop_detection_cb loop_detection for_each_map_elem_cb unsafe_for_each_map_elem ringbuf_drain_cb unsafe_ringbuf_drain find_vma_cb unsafe_find_vma iter_limit_cb bpf_loop_reject_pointer bpf_loop_iter_limit_ok bpf_loop_iter_limit_overflow iter_limit_level2a_cb iter_limit_level2b_cb iter_limit_level1_cb bpf_loop_iter_limit_nested iter_limit_bug_cb set_flag_cb callback_returns_to_loop_head jgt_imm64_and_may_goto may_goto_self may_goto_neg_off iter_limit_bug ja_and_may_goto ja_and_may_goto2 jlt_and_may_goto gotol_and_may_goto ja_and_may_goto_subprog subprog_with_may_goto cond_break1 cond_break2 loop cond_break3 cond_break4 static_subprog cond_break5 loop_inside_iter loop_inside_iter_signed loop_inside_iter_volatile_limit test1 test2 test3 test4 check_add_const check_add_const_3regs check_add_const_3regs_2if check_add_const_regsafe_off park_key_cb array_park_map_key percpu_array_park_map_key hash_park_map_key park_value_cb array_park_map_value
 
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -40,7 +43,7 @@ test_tags! {
         __success;
     loop_detection:
         __failure,
-        __msg("infinite loop detected");
+        __msg("loop at insn {{[0-9]+}} never exits");
     unsafe_for_each_map_elem:
         __failure,
         __msg("invalid access to map value, value_size=2 off=32 size=1");
@@ -61,12 +64,15 @@ test_tags! {
     bpf_loop_iter_limit_nested:
         __success,
         __retval("111111");
+    callback_returns_to_loop_head:
+        __failure,
+        __msg("frame pointer is read only");
     jgt_imm64_and_may_goto:
-        __failure,
-        __msg("infinite loop detected at insn 2");
+        __success,
+        __retval("0");
     may_goto_self:
-        __failure,
-        __msg("infinite loop detected at insn 1");
+        __success,
+        __retval("0");
     may_goto_neg_off:
         __success,
         __retval("0");
@@ -134,6 +140,16 @@ test_tags! {
     check_add_const_regsafe_off:
         __failure,
         __flag("BPF_F_TEST_STATE_FREQ");
+    array_park_map_key:
+        __failure,
+        __msg("invalid mem access 'scalar'");
+    percpu_array_park_map_key:
+        __failure,
+        __msg("invalid mem access 'scalar'");
+    hash_park_map_key:
+        __success;
+    array_park_map_value:
+        __success;
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -218,7 +234,7 @@ struct __sk_buff {
 #[allow(non_camel_case_types, non_snake_case)]
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct __anon_type637 {
+struct __anon_type669 {
     a: i32,
     b: i32,
 }
@@ -239,35 +255,62 @@ bpf_map! {
     }
 }
 
+bpf_map! {
+    percpu_map {
+        r#type: *const [i32; 6],
+        max_entries: *const [i32; 8],
+        key: *const u32,
+        value: *const u64,
+    }
+}
+
+bpf_map! {
+    hash_map {
+        r#type: *const [i32; 1],
+        max_entries: *const [i32; 8],
+        key: *const u32,
+        value: *const u64,
+    }
+}
+
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut tmp_var: i32 = 0;
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut zero: i32 = 0;
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut arr: [i8; 1000000] = [0; 1000000];
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut choice_arr: [u8; 2] = [0, 1];
 
 #[link_section = ".data.arr2"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut arr2: [i8; 1000] = [0; 1000];
 
 #[link_section = ".data.arr_foo"]
 #[no_mangle]
-static mut arr_foo: [__anon_type637; 1000] = [__anon_type637 { a: 0, b: 0 }; 1000];
+#[allow(non_upper_case_globals)]
+static mut arr_foo: [__anon_type669; 1000] = [__anon_type669 { a: 0, b: 0 }; 1000];
 
 #[link_section = ".data.arr_long"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut arr_long: [i64; 1000] = [0; 1000];
 
 #[link_section = ".data.buf"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut buf: [i8; 10] = [0; 10];
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static limit: i32 = 1000;
 
 extern "C" {
@@ -321,6 +364,60 @@ extern "C" fn iter_limit_bug_cb() {
             "2:",
             "*(u64 *)(r9 + 8) = r2;",
             "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: set_flag_cb
+extern "C" fn set_flag_cb() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 1;",
+            "*(u64 *)(r2 + 0) = r1;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callback_returns_to_loop_head
+extern "C" fn callback_returns_to_loop_head() {
+    unsafe {
+        core::arch::asm!(
+            "r7 = 0;",
+            "r1 = 0;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "r1 = 1;",
+            "r2 = {set_flag_cb} ll;",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r4 = 0;",
+            "1:",
+            "call 181;",
+            "r1 = *(u64 *)(r10 - 8);",
+            "if r1 == 0 goto 2f;",
+            "if r7 != 3 goto 2f;",
+            "r10 = 0;",
+            "2:",
+            "r7 += 1;",
+            "r1 = 0;",
+            "*(u64 *)(r10 - 8) = r1;",
+            "r1 = r7;",
+            "r2 = {set_flag_cb} ll;",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r4 = 0;",
+            "if r7 < 4 goto 1b;",
+            "r0 = 0;",
+            "exit;",
+            set_flag_cb = sym set_flag_cb,
             options(nostack)
         );
     }

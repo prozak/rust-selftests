@@ -116,11 +116,39 @@ extern "C" fn arena_arg_unpopulated(_ctx: *const c_void) -> i32 {
     }
     0
 }
+// A subprogram whose only arena use is the argument of a kfunc needs the
+// arena base too, the JIT rebases the argument on it. The address arrives
+// as a number, so no cast marks the subprogram either.
+#[no_mangle]
+#[inline(never)]
+extern "C" fn arena_arg_from_subprog(addr: u64) -> i32 {
+    (unsafe { bpf_kfunc_arena_arg_test(addr as *mut u64) } != 41) as i32
+}
+// A NULL constant for the __arena argument takes an early exit in the
+// verifier; the call needs the arena base all the same, the JIT rebases
+// the argument with a NULL test.
 #[no_mangle]
 #[link_section = "syscall"]
-extern "C" fn arena_arg_no_arena(_ctx: *const c_void) -> i32 {
-    unsafe { bpf_kfunc_arena_arg_test(1 as *mut u64); }
-    0
+extern "C" fn arena_arg_null(_ctx: *const c_void) -> i32 {
+    (unsafe { bpf_kfunc_arena_cap_nullable_test(core::ptr::null_mut()) } != 0) as i32
+}
+#[no_mangle]
+#[link_section = "syscall"]
+extern "C" fn arena_arg_subprog(_ctx: *const c_void) -> i32 {
+    unsafe {
+        let val = alloc_page();
+        if val.is_null() { return 1; }
+        *cast_kern(val) = 41;
+        let ret = if arena_arg_from_subprog(val as u64) != 0 {
+            2
+        } else if *cast_kern(val) != 42 {
+            3
+        } else {
+            0
+        };
+        free_page(val);
+        ret
+    }
 }
 #[no_mangle]
 #[link_section = "syscall"]
@@ -150,7 +178,8 @@ bpf_rs_core::test_tags! {
     arena_args5: __arch_x86_64, __arch_arm64, __success, __retval("0");
     arena_arg_mixed: __arch_x86_64, __arch_arm64, __success, __retval("0");
     arena_arg_unpopulated: __arch_x86_64, __arch_arm64, __success, __retval("0");
-    arena_arg_no_arena: __arch_x86_64, __arch_arm64, __failure, __msg("arena pointer requires a program with an associated arena");
+    arena_arg_null: __arch_x86_64, __arch_arm64, __success, __retval("0");
+    arena_arg_subprog: __arch_x86_64, __arch_arm64, __success, __retval("0");
     arena_arg_bad_reg: __arch_x86_64, __arch_arm64, __failure, __msg("R1 type=fp expected=arena, scalar");
     arena_arg_stack: __arch_x86_64, __arch_arm64, __failure, __msg("arena pointer cannot be a stack argument");
     arena_arg_stack_after_pair: __arch_x86_64, __arch_arm64, __failure, __msg("arena pointer cannot be a stack argument");

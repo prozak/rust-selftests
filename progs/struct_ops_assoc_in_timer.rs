@@ -15,7 +15,7 @@
 
 use bpf_rs_core::bpf_object;
 use bpf_rs_core::helpers::{
-    bpf_map_lookup_elem, bpf_timer_init, bpf_timer_set_callback, bpf_timer_start,
+    bpf_loop, bpf_map_lookup_elem, bpf_timer_init, bpf_timer_set_callback, bpf_timer_start,
 };
 use bpf_rs_core::maps::{self, BpfMap};
 use bpf_rs_core::progs::fentry_arg as arg;
@@ -55,16 +55,24 @@ static mut timer_ns: i32 = 0;
 static mut timer_test_1_ret: i32 = 0;
 #[no_mangle]
 static mut timer_cb_run: i32 = 0;
+#[no_mangle]
+static mut wait_map_free: i32 = 0;
+#[no_mangle]
+static mut spin_loops: i32 = 0;
 
 extern "C" {
     fn bpf_kfunc_multi_st_ops_test_1_assoc(args: *mut st_ops_args) -> i32;
+}
+
+extern "C" fn spin(_i: u64, _ctx: *mut c_void) -> i64 {
+    0
 }
 
 #[inline(never)]
 extern "C" fn timer_cb(
     _map: *mut BpfMap<i32, elem, { maps::ARRAY }, 1>,
     _key: *mut i32,
-    _timer: *mut bpf_timer,
+    timer: *mut bpf_timer,
 ) -> i64 {
     let mut args = st_ops_args { a: 0 };
 
@@ -72,6 +80,13 @@ extern "C" fn timer_cb(
     let ret = unsafe { bpf_kfunc_multi_st_ops_test_1_assoc(&mut args) };
     unsafe { timer_test_1_ret = ret };
     unsafe { recur -= 1 };
+
+    // Try again later until the map is freed
+    if unsafe { wait_map_free } != 0 && unsafe { timer_test_1_ret } != -1 {
+        let ns = unsafe { timer_ns };
+        bpf_timer_start(timer, ns as u64, 0);
+        return 0;
+    }
 
     unsafe { timer_cb_run += 1 };
 
@@ -94,6 +109,9 @@ extern "C" fn test_1(ctx: *const u64) -> i32 {
         bpf_timer_set_callback(timer, timer_cb);
         let ns = unsafe { timer_ns };
         bpf_timer_start(timer, ns as u64, 0);
+    } else if unsafe { spin_loops } != 0 {
+        // Stay in the trampoline while the map may be freed
+        bpf_loop(unsafe { spin_loops } as u32, spin, core::ptr::null_mut(), 0);
     }
 
     MAP_MAGIC

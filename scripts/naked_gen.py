@@ -797,6 +797,19 @@ class CObject:
                 out.setdefault(target.name, []).append((t.extra, t.name))
         return out
 
+    def func_tags(self):
+        """Function name -> [tag] of the C object's decl tags on the function
+        itself that are not test_loader's (`__exception_cb(cb)`, the tag
+        "exception_callback:cb")."""
+        btf, out = self.btf, {}
+        for t in btf.types.values():
+            if t.kind != K_DECL_TAG or t.name.startswith("comment:") or t.extra >= 0:
+                continue
+            target = btf.types[t.size]
+            if target.kind == K_FUNC:
+                out.setdefault(target.name, []).append(t.name)
+        return out
+
     def type_tags(self):
         """[(struct name, member, tag)] for every struct/union member whose
         pointer type carries a BTF type tag (`__kptr`, `__uptr`, ...),
@@ -1867,7 +1880,7 @@ class Generator:
             return self.kfunc_root(f)
         if not f.naked:
             return self.emit_hand(f)
-        lines = []
+        lines = [f'#[btf_macros::btf_tag(decl_tag = "{tag}")]' for tag in self.obj.func_tags().get(f.name, [])]
         if f.section:
             lines.append(f'#[link_section = "{f.section}"]')
         lines.append(fn_attrs(f.name))

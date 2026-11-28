@@ -20,6 +20,10 @@
 // BTF_ENUM_VALUE: named_val2 value enum named_enum NAMED_ENUM_VAL2
 // BTF_ENUM_VALUE: anon_val1 value typedef anon_enum ANON_ENUM_VAL1
 // BTF_ENUM_VALUE: anon_val2 value typedef anon_enum ANON_ENUM_VAL2
+// BTF_ENUM_VALUE: uint_val1_exists exists enum named_uint_enum UINT_ENUM_VAL1
+// BTF_ENUM_VALUE: uint_val2_exists exists enum named_uint_enum UINT_ENUM_VAL2
+// BTF_ENUM_VALUE: uint_val1 value enum named_uint_enum UINT_ENUM_VAL1
+// BTF_ENUM_VALUE: uint_val2 value enum named_uint_enum UINT_ENUM_VAL2
 
 use bpf_rs_core::bpf_object;
 
@@ -34,6 +38,10 @@ extern "C" {
     fn named_val2() -> u64;
     fn anon_val1() -> u64;
     fn anon_val2() -> u64;
+    fn uint_val1_exists() -> u64;
+    fn uint_val2_exists() -> u64;
+    fn uint_val1() -> u64;
+    fn uint_val2() -> u64;
 }
 
 #[repr(C)]
@@ -63,6 +71,8 @@ struct Output {
     named_val2: i32,
     anon_val1: i32,
     anon_val2: i32,
+    uint_val1: i64,
+    uint_val2: i64,
 }
 
 #[link_section = "raw_tracepoint/sys_enter"]
@@ -82,6 +92,14 @@ extern "C" fn test_core_enumval(_ctx: *const core::ffi::c_void) -> i32 {
         (*out).anon_val1 = anon_val1() as i32;
         (*out).anon_val2 = anon_val2() as i32;
         // ANON_ENUM_VAL3 value is optional
+
+        // enum named_uint_enum is optional
+        if uint_val1_exists() != 0 {
+            (*out).uint_val1 = uint_val1() as i64;
+        }
+        if uint_val2_exists() != 0 {
+            (*out).uint_val2 = uint_val2() as i64;
+        }
     }
     0
 }

@@ -189,7 +189,14 @@ def contract(elf, btf, names):
                 raise ValueError(f'{function}: expected one C ENUMVAL_{d.op[5:].upper()} relocation '
                                  f'on {d.name}.{d.member}')
             tid, idx = matches.pop()
-            result[function] = (d, (tid, idx, enum_of(btf, tid).enums[idx][1]))
+            e = enum_of(btf, tid)
+            value = e.enums[idx][1]
+            # bpfcore reads a 32-bit enumerator as signed whatever the enum's
+            # signedness; clang writes an unsigned enum's value unsigned, and
+            # libbpf refuses the sign-extended one
+            if e.kind == 6 and not e.kflag and value < 0:
+                value += 1 << 32
+            result[function] = (d, (tid, idx, value))
     return result
 
 

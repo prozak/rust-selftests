@@ -13,6 +13,44 @@ use core::ffi::c_void;
 const EINVAL: i64 = -22;
 const EOPNOTSUPP: i64 = -95;
 
+/* Keep the upper index bits: the inlined expansion must truncate them. */
+#[inline(always)]
+fn bpf_get_func_arg_wide(ctx: *const c_void, n: u64, value: *mut u64) -> i64 {
+    // (void *)BPF_FUNC_get_func_arg with a __u64 index
+    let f: extern "C" fn(*const c_void, u64, *mut u64) -> i64 = unsafe { core::mem::transmute(183usize) };
+    f(ctx, n, value)
+}
+
+/* Both traced functions are called with arguments 2 and 3. */
+#[inline(always)]
+fn check_wide_index(ctx: *const c_void) -> i32 {
+    let mut a: u64 = 0;
+    let mut z: u64 = 0xdeadbeefdeadbeef;
+    let mut ok: i32 = 1;
+
+    /* The index is truncated to u32, so these select arguments 0 and 1. */
+    let err = bpf_get_func_arg_wide(ctx, 1u64 << 32, &mut a);
+    ok &= (err == 0 && (a as i32 == 2)) as i32;
+    let err = bpf_get_func_arg_wide(ctx, (1u64 << 32) | 1, &mut a);
+    ok &= (err == 0 && a == 3) as i32;
+    let err = bpf_get_func_arg_wide(ctx, 1u64 << 59, &mut a);
+    ok &= (err == 0 && (a as i32 == 2)) as i32;
+    let err = bpf_get_func_arg_wide(ctx, (1u64 << 59) | 1, &mut a);
+    ok &= (err == 0 && a == 3) as i32;
+
+    /* Out of range: -EINVAL and no store into the destination. */
+    let err = bpf_get_func_arg_wide(ctx, (1u64 << 32) | 2, &mut z);
+    ok &= (err == EINVAL && z == 0xdeadbeefdeadbeef) as i32;
+    let err = bpf_get_func_arg_wide(ctx, (1u64 << 32) | 0xffffffff, &mut z);
+    ok &= (err == EINVAL && z == 0xdeadbeefdeadbeef) as i32;
+    let err = bpf_get_func_arg_wide(ctx, (1u64 << 59) | 2, &mut z);
+    ok &= (err == EINVAL && z == 0xdeadbeefdeadbeef) as i32;
+    let err = bpf_get_func_arg_wide(ctx, (1u64 << 59) | 0xffffffff, &mut z);
+    ok &= (err == EINVAL && z == 0xdeadbeefdeadbeef) as i32;
+
+    ok
+}
+
 #[no_mangle]
 static mut test1_result: u64 = 0;
 
@@ -65,6 +103,7 @@ extern "C" fn test2(ctx: *const u64) -> i32 {
 
     let err = bpf_get_func_ret(vctx, &mut ret);
     unsafe { test2_result &= (err == 0 && ret == 5) as u64 };
+    unsafe { test2_result &= check_wide_index(vctx) as u64 };
 
     0
 }
@@ -175,6 +214,7 @@ extern "C" fn tp_test2(ctx: *const u64) -> i32 {
 
     let err = bpf_get_func_arg(vctx, 2, &mut z);
     unsafe { test6_result &= (err == EINVAL) as u64 };
+    unsafe { test6_result &= check_wide_index(vctx) as u64 };
 
     0
 }

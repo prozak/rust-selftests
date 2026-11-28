@@ -186,13 +186,24 @@ extern "C" fn task_kfunc_acquire_untrusted(ctx: *const u64) -> i32 {
 #[link_section = "tp_btf/task_newtask"]
 #[no_mangle]
 extern "C" fn task_kfunc_acquire_fp(ctx: *const u64) -> i32 {
-    let mut clone_flags = arg(ctx, 1);
-    let mut stack_task = &mut clone_flags as *mut u64 as *mut task_struct;
+    // One frame for both locals, in clang's order (stack_task below
+    // clone_flags): the kfunc's argument is a stack address, and the prover
+    // compares it.
+    #[repr(C)]
+    struct Frame {
+        stack_task: *mut task_struct,
+        clone_flags: u64,
+    }
+    let mut f = core::mem::MaybeUninit::<Frame>::uninit();
+    let fp = f.as_mut_ptr();
 
     unsafe {
+        (*fp).clone_flags = arg(ctx, 1);
+        (*fp).stack_task = core::ptr::addr_of_mut!((*fp).clone_flags) as *mut task_struct;
+
         // Can't invoke bpf_task_acquire() on a random frame pointer.
         let acquired =
-            bpf_task_acquire(&mut stack_task as *mut *mut task_struct as *mut task_struct);
+            bpf_task_acquire(core::ptr::addr_of_mut!((*fp).stack_task) as *mut task_struct);
         if acquired.is_null() {
             return 0;
         }

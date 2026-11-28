@@ -170,12 +170,22 @@ extern "C" fn cgrp_kfunc_acquire_no_null_check(ctx: *const u64) -> i32 {
 #[link_section = "tp_btf/cgroup_mkdir"]
 #[no_mangle]
 extern "C" fn cgrp_kfunc_acquire_fp(ctx: *const u64) -> i32 {
-    let mut path = fentry_arg(ctx, 1);
-    let mut stack_cgrp = &mut path as *mut u64 as *mut cgroup;
+    // One frame for both locals, in clang's order (stack_cgrp below path):
+    // the kfunc's argument is a stack address, and the prover compares it.
+    #[repr(C)]
+    struct Frame {
+        stack_cgrp: *mut cgroup,
+        path: u64,
+    }
+    let mut f = core::mem::MaybeUninit::<Frame>::uninit();
+    let fp = f.as_mut_ptr();
 
     unsafe {
+        (*fp).path = fentry_arg(ctx, 1);
+        (*fp).stack_cgrp = core::ptr::addr_of_mut!((*fp).path) as *mut cgroup;
+
         // Can't invoke bpf_cgroup_acquire() on a random frame pointer.
-        let acquired = bpf_cgroup_acquire(&mut stack_cgrp as *mut *mut cgroup as *mut cgroup);
+        let acquired = bpf_cgroup_acquire(core::ptr::addr_of_mut!((*fp).stack_cgrp) as *mut cgroup);
         if !acquired.is_null() {
             bpf_cgroup_release(acquired);
         }

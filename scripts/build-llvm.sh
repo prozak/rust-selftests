@@ -14,6 +14,8 @@
 #               script's own clone in .build/llvm-project, checked out at
 #               LLVM_COMMIT with the patches applied by git am)
 #   LLVM_BUILD  the CMake build directory (default .build/llvm-build)
+#   CMAKE       the cmake to configure with (default cmake; LLVM main needs
+#               3.31, e.g. one from `pip install cmake` in a virtualenv)
 #   JOBS        ninja parallelism (default nproc); LINK_JOBS caps the
 #               parallel links (default 4: a clang link takes ~3 GB)
 
@@ -22,14 +24,22 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "${REPO}/scripts/paths.sh"
 
-LLVM_COMMIT=0cd28174a1f64e5a8df194422ebf46e88cff33ad   # release/23.x, 2026-10-14
+# release/23.x, 2026-10-14. For another LLVM next to this one (the move to
+# rust-bpf master needs main, which lowers unwinding) set LLVM_COMMIT,
+# LLVM_PREFIX and LLVM_BUILD, and LLVM_PATCHES to the directory of its patches
+# (empty: none; main has the fix of patches/llvm/).
+LLVM_COMMIT="${LLVM_COMMIT:-0cd28174a1f64e5a8df194422ebf46e88cff33ad}"
 LLVM_URL=https://github.com/llvm/llvm-project.git
 LLVM_BUILD="${LLVM_BUILD:-${BUILD_DIR}/llvm-build}"
 JOBS="${JOBS:-$(nproc)}"
 LINK_JOBS="${LINK_JOBS:-4}"
 
-patches=("${REPO}"/patches/llvm/*.patch)
-[ -e "${patches[0]}" ] || patches=()
+PATCH_DIR="${LLVM_PATCHES-${REPO}/patches/llvm}"
+patches=()
+if [ -n "${PATCH_DIR}" ]; then
+    patches=("${PATCH_DIR}"/*.patch)
+    [ -e "${patches[0]}" ] || patches=()
+fi
 stamp="$(printf '%s\n' "${LLVM_COMMIT}" "${patches[@]##*/}" | cat - "${patches[@]}" | sha256sum | cut -c1-16)"
 
 if [ -x "${LLVM_PREFIX}/bin/llc" ] && \
@@ -77,7 +87,7 @@ fi
 if command -v ld.lld >/dev/null; then
     cmake_args+=(-DLLVM_ENABLE_LLD=ON)
 fi
-cmake -S "${LLVM_SRC}/llvm" -B "${LLVM_BUILD}" "${cmake_args[@]}"
+"${CMAKE:-cmake}" -S "${LLVM_SRC}/llvm" -B "${LLVM_BUILD}" "${cmake_args[@]}"
 ninja -C "${LLVM_BUILD}" -j "${JOBS}"
 
 stage="${LLVM_PREFIX}.stage"

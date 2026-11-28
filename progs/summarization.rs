@@ -24,7 +24,7 @@
 
 use bpf_rs_core::bpf_object;
 use bpf_rs_core::ctx::__sk_buff;
-use bpf_rs_core::helpers::{self, bpf_copy_from_user, bpf_skb_pull_data};
+use bpf_rs_core::helpers::{self, bpf_copy_from_user, bpf_skb_pull_data, sink};
 use core::ffi::c_void;
 
 #[allow(non_camel_case_types)]
@@ -61,7 +61,13 @@ extern "C" fn changes_pkt_data(sk: *const __sk_buff) -> i64 {
 
 #[no_mangle]
 #[inline(never)]
-extern "C" fn does_not_change_pkt_data(_sk: *const __sk_buff) -> i64 {
+extern "C" fn does_not_change_pkt_data(sk: *const __sk_buff) -> i64 {
+    // The argument is not used. rustc's LLVM then hands callers `poison` for
+    // it, and llc (LLVM 24) selects poison as 0: the verifier sees NULL where
+    // this global subprogram wants its ctx. clang keeps the argument (its
+    // noinline functions are noipa from the start). One `rX = rX` uses it.
+    let mut used = sk as *mut __sk_buff;
+    sink(&mut used);
     let mut ret: i64 = 0;
     let mut ret_barrier = ret as usize;
     helpers::barrier_var(&mut ret_barrier);
@@ -101,7 +107,13 @@ extern "C" fn main_does_not_change(_sk: *const __sk_buff) -> i32 {
 
 #[no_mangle]
 #[inline(never)]
-extern "C" fn might_sleep(_ctx: *const pt_regs) -> i64 {
+extern "C" fn might_sleep(ctx: *const pt_regs) -> i64 {
+    // The argument is not used. rustc's LLVM then hands callers `poison` for
+    // it, and llc (LLVM 24) selects poison as 0: the verifier sees NULL where
+    // this global subprogram wants its ctx. clang keeps the argument (its
+    // noinline functions are noipa from the start). One `rX = rX` uses it.
+    let mut used = ctx as *mut pt_regs;
+    sink(&mut used);
     let mut i: i32 = 0;
     bpf_copy_from_user(
         &mut i as *mut i32 as *mut c_void,
@@ -113,7 +125,13 @@ extern "C" fn might_sleep(_ctx: *const pt_regs) -> i64 {
 
 #[no_mangle]
 #[inline(never)]
-extern "C" fn does_not_sleep(_ctx: *const pt_regs) -> i64 {
+extern "C" fn does_not_sleep(ctx: *const pt_regs) -> i64 {
+    // The argument is not used. rustc's LLVM then hands callers `poison` for
+    // it, and llc (LLVM 24) selects poison as 0: the verifier sees NULL where
+    // this global subprogram wants its ctx. clang keeps the argument (its
+    // noinline functions are noipa from the start). One `rX = rX` uses it.
+    let mut used = ctx as *mut pt_regs;
+    sink(&mut used);
     let mut ret: i64 = 0;
     let mut ret_barrier = ret as usize;
     helpers::barrier_var(&mut ret_barrier);

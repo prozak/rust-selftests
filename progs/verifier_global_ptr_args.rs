@@ -9,7 +9,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_global_ptr_args.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_global_ptr_args.rs
-// (include!d below): subprog_trusted_task_nullable, subprog_trusted_task_nullable_extra_layer, trusted_task_arg_nullable, subprog_trusted_task_nonnull, trusted_task_arg_nonnull_fail1, trusted_task_arg_nonnull_fail2, trusted_task_arg_nonnull, subprog_nullable_task_flavor, flavor_ptr_nullable, subprog_nonnull_task_flavor, flavor_ptr_nonnull, subprog_trusted_destroy, trusted_destroy_fail, subprog_trusted_acq_rel, trusted_acq_rel, subprog_untrusted_bad_tags, untrusted_bad_tags, subprog_untrusted_bad_type, untrusted_bad_type, subprog_untrusted, trusted_to_untrusted, anything_to_untrusted, subprog_untrusted2, untrusted_to_trusted, subprog_void_untrusted, subprog_char_untrusted, subprog_enum_untrusted, trusted_to_untrusted_mem, subprog_write_mem_arg, trusted_btf_field_to_writable_mem, anything_to_untrusted_mem, subprog_pkt_ptr_no_change, pkt_ptr_to_global_mem_arg_no_change, subprog_pkt_ptr_changes_data, pkt_ptr_to_global_mem_arg_changes_data.
+// (include!d below): subprog_trusted_task_nullable, subprog_trusted_task_nullable_extra_layer, trusted_task_arg_nullable, subprog_trusted_task_nonnull, trusted_task_arg_nonnull_fail1, trusted_task_arg_nonnull_fail2, trusted_task_arg_nonnull, subprog_nullable_task_flavor, flavor_ptr_nullable, subprog_nonnull_task_flavor, flavor_ptr_nonnull, subprog_trusted_destroy, trusted_destroy_fail, subprog_trusted_acq_rel, trusted_acq_rel, subprog_untrusted_bad_tags, untrusted_bad_tags, subprog_untrusted_bad_type, untrusted_bad_type, subprog_untrusted, trusted_to_untrusted, anything_to_untrusted, subprog_untrusted2, untrusted_to_trusted, subprog_void_untrusted, subprog_trusted_bare, bare_to_trusted, memrcu_to_trusted, subprog_char_untrusted, subprog_enum_untrusted, trusted_to_untrusted_mem, subprog_write_mem_arg, trusted_btf_field_to_writable_mem, anything_to_untrusted_mem, subprog_pkt_ptr_no_change, pkt_ptr_to_global_mem_arg_no_change, subprog_pkt_ptr_changes_data, pkt_ptr_to_global_mem_arg_changes_data.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -21,17 +21,21 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: subprog_trusted_task_nullable subprog_trusted_task_nullable_extra_layer trusted_task_arg_nullable null_btf_id_arg_global_subprog subprog_trusted_task_nonnull trusted_task_arg_nonnull_fail1 trusted_task_arg_nonnull_fail2 trusted_task_arg_nonnull subprog_nullable_task_flavor flavor_ptr_nullable subprog_nonnull_task_flavor flavor_ptr_nonnull subprog_trusted_destroy trusted_destroy_fail subprog_trusted_acq_rel trusted_acq_rel subprog_untrusted_bad_tags untrusted_bad_tags subprog_untrusted_bad_type untrusted_bad_type subprog_untrusted trusted_to_untrusted anything_to_untrusted subprog_untrusted2 untrusted_to_trusted subprog_void_untrusted subprog_char_untrusted subprog_enum_untrusted trusted_to_untrusted_mem subprog_write_mem_arg trusted_btf_field_to_writable_mem anything_to_untrusted_mem subprog_pkt_ptr_no_change pkt_ptr_to_global_mem_arg_no_change subprog_pkt_ptr_changes_data pkt_ptr_to_global_mem_arg_changes_data
+// BPF_PROGRAM_ORDER: subprog_trusted_task_nullable subprog_trusted_task_nullable_extra_layer trusted_task_arg_nullable null_btf_id_arg_global_subprog subprog_trusted_task_nonnull trusted_task_arg_nonnull_fail1 trusted_task_arg_nonnull_fail2 trusted_task_arg_nonnull subprog_nullable_task_flavor flavor_ptr_nullable subprog_nonnull_task_flavor flavor_ptr_nonnull subprog_trusted_destroy trusted_destroy_fail subprog_trusted_acq_rel trusted_acq_rel subprog_untrusted_bad_tags untrusted_bad_tags subprog_untrusted_bad_type untrusted_bad_type subprog_untrusted trusted_to_untrusted anything_to_untrusted subprog_untrusted2 untrusted_to_trusted subprog_void_untrusted subprog_trusted_bare bare_to_trusted memrcu_to_trusted subprog_char_untrusted subprog_enum_untrusted trusted_to_untrusted_mem subprog_write_mem_arg trusted_btf_field_to_writable_mem anything_to_untrusted_mem subprog_pkt_ptr_no_change pkt_ptr_to_global_mem_arg_no_change subprog_pkt_ptr_changes_data pkt_ptr_to_global_mem_arg_changes_data
 
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 // (from the hand file)
 // BTF_TYPE_ID: task_struct_id struct task_struct
 // BTF_TYPE_ID: bpf_verifier_env_id struct bpf_verifier_env
 
 use bpf_rs_core::{arg_tags, bpf_object, test_tags};
+use btf_macros::btf;
 use core::ffi::c_void;
 
 test_tags! {
@@ -95,6 +99,14 @@ test_tags! {
         __failure,
         __msg("R1 type=untrusted_ptr_ expected=ptr_, trusted_ptr_, rcu_ptr_"),
         __msg("Caller passes invalid args into func#{{.*}} ('subprog_trusted_task_nullable')");
+    bare_to_trusted:
+        __failure,
+        __msg("R1 must be referenced or trusted"),
+        __msg("Caller passes invalid args into func#{{.*}} ('subprog_trusted_bare')");
+    memrcu_to_trusted:
+        __failure,
+        __msg("R1 must be referenced or trusted"),
+        __msg("Caller passes invalid args into func#{{.*}}");
     trusted_to_untrusted_mem:
         __success,
         __log_level("2"),
@@ -133,6 +145,7 @@ arg_tags! {
     subprog_untrusted: 0: "arg:untrusted";
     subprog_untrusted2: 0: "arg:untrusted";
     subprog_void_untrusted: 0: "arg:untrusted";
+    subprog_trusted_bare: 0: "arg:trusted";
     subprog_char_untrusted: 0: "arg:untrusted";
     subprog_enum_untrusted: 0: "arg:untrusted";
     subprog_pkt_ptr_changes_data: 0: "arg:ctx";
@@ -215,9 +228,11 @@ struct __sk_buff {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut mem: [i8; 16] = [0; 16];
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut offset: u32 = 0;
 
 extern "C" {

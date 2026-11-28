@@ -4,7 +4,6 @@
 // --with-c-bodies writes this file once, with stubs, and never overwrites it).
 
 use bpf_rs_core::helpers::{bpf_copy_from_user_task, bpf_get_current_task_btf, bpf_skb_pull_data};
-use btf_macros::btf;
 
 // bpf_core_cast(0, struct task_struct) / (0, struct bpf_verifier_env):
 // bpf_rdonly_cast with the kernel type id (a CO-RE relocation each)
@@ -17,11 +16,14 @@ extern "C" {
 
 /// The kernel's task_struct, the fields read, with CO-RE; the name is what
 /// the verifier matches a global subprogram's trusted/untrusted argument by.
+// GEN_SKIP_TYPE: task_struct
 #[btf]
 struct task_struct {
     pid: i32,
     tgid: i32,
     prio: i32,
+    last_wakee: *mut task_struct,
+    real_parent: *mut task_struct,
 }
 
 /// `enum bpf_attach_type` (uapi), for subprog_enum_untrusted's argument type.
@@ -730,4 +732,73 @@ extern "C" fn pkt_ptr_to_global_mem_arg_changes_data(skb: *mut __sk_buff) -> i32
     }
 
     subprog_pkt_ptr_changes_data(skb, p)
+}
+
+// HAND: subprog_trusted_bare -- translate the C below (see the file comment)
+//   __weak int subprog_trusted_bare(struct task_struct *task __arg_trusted)
+//   {
+//       return task->pid;
+//   }
+#[linkage = "weak"]
+#[no_mangle]
+#[inline(never)]
+extern "C" fn subprog_trusted_bare(task: *mut task_struct) -> i32 {
+    let t = unsafe { &*task };
+    *t.pid().get().unwrap()
+}
+
+// HAND: bare_to_trusted -- translate the C below (see the file comment)
+//   SEC("tp_btf/task_newtask")
+//   __failure
+//   __msg("R1 must be referenced or trusted")
+//   __msg("Caller passes invalid args into func#{{.*}} ('subprog_trusted_bare')")
+//   int bare_to_trusted(void *ctx)
+//   {
+//       struct task_struct *cur = bpf_get_current_task_btf();
+//       struct task_struct *wakee;
+//
+//       if (!cur)
+//           return 0;
+//       wakee = cur->last_wakee;
+//       if (!wakee)
+//           return 0;
+//       return subprog_trusted_bare(wakee);
+//   }
+#[link_section = "tp_btf/task_newtask"]
+#[no_mangle]
+extern "C" fn bare_to_trusted(_ctx: *mut c_void) -> i32 {
+    let cur: *mut task_struct = bpf_get_current_task_btf();
+
+    if cur.is_null() {
+        return 0;
+    }
+    let wakee = *unsafe { &*cur }.last_wakee().get().unwrap();
+    if wakee.is_null() {
+        return 0;
+    }
+    subprog_trusted_bare(wakee)
+}
+
+// HAND: memrcu_to_trusted -- translate the C below (see the file comment)
+//   SEC("tp_btf/task_newtask")
+//   __failure
+//   __msg("R1 must be referenced or trusted")
+//   __msg("Caller passes invalid args into func#{{.*}}")
+//   int memrcu_to_trusted(void *ctx)
+//   {
+//       struct task_struct *cur = bpf_get_current_task_btf();
+//
+//       if (!cur)
+//           return 0;
+//       return subprog_trusted_task_nullable(cur->real_parent);
+//   }
+#[link_section = "tp_btf/task_newtask"]
+#[no_mangle]
+extern "C" fn memrcu_to_trusted(_ctx: *mut c_void) -> i32 {
+    let cur: *mut task_struct = bpf_get_current_task_btf();
+
+    if cur.is_null() {
+        return 0;
+    }
+    subprog_trusted_task_nullable(*unsafe { &*cur }.real_parent().get().unwrap())
 }

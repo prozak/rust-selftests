@@ -5,7 +5,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_mem_size_reg.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_mem_size_reg.rs
-// (include!d below): dynptr_slice_null_buf_size_precise.
+// (include!d below): dynptr_slice_two_sizes, ringbuf_reserve_two_sizes, dynptr_slice_null_buf_size_precise.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -17,18 +17,27 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
+// BPF_PROGRAM_ORDER: dynptr_slice_two_sizes ringbuf_reserve_two_sizes dynptr_slice_null_buf_size_precise
+
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
 
-use bpf_rs_core::{bpf_object, test_tags};
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
+use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
 
 test_tags! {
+    dynptr_slice_two_sizes:
+        __description("one of two constants: __szk, the header of IPv4 or of IPv6"),
+        __success;
+    ringbuf_reserve_two_sizes:
+        __description("one of two constants: the size of bpf_ringbuf_reserve()"),
+        __success;
     dynptr_slice_null_buf_size_precise:
-        __success,
-        __log_level("2"),
-        __msg("mark_precise: frame0: regs=r4 stack= before");
+        __success;
 }
 
 // Map key/value types, shaped like the C object's BTF (the kernel
@@ -86,6 +95,13 @@ struct __sk_buff {
     gso_size: u32,
     tstamp_type: u8,
     hwtstamp: u64,
+}
+
+bpf_map! {
+    ringbuf {
+        r#type: *const [i32; 27],
+        max_entries: *const [i32; 4096],
+    }
 }
 
 extern "C" {

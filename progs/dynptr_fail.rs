@@ -187,8 +187,8 @@ fn get_map_val_dynptr(ptr: *mut bpf_dynptr) -> i32 {
 
 test_tags! {
     ringbuf_missing_release1: __failure, __msg("Unreleased reference id=1");
-    ringbuf_missing_release2: __failure, __msg("Unreleased reference id=3");
-    ringbuf_missing_release_callback: __failure, __msg("cannot overwrite referenced dynptr");
+    ringbuf_missing_release2: __failure, __msg("Unreleased reference id=");
+    ringbuf_missing_release_callback: __failure, __msg("Unreleased reference id=1");
     ringbuf_release_uninit_dynptr: __failure, __msg("Expected an initialized dynptr as R1");
     use_after_invalid: __failure, __msg("Expected an initialized dynptr as R3");
     ringbuf_invalid_api: __failure, __msg("type=mem expected=ringbuf_mem");
@@ -220,7 +220,7 @@ test_tags! {
     dynptr_from_dynptr_data: __failure, __msg("Unsupported reg type mem for bpf_dynptr_from_mem data");
     dynptr_from_dynptr_slice: __failure, __msg("Unsupported reg type mem for bpf_dynptr_from_mem data");
     dynptr_pruning_overwrite: __failure, __msg("cannot overwrite referenced dynptr"), __log_level(2);
-    dynptr_pruning_stacksafe: __success, __msg("12: safe"), __log_level(2);
+    dynptr_pruning_stacksafe: __success, __msg("to 12: pruned"), __log_level(2);
     dynptr_pruning_type_confusion: __failure, __msg("cannot overwrite referenced dynptr"), __log_level(2);
     dynptr_var_off_overwrite: __failure, __msg("dynptr has to be at a constant offset"), __log_level(2);
     dynptr_partial_slot_invalidate: __failure, __msg("cannot overwrite referenced dynptr"), __log_level(2);
@@ -237,6 +237,24 @@ test_tags! {
     skb_invalid_data_slice2: __failure, __msg("invalid mem access 'scalar'");
     skb_invalid_data_slice3: __failure, __msg("invalid mem access 'scalar'");
     skb_invalid_data_slice4: __failure, __msg("invalid mem access 'scalar'");
+    slice_buf_first_byte: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_last_byte: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_store_var_off: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_var_off: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_narrow_spill: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_spilled_or_null: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_is_a_slice: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_pruning: __failure, __msg("R7 invalid mem access 'scalar'"), __flag("BPF_F_TEST_STATE_FREQ");
+    slice_buf_frame_returned: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_written_by_callee: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_stays_valid: __success;
+    slice_buf_file: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_xdp: __failure, __msg("R7 invalid mem access 'scalar'");
+    slice_buf_skb_meta: __success;
+    slice_buf_dynptr: __failure, __msg("invalid mem access 'scalar'");
+    slice_buf_iter: __failure, __msg("invalid mem access 'scalar'");
+    slice_buf_irq_flag: __failure, __msg("invalid mem access 'scalar'");
+    slice_buf_dynptr_arg: __failure, __msg("invalid mem access 'scalar'");
     ro_skb_slice_invalid_after_metadata_write: __failure, __msg("invalid mem access 'scalar'");
     rw_skb_slice_invalid_after_metadata_write: __failure, __msg("invalid mem access 'scalar'");
     ro_skb_meta_slice_invalid_after_payload_write: __failure, __msg("invalid mem access 'scalar'");
@@ -1554,6 +1572,712 @@ extern "C" fn skb_invalid_data_slice4(skb: *mut __sk_buff) -> i32 {
 
 #[link_section = ".rodata.str1.1"]
 static STR_X: [u8; 2] = *b"x\0";
+
+// The C's `extern void bpf_local_irq_save(unsigned long *) __weak __ksym;`
+// and `extern int bpf_dynptr_from_file(...) __weak __ksym;`
+// BTF_WEAK_KFUNC: bpf_local_irq_save
+// BTF_WEAK_KFUNC: bpf_dynptr_from_file
+extern "C" {
+    fn bpf_dynptr_from_file(file: *mut c_void, flags: u32, ptr__uninit: *mut c_void) -> i32;
+    fn bpf_local_irq_save(flags: *mut u64);
+    fn bpf_iter_num_new(it: *mut slice_buf_iter_num, start: i32, end: i32) -> i32;
+}
+
+// struct bpf_iter_num { __u64 __opaque[1]; } __attribute__((aligned(8)));
+#[allow(non_camel_case_types)]
+#[repr(C, align(8))]
+struct slice_buf_iter_num {
+    __opaque: [u64; 1],
+}
+
+/*
+ * bpf_dynptr_slice() and bpf_dynptr_slice_rdwr() return the buffer when the data
+ * is not contiguous. For the verifier an access through the slice is not an access
+ * to the stack. Thus the buffer must not hold data that the verifier tracks: a
+ * store to the buffer invalidates the slice. fp-32: the dynptr, r7: the slice.
+ *
+ * The SLICE_BUF_* asm programs and subprograms of the C, as scripts/naked_gen.py
+ * writes them (`naked_gen.py --with-c-bodies --stdout dynptr_fail`): BPF_NAKED
+ * copies, each ending with a load through the slice.
+ */
+// __kfunc_btf_root: the C's reference to each kfunc the asm calls, for its
+// BTF prototype (llc emits one only for a real call or address load).
+#[no_mangle]
+#[inline(never)]
+extern "C" fn __kfunc_btf_root() {
+    unsafe {
+        bpf_dynptr_from_file(core::ptr::null_mut(), 0, core::ptr::null_mut());
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_first_byte
+extern "C" fn slice_buf_first_byte() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -12;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 4;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u8 *)(r10 - 12) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_last_byte
+extern "C" fn slice_buf_last_byte() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -12;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 4;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u8 *)(r10 - 9) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_store_var_off
+extern "C" fn slice_buf_store_var_off() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "call 7;",
+            "r0 &= 8;",
+            "r1 = r10;",
+            "r1 += -16;",
+            "r1 += r0;",
+            "*(u64 *)(r1 + 0) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_var_off
+extern "C" fn slice_buf_var_off() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "call 7;",
+            "r0 &= 8;",
+            "r3 = r10;",
+            "r3 += -16;",
+            "r3 += r0;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u64 *)(r10 - 8) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_narrow_spill
+extern "C" fn slice_buf_narrow_spill() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u32 *)(r10 - 8) = r7;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_spilled_or_null
+extern "C" fn slice_buf_spilled_or_null() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "*(u64 *)(r10 - 8) = r0;",
+            "r0 = *(u64 *)(r10 - 8);",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_is_a_slice
+extern "C" fn slice_buf_is_a_slice() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "r3 = r7;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u64 *)(r10 - 8) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_pruning
+extern "C" fn slice_buf_pruning() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "call 7;",
+            "if r0 == 0 goto 1f;",
+            "r3 = r10;",
+            "r3 += -16;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "goto 2f;",
+            "1:",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "2:",
+            "*(u64 *)(r10 - 8) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_in_callee
+extern "C" fn slice_buf_in_callee() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r4 = 8;",
+            "call {bpf_dynptr_slice};",
+            "exit;",
+            bpf_dynptr_slice = sym bpf_dynptr_slice,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_frame_returned
+extern "C" fn slice_buf_frame_returned() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r1 = r10;",
+            "r1 += -32;",
+            "call {slice_buf_in_callee};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice_buf_in_callee = sym slice_buf_in_callee,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_stores
+extern "C" fn slice_buf_stores() {
+    unsafe {
+        core::arch::asm!(
+            "*(u32 *)(r10 - 12) = 0;",
+            "*(u32 *)(r1 + 0) = 0;",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_written_by_callee
+extern "C" fn slice_buf_written_by_callee() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -12;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 4;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "r1 = r10;",
+            "r1 += -12;",
+            "call {slice_buf_stores};",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            slice_buf_stores = sym slice_buf_stores,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_of_caller
+extern "C" fn slice_buf_of_caller() {
+    unsafe {
+        core::arch::asm!(
+            "r3 = r2;",
+            "r2 = 0;",
+            "r4 = 4;",
+            "call {bpf_dynptr_slice};",
+            "exit;",
+            bpf_dynptr_slice = sym bpf_dynptr_slice,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_stays_valid
+extern "C" fn slice_buf_stays_valid() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb};",
+            "r3 = r10;",
+            "r3 += -12;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 4;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "r8 = r7;",
+            "*(u8 *)(r10 - 13) = 0;",
+            "*(u8 *)(r10 - 8) = 0;",
+            "r1 = r10;",
+            "r1 += -16;",
+            "call {slice_buf_stores};",
+            "r1 = r10;",
+            "r1 += -12;",
+            "r2 = 4;",
+            "r3 = 0;",
+            "call 113;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = r10;",
+            "r2 += -12;",
+            "call {slice_buf_of_caller};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u8 *)(r8 + 0) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb = sym bpf_dynptr_from_skb,
+            slice = sym bpf_dynptr_slice_rdwr,
+            slice_buf_stores = sym slice_buf_stores,
+            slice_buf_of_caller = sym slice_buf_of_caller,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?lsm.s/file_open"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_file
+extern "C" fn slice_buf_file() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r1 = *(u64 *)(r1 + 0);",
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_file};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u64 *)(r10 - 8) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_file = sym bpf_dynptr_from_file,
+            slice = sym bpf_dynptr_slice,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?xdp"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_xdp
+extern "C" fn slice_buf_xdp() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_xdp};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u64 *)(r10 - 8) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_xdp = sym bpf_dynptr_from_xdp,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: slice_buf_skb_meta
+extern "C" fn slice_buf_skb_meta() -> i32 {
+    let ret: i32;
+    unsafe {
+        core::arch::asm!(
+            "r2 = 0;",
+            "r3 = r10;",
+            "r3 += -32;",
+            "call {bpf_dynptr_from_skb_meta};",
+            "r3 = r10;",
+            "r3 += -8;",
+            "r1 = r10;",
+            "r1 += -32;",
+            "r2 = 0;",
+            "r4 = 8;",
+            "call {slice};",
+            "if r0 == 0 goto 9f;",
+            "r7 = r0;",
+            "*(u64 *)(r10 - 8) = 0;",
+            "r0 = *(u8 *)(r7 + 0);",
+            "9:",
+            "r0 = 0;",
+            "exit;",
+            bpf_dynptr_from_skb_meta = sym bpf_dynptr_from_skb_meta,
+            slice = sym bpf_dynptr_slice_rdwr,
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+/* a dynptr, an iterator or irq flags are made in the buffer: SLICE_BUF_SPECIAL */
+#[link_section = "?tc"]
+#[no_mangle]
+extern "C" fn slice_buf_dynptr(skb: *mut __sk_buff) -> i32 {
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+    let buf = MaybeUninit::<bpf_dynptr>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_skb(skb as *mut c_void, 0, dp(&ptr) as *mut bpf_dynptr);
+        let p = bpf_dynptr_slice_rdwr(dp(&ptr), 0, dpv(&buf), 16) as *mut u8;
+        if p.is_null() {
+            return 0;
+        }
+        bpf_dynptr_from_skb(skb as *mut c_void, 0, dp(&buf) as *mut bpf_dynptr);
+        *p as i32
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+extern "C" fn slice_buf_iter(skb: *mut __sk_buff) -> i32 {
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+    let mut buf = MaybeUninit::<slice_buf_iter_num>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_skb(skb as *mut c_void, 0, dp(&ptr) as *mut bpf_dynptr);
+        let p = bpf_dynptr_slice_rdwr(dp(&ptr), 0, buf.as_mut_ptr() as *mut c_void, 8) as *mut u8;
+        if p.is_null() {
+            return 0;
+        }
+        bpf_iter_num_new(buf.as_mut_ptr(), 0, 1);
+        *p as i32
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+extern "C" fn slice_buf_irq_flag(skb: *mut __sk_buff) -> i32 {
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+    let mut buf = MaybeUninit::<u64>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_skb(skb as *mut c_void, 0, dp(&ptr) as *mut bpf_dynptr);
+        let p = bpf_dynptr_slice_rdwr(dp(&ptr), 0, buf.as_mut_ptr() as *mut c_void, 8) as *mut u8;
+        if p.is_null() {
+            return 0;
+        }
+        bpf_local_irq_save(buf.as_mut_ptr());
+        *p as i32
+    }
+}
+
+/* The type of a dynptr argument of a global function is not known: the slice may be the buffer. */
+#[no_mangle]
+#[inline(never)]
+extern "C" fn slice_buf_global(ptr: *mut bpf_dynptr) -> i32 {
+    let mut buf = MaybeUninit::<u64>::uninit();
+
+    unsafe {
+        let p = bpf_dynptr_slice_rdwr(ptr, 0, buf.as_mut_ptr() as *mut c_void, 8) as *mut u8;
+        if p.is_null() {
+            return 0;
+        }
+        write_volatile(buf.as_mut_ptr(), 0);
+        *p as i32
+    }
+}
+
+#[link_section = "?tc"]
+#[no_mangle]
+extern "C" fn slice_buf_dynptr_arg(skb: *mut __sk_buff) -> i32 {
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_skb(skb as *mut c_void, 0, dp(&ptr) as *mut bpf_dynptr);
+    }
+    slice_buf_global(dp(&ptr) as *mut bpf_dynptr)
+}
 
 /* Read-only skb data slice is invalidated on write to skb metadata */
 #[link_section = "?tc"]

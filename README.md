@@ -115,12 +115,12 @@ its own.
 
 ## Status
 
-**Kernel bump in progress (2026-11-27).** The pin moved to bpf-next
-`7bba28b399b3`; 131 of the 951 translations have a C original that changed
-upstream. The runtime gate on the new pin: 857 PASS, 77 FAIL, 17 NO-ORACLE
-over 946 objects (five translations that no longer build are set aside).
-All 77 FAIL are among the 131 and are being repaired; the proof sweep on
-the new pin has not been run yet. The numbers below are the last complete
+**Kernel bump (2026-11-27), repairs done.** The pin moved to bpf-next
+`7bba28b399b3`; 131 of the 951 translations had a C original that changed
+upstream. The runtime gate on the new pin: 934 PASS, 0 FAIL, 17 NO-ORACLE
+over all 951 objects. Four passing translations still lack programs their
+C originals gained (#79), and the proof sweep on the new pin is running;
+its table is not committed yet. The numbers below are the last complete
 run, on the previous pin.
 
 From `make ci-nightly` on 2026-10-17 (`nightly/20261017-verifier-sweep`,

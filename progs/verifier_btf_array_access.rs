@@ -7,7 +7,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_btf_array_access.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_btf_array_access.rs
-// (include!d below): arr_field_in_bounds, arr_field_out_of_bounds, long_array_in_bounds, byte_array_size_spanning, byte_array_in_bounds, arr_unaligned_step, grid_outer_dim, grid_inner_dim, ptr_array_in_bounds, ptr_array_out_of_bounds, kernel_btf_array_in_bounds, kernel_btf_array_out_of_bounds, nested_struct_in_bounds, nested_struct_out_of_bounds, flex_array_field, flex_array_unaligned_step, flex_array_inner_array_out_of_bounds, typedef_array_in_bounds.
+// (include!d below): arr_field_in_bounds, arr_field_out_of_bounds, long_array_in_bounds, byte_array_size_spanning, byte_array_in_bounds, arr_unaligned_step, grid_outer_dim, grid_inner_dim, ptr_array_in_bounds, ptr_array_out_of_bounds, kernel_btf_array_in_bounds, kernel_btf_array_out_of_bounds, nested_struct_in_bounds, nested_struct_out_of_bounds, flex_array_field, flex_array_unaligned_step, flex_array_inner_array_out_of_bounds, flex_array_far_load, typedef_array_in_bounds.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -19,7 +19,10 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: arr_field_in_bounds arr_field_out_of_bounds long_array_in_bounds byte_array_size_spanning byte_array_in_bounds arr_unaligned_step grid_outer_dim grid_inner_dim ptr_array_in_bounds ptr_array_out_of_bounds kernel_btf_array_in_bounds kernel_btf_array_out_of_bounds nested_struct_in_bounds nested_struct_out_of_bounds flex_array_field flex_array_unaligned_step flex_array_inner_array_out_of_bounds typedef_array_in_bounds
+// BPF_PROGRAM_ORDER: arr_field_in_bounds arr_field_out_of_bounds long_array_in_bounds byte_array_size_spanning byte_array_in_bounds arr_unaligned_step grid_outer_dim grid_inner_dim ptr_array_in_bounds ptr_array_out_of_bounds kernel_btf_array_in_bounds kernel_btf_array_out_of_bounds nested_struct_in_bounds nested_struct_out_of_bounds flex_array_field flex_array_unaligned_step flex_array_inner_array_out_of_bounds flex_array_far_load flex_array_far_join typedef_array_in_bounds
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 // (from the hand file)
 // BTF_TYPE_ID: outer_id local struct outer
@@ -76,6 +79,13 @@ test_tags! {
     flex_array_inner_array_out_of_bounds:
         __failure,
         __msg("invalid variable offset access into struct unix_address");
+    flex_array_far_load:
+        __success,
+        __retval("0");
+    flex_array_far_join:
+        __success,
+        __arch_x86_64,
+        __jited("\tleaq\t0xa00000(%rbx), %r11");
     typedef_array_in_bounds:
         __success;
 }
@@ -84,6 +94,31 @@ extern "C" {
     fn bpf_obj_new(a0: u64) -> *mut c_void;
     fn bpf_obj_drop(a0: *mut c_void);
     fn bpf_rdonly_cast(a0: *mut c_void, a1: u32) -> *mut c_void;
+    fn bpf_iter_task_vma_new(a0: *mut c_void, a1: *mut c_void, a2: u64) -> i32;
+    fn bpf_iter_task_vma_next(a0: *mut c_void) -> *mut c_void;
+    fn bpf_iter_task_vma_destroy(a0: *mut c_void);
+}
+
+#[link_section = "tp_btf/exit_mmap"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: flex_array_far_join
+extern "C" fn flex_array_far_join() {
+    unsafe {
+        core::arch::asm!(
+            "r6 = *(u64 *)(r1 + 0);",
+            "call 7;",
+            "r1 = 2944;",
+            "if r0 > 5 goto 1f;",
+            "r1 = 0x10000000000 ll;",
+            "1:",
+            "r6 += r1;",
+            "r0 = *(u8 *)(r6 + 0);",
+            "r0 = 0;",
+            "exit;",
+            options(nostack)
+        );
+    }
 }
 
 include!("hand/verifier_btf_array_access.rs");

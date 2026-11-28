@@ -995,3 +995,77 @@ extern "C" fn typedef_array_in_bounds(_ctx: *mut c_void) -> i32 {
     }
     val
 }
+
+// HAND: flex_array_far_load -- translate the C below (see the file comment)
+//   /*
+//    * struct mm_struct ends with a flexible array of bytes. The pointer is trusted.
+//    * The address is not mapped, so the load needs a fault handler.
+//    */
+//   SEC("syscall")
+//   __success __retval(0)
+//   int flex_array_far_load(void *ctx)
+//   {
+//       struct bpf_iter_task_vma it;
+//       struct vm_area_struct *vma;
+//       struct mm_struct *mm;
+//       int err = 1;
+//
+//       bpf_iter_task_vma_new(&it, bpf_get_current_task_btf(), 0);
+//       vma = bpf_iter_task_vma_next(&it);
+//       mm = vma ? vma->vm_mm : NULL;
+//       if (mm) {
+//           asm volatile ("                    \
+//           r1 = %[mm];                    \
+//           r2 = 0x10000000000000 ll;            \
+//           r1 += r2;                    \
+//           r1 = *(u8 *)(r1 + 0);                \
+//   "        :
+//           : [mm] "r"(mm)
+//           : "r1", "r2");
+//           err = 0;
+//       }
+//       bpf_iter_task_vma_destroy(&it);
+//       return err;
+//   }
+// struct bpf_iter_task_vma { __u64 __opaque[1]; } __attribute__((aligned(8)));
+#[allow(non_camel_case_types)]
+#[repr(C, align(8))]
+struct bpf_iter_task_vma {
+    __opaque: [u64; 1],
+}
+
+#[allow(non_camel_case_types)]
+#[btf_macros::btf]
+struct mm_struct {}
+
+#[allow(non_camel_case_types)]
+#[btf_macros::btf]
+struct vm_area_struct {
+    vm_mm: *mut mm_struct,
+}
+
+#[link_section = "syscall"]
+#[no_mangle]
+extern "C" fn flex_array_far_load(_ctx: *mut c_void) -> i32 {
+    let mut it = core::mem::MaybeUninit::<bpf_iter_task_vma>::uninit();
+    let mut err = 1;
+
+    unsafe {
+        bpf_iter_task_vma_new(it.as_mut_ptr() as *mut c_void, bpf_get_current_task_btf::<c_void>() as *mut c_void, 0);
+        let vma = bpf_iter_task_vma_next(it.as_mut_ptr() as *mut c_void) as *mut vm_area_struct;
+        let mm: *mut mm_struct = if !vma.is_null() { *(&*vma).vm_mm().as_ptr() } else { core::ptr::null_mut() };
+        if !mm.is_null() {
+            core::arch::asm!(
+                "r1 = {mm}",
+                "r2 = 0x10000000000000 ll",
+                "r1 += r2",
+                "r1 = *(u8 *)(r1 + 0)",
+                mm = in(reg) mm, out("r1") _, out("r2") _,
+                options(nostack),
+            );
+            err = 0;
+        }
+        bpf_iter_task_vma_destroy(it.as_mut_ptr() as *mut c_void);
+    }
+    err
+}

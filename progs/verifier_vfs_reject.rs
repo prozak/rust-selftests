@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 #![no_std]
 #![no_main]
+#![feature(asm_experimental_arch)]
+#![allow(named_asm_labels)]
 
 // Translation of tools/testing/selftests/bpf/progs/verifier_vfs_reject.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_vfs_reject.rs
-// (include!d below): get_task_exe_file_kfunc_null, get_task_exe_file_kfunc_fp, get_task_exe_file_kfunc_untrusted, get_task_exe_file_kfunc_unreleased, put_file_kfunc_unacquired, path_d_path_kfunc_null, path_d_path_kfunc_untrusted_from_argument, path_d_path_kfunc_untrusted_from_current, path_d_path_kfunc_type_mismatch, path_d_path_kfunc_invalid_buf_sz, path_d_path_kfunc_non_lsm, inode_rename.
+// (include!d below): inode_field_after_file_put, get_task_exe_file_kfunc_null, get_task_exe_file_kfunc_fp, get_task_exe_file_kfunc_untrusted, get_task_exe_file_kfunc_unreleased, put_file_kfunc_unacquired, path_d_path_kfunc_null, path_d_path_kfunc_untrusted_from_argument, path_d_path_kfunc_untrusted_from_current, path_d_path_kfunc_type_mismatch, path_d_path_kfunc_invalid_buf_sz, path_d_path_kfunc_non_lsm, inode_rename.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -17,12 +19,15 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: get_task_exe_file_kfunc_null get_task_exe_file_kfunc_fp get_task_exe_file_kfunc_untrusted get_task_exe_file_kfunc_unreleased put_file_kfunc_unacquired path_d_path_kfunc_null path_d_path_kfunc_untrusted_from_argument path_d_path_kfunc_untrusted_from_current path_d_path_kfunc_type_mismatch path_d_path_kfunc_invalid_buf_sz path_d_path_kfunc_non_lsm inode_rename
+// BPF_PROGRAM_ORDER: inode_field_after_file_put get_task_exe_file_kfunc_null get_task_exe_file_kfunc_fp get_task_exe_file_kfunc_untrusted get_task_exe_file_kfunc_unreleased put_file_kfunc_unacquired path_d_path_kfunc_null path_d_path_kfunc_untrusted_from_argument path_d_path_kfunc_untrusted_from_current path_d_path_kfunc_type_mismatch path_d_path_kfunc_invalid_buf_sz path_d_path_kfunc_non_lsm inode_rename
 
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;
 
 test_tags! {
+    inode_field_after_file_put:
+        __failure,
+        __msg("invalid mem access 'scalar'");
     get_task_exe_file_kfunc_null:
         __failure,
         __msg("Possibly NULL pointer passed to trusted R1");

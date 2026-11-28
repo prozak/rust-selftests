@@ -5,7 +5,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_sockmap_mutate.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_sockmap_mutate.rs
-// (include!d below): test_sched_act, test_sched_cls, test_flow_dissector_delete, test_flow_dissector_update, test_trace_iter, test_raw_tp_delete, test_raw_tp_update, test_sk_lookup, test_sk_reuseport, test_socket_filter, test_sockops_delete, test_sockops_update, test_sockops_update_dedicated, test_xdp.
+// (include!d below): test_sched_act, test_sched_cls, test_flow_dissector_delete, test_flow_dissector_update, test_trace_iter, test_trace_iter_unix, test_raw_tp_delete, test_raw_tp_update, test_sk_lookup, test_sk_reuseport, test_socket_filter, test_sockops_delete, test_sockops_update, test_sockops_update_dedicated, test_xdp.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -17,11 +17,14 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: test_sched_act test_sched_cls test_flow_dissector_delete test_flow_dissector_update test_trace_iter test_raw_tp_delete test_raw_tp_update test_sk_lookup test_sk_reuseport test_socket_filter test_sockops_delete test_sockops_update test_sockops_update_dedicated test_xdp
+// BPF_PROGRAM_ORDER: test_sched_act test_sched_cls test_flow_dissector_delete test_flow_dissector_update test_trace_iter test_trace_iter_unix test_raw_tp_delete test_raw_tp_update test_sk_lookup test_sk_reuseport test_socket_filter test_sockops_delete test_sockops_update test_sockops_update_dedicated test_xdp
 
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -41,6 +44,9 @@ test_tags! {
         __msg("cannot update sockmap in this context");
     test_trace_iter:
         __success;
+    test_trace_iter_unix:
+        __failure,
+        __msg("cannot update sockmap in this context");
     test_raw_tp_delete:
         __failure,
         __msg("cannot update sockmap in this context");
@@ -121,13 +127,6 @@ struct __sk_buff {
     gso_size: u32,
     tstamp_type: u8,
     hwtstamp: u64,
-}
-
-#[allow(non_camel_case_types, non_snake_case)]
-#[repr(C)]
-#[derive(Clone, Copy)]
-union bpf_iter__sockmap__anon0 {
-    sk: *mut c_void,
 }
 
 #[allow(non_camel_case_types, non_snake_case)]

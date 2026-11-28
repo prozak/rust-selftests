@@ -38,3 +38,18 @@ extern "C" fn subprog_7args(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i
 extern "C" fn subprog_deref_arg6(_a: i64, _b: i64, _c: i64, _d: i64, _e: i64, f: *mut i64) -> i64 {
     unsafe { *f }
 }
+
+// HAND: global_loads_6th -- translate the C below (see the file comment)
+//   /* BTF is the only source for a global subprog: it has no stack arguments. */
+//   __noinline __used long global_loads_6th(long a)
+//   {
+//       asm volatile ("%0 = *(u64 *)(r11 + 8);" : "=r"(a));
+//       return a;
+//   }
+#[no_mangle]
+#[inline(never)]
+extern "C" fn global_loads_6th(_a: i64) -> i64 {
+    let a: i64;
+    unsafe { core::arch::asm!("{0} = *(u64 *)(r11 + 8)", out(reg) a, options(nostack)) };
+    a
+}

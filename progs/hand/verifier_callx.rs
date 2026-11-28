@@ -3,7 +3,7 @@
 // by hand; include!d by the generated progs/verifier_callx.rs (scripts/naked_gen.py
 // --with-c-bodies writes this file once, with stubs, and never overwrites it).
 
-use bpf_rs_core::helpers::bpf_get_prandom_u32;
+use bpf_rs_core::helpers::{bpf_get_prandom_u32, bpf_skb_pull_data};
 
 /// `typedef int (*op_fn)(int)`.
 #[allow(non_camel_case_types)]
@@ -103,8 +103,8 @@ extern "C" fn callx_c_select(_ctx: *mut c_void) -> i32 {
 #[inline(never)]
 extern "C" fn run_ops(ops: *mut ops, x: i32) -> i32 {
     unsafe {
-        let first: op_fn = core::mem::transmute((*ops).first);
-        let second: op_fn = core::mem::transmute((*ops).second);
+        let first: op_fn = (*ops).first;
+        let second: op_fn = (*ops).second;
         second(first(x)).wrapping_add((*ops).bias)
     }
 }
@@ -130,7 +130,18 @@ extern "C" fn run_ops(ops: *mut ops, x: i32) -> i32 {
 #[link_section = "socket"]
 #[no_mangle]
 extern "C" fn callx_c_ops_on_stack(_ctx: *mut c_void) -> i32 {
-    let mut a = ops { first: mul3 as op_fn as *mut c_void, second: sub7 as op_fn as *mut c_void, bias: 10 };
-    let mut b = ops { first: sub7 as op_fn as *mut c_void, second: mul3 as op_fn as *mut c_void, bias: 1 };
+    let mut a = ops { first: mul3, second: sub7, bias: 10 };
+    let mut b = ops { first: sub7, second: mul3, bias: 1 };
     run_ops(&mut a, 7).wrapping_add(run_ops(&mut b, 32))
+}
+
+// HAND: pulls_data -- translate the C below (see the file comment)
+//   static __noinline __used int pulls_data(struct __sk_buff *skb)
+//   {
+//       return bpf_skb_pull_data(skb, 0);
+//   }
+#[no_mangle]
+#[inline(never)]
+extern "C" fn pulls_data(skb: *mut c_void) -> i32 {
+    bpf_skb_pull_data(skb as *const c_void, 0) as i32
 }

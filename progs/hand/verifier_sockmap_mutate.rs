@@ -27,6 +27,13 @@ struct bpf_iter__sockmap {
     sk: *mut sock,
 }
 
+// GEN_SKIP_TYPE: bpf_iter__unix
+#[allow(non_camel_case_types)]
+#[btf]
+struct bpf_iter__unix {
+    unix_sk: *mut sock,
+}
+
 const BPF_ANY: u64 = 0;
 const CG_OK: i32 = 1;
 const XDP_PASS: i32 = 2;
@@ -287,4 +294,19 @@ extern "C" fn test_xdp(ctx: *mut xdp_md) -> i32 {
     let _ = ctx;
     test_sockmap_lookup_and_mutate();
     XDP_PASS
+}
+
+// HAND: test_trace_iter_unix -- translate the C below (see the file comment)
+//   SEC("iter/unix")
+//   __failure __msg("cannot update sockmap in this context")
+//   int test_trace_iter_unix(struct bpf_iter__unix *ctx)
+//   {
+//       test_sockmap_mutate(ctx->unix_sk);
+//       return 0;
+//   }
+#[link_section = "iter/unix"]
+#[no_mangle]
+extern "C" fn test_trace_iter_unix(ctx: *mut bpf_iter__unix) -> i32 {
+    test_sockmap_mutate(*unsafe { &*ctx }.unix_sk().get().unwrap() as *mut c_void);
+    0
 }

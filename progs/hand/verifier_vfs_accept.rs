@@ -13,6 +13,7 @@ struct path {}
 #[btf]
 struct file {
     f_path: path,
+    f_inode: *mut inode,
 }
 
 #[btf]
@@ -191,6 +192,40 @@ extern "C" fn inode_rename(ctx: *mut u64) -> i32 {
     let ino = *unsafe { &*ino_p }.i_ino().get().unwrap();
     if ino == 0 {
         return -13; // -EACCES
+    }
+    0
+}
+
+// HAND: inode_field_before_file_put -- translate the C below (see the file comment)
+//   SEC("lsm.s/file_open")
+//   __success
+//   int BPF_PROG(inode_field_before_file_put)
+//   {
+//       struct file *file;
+//       ino_t ino;
+//
+//       file = bpf_get_task_exe_file(bpf_get_current_task_btf());
+//       if (!file)
+//           return 0;
+//
+//       ino = file->f_inode->i_ino;
+//       bpf_put_file(file);
+//       __sink(ino);
+//       return 0;
+//   }
+#[link_section = "lsm.s/file_open"]
+#[no_mangle]
+extern "C" fn inode_field_before_file_put(_ctx: *mut u64) -> i32 {
+    unsafe {
+        let f = bpf_get_task_exe_file(bpf_get_current_task_btf::<c_void>()) as *mut file;
+        if f.is_null() {
+            return 0;
+        }
+
+        let ip: *mut inode = *(&*f).f_inode().as_ptr();
+        let ino: u64 = *(&*ip).i_ino().as_ptr();
+        bpf_put_file(f as *mut c_void);
+        core::arch::asm!("{0} = {0}", inout(reg) ino => _, options(nostack, preserves_flags));
     }
     0
 }

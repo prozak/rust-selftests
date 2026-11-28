@@ -7,7 +7,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_callx.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_callx.rs
-// (include!d below): global_add3, mul3, sub7, apply_op, callx_c_fn_as_arg, callx_c_select, run_ops, callx_c_ops_on_stack.
+// (include!d below): global_add3, pulls_data, mul3, sub7, apply_op, callx_c_fn_as_arg, callx_c_select, run_ops, callx_c_ops_on_stack.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -19,7 +19,10 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: add1 add2 apply callx_basic callx_disasm callx_two_callees callx_fn_as_arg get_add1 callx_r0 callx_spill_fill clobber_callee_saved callx_callee_saved_regs callx_scratches_args callx_retval_is_tracked write42 callx_callee_writes_caller_stack callx_scalar callx_uninit_reg callx_fp callx_map_value callx_modified_ptr callx_variable_ptr global_add3 callx_global_func callx_reserved_field_src_reg callx_reserved_field_off callx_reserved_field_imm callx_jmp32 callx_under_lock call_helper callx_helper_under_lock self callx_unbounded_recursion countdown callx_bounded_recursion ping pong callx_mutual_recursion use_stack_304 use_stack_480_0 use_stack_480_1 use_stack_480_2 use_stack_480_3 callx_stack_depth apply_stack_304 callx_stack_depth_nested callx_stack_depth_ok do_tail_call callx_tail_call_in_callee callx_tail_call_in_caller read_idx callx_callee_reads_caller_stack callx_callee_reads_caller_stack_ok callx_callee_reads_caller_stack_nested callx_clobbers_const_regs identity callx_precision callx_addr_of_dead_func callx_addr_of_dead_func_first call_addr_of_dead_func mul3 sub7 apply_op callx_c_fn_as_arg callx_c_select run_ops callx_c_ops_on_stack
+// BPF_PROGRAM_ORDER: add1 add2 apply callx_basic callx_disasm callx_two_callees callx_fn_as_arg get_add1 callx_r0 callx_spill_fill clobber_callee_saved callx_callee_saved_regs callx_scratches_args callx_retval_is_tracked write42 callx_callee_writes_caller_stack callx_callee_can_overwrite_spilled_fp callx_scalar callx_uninit_reg callx_fp callx_map_value callx_modified_ptr callx_variable_ptr global_add3 callx_global_func callx_reserved_field_src_reg callx_reserved_field_off callx_reserved_field_imm callx_jmp32 callx_under_lock call_helper callx_helper_under_lock self callx_unbounded_recursion countdown callx_bounded_recursion ping pong callx_mutual_recursion pulls_data callx_fn_as_arg_changes_pkt_data calls_arg returns_7 callx_no_recursion_after_all use_stack_304 use_stack_480_0 use_stack_480_1 use_stack_480_2 use_stack_480_3 callx_stack_depth apply_stack_304 callx_stack_depth_nested callx_stack_depth_ok do_tail_call callx_tail_call_in_callee callx_tail_call_in_caller read_idx callx_callee_reads_caller_stack callx_callee_reads_caller_stack_ok callx_callee_reads_caller_stack_nested reads_one_of_two callx_reads_declared_args callx_clobbers_const_regs identity callx_precision callx_addr_of_dead_func callx_addr_of_dead_func_first call_addr_of_dead_func mul3 sub7 apply_op callx_c_fn_as_arg callx_c_select run_ops callx_c_ops_on_stack
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
@@ -54,11 +57,14 @@ test_tags! {
     callx_retval_is_tracked:
         __success,
         __log_level("2"),
-        __msg("to caller at 4:"),
-        __msg("R0=6");
+        __msg("4: R0=6 R10=fp0");
     callx_callee_writes_caller_stack:
         __success,
         __retval("42");
+    callx_callee_can_overwrite_spilled_fp:
+        __success,
+        __log_level("2"),
+        __msg("r0 = *(u64 *)(r10 -16) // fp-16=fp0-8|fp0+0");
     callx_scalar:
         __failure,
         __msg("R1 has type scalar, expected func");
@@ -99,14 +105,30 @@ test_tags! {
         __failure,
         __msg("function calls are not allowed while holding a lock");
     callx_unbounded_recursion:
-        __failure,
-        __msg("frames is too deep");
+        __arch_x86_64,
+        __arch_arm64,
+        __success,
+        __retval("0");
     callx_bounded_recursion:
-        __failure,
-        __msg("recursive call from countdown() to countdown()");
+        __arch_x86_64,
+        __arch_arm64,
+        __success,
+        __retval("0");
     callx_mutual_recursion:
+        __arch_x86_64,
+        __arch_arm64,
+        __success;
+    callx_fn_as_arg_changes_pkt_data:
         __failure,
-        __msg("recursive call from");
+        __msg("R6 invalid mem access 'scalar'");
+    callx_no_recursion_after_all:
+        __arch_x86_64,
+        __arch_arm64,
+        __success,
+        __retval("7"),
+        __xlated("..."),
+        __xlated("exit"),
+        __xlated("callx r1");
     callx_stack_depth:
         __failure,
         __msg("combined stack size of {{[0-9]+}} calls is");
@@ -134,17 +156,19 @@ test_tags! {
         __failure,
         __msg("invalid access to map value, value_size=8 off=1000 size=1"),
         __flag("BPF_F_TEST_STATE_FREQ");
+    callx_reads_declared_args:
+        __success,
+        __retval("1"),
+        __log_level("2"),
+        __msg(".123...... (8d) callx r3");
     callx_clobbers_const_regs:
         __success,
         __retval("1");
     callx_precision:
         __success,
         __log_level("2"),
-        __msg("mark_precise: frame0: regs=r0 stack= before 12: (95) exit"),
-        __msg("mark_precise: frame1: regs=r0 stack= before 11: (bf) r0 = r1"),
-        __msg("mark_precise: frame1: regs=r1 stack= before 4: (8d) callx r2"),
-        __msg("mark_precise: frame0: regs=r1 stack= before 3: (bf) r1 = r6"),
-        __msg("mark_precise: frame0: regs=r6 stack= before 2: (b7) r6 = 3"),
+        __msg("5: R0=3 R10=fp0"),
+        __msg("8: (0f) r1 += r0                      ; R0=24 R1=map_value(map=.data.vals,ks=4,vs=32,imm=24)"),
         __retval("4");
     callx_addr_of_dead_func:
         __success,
@@ -173,8 +197,8 @@ test_tags! {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ops {
-    first: *mut c_void,
-    second: *mut c_void,
+    first: extern "C" fn(i32) -> i32,
+    second: extern "C" fn(i32) -> i32,
     bias: i32,
 }
 
@@ -222,6 +246,7 @@ bpf_map! {
 
 #[link_section = ".data.vals"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut vals: [i64; 4] = [1, 2, 3, 4];
 
 #[no_mangle]
@@ -524,6 +549,27 @@ extern "C" fn callx_callee_writes_caller_stack() {
             "r2 = {write42} ll;",
             "callx r2;",
             "r0 = *(u64 *)(r10 - 8);",
+            "exit;",
+            write42 = sym write42,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callx_callee_can_overwrite_spilled_fp
+extern "C" fn callx_callee_can_overwrite_spilled_fp() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = r10;",
+            "r1 += -8;",
+            "*(u64 *)(r10 - 16) = r1;",
+            "r2 = {write42} ll;",
+            "callx r2;",
+            "r0 = *(u64 *)(r10 - 16);",
+            "r0 = 0;",
             "exit;",
             write42 = sym write42,
             options(nostack)
@@ -938,6 +984,83 @@ extern "C" fn callx_mutual_recursion() {
     }
 }
 
+#[link_section = "tc"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callx_fn_as_arg_changes_pkt_data
+extern "C" fn callx_fn_as_arg_changes_pkt_data() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = r1;",
+            "r6 = *(u32 *)(r1 + 76);",
+            "r7 = *(u32 *)(r1 + 80);",
+            "r0 = 0;",
+            "r3 = r6;",
+            "r3 += 1;",
+            "if r3 > r7 goto 1f;",
+            "r1 = {pulls_data} ll;",
+            "call {apply};",
+            "*(u8 *)(r6 + 0) = 42;",
+            "r0 = 0;",
+            "1:",
+            "exit;",
+            pulls_data = sym pulls_data,
+            apply = sym apply,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: calls_arg
+extern "C" fn calls_arg() -> u64 {
+    let ret: u64;
+    unsafe {
+        core::arch::asm!(
+            "callx r1;",
+            "exit;",
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: returns_7
+extern "C" fn returns_7() -> u64 {
+    let ret: u64;
+    unsafe {
+        core::arch::asm!(
+            "r0 = 7;",
+            "exit;",
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callx_no_recursion_after_all
+extern "C" fn callx_no_recursion_after_all() {
+    unsafe {
+        core::arch::asm!(
+            "r2 = {calls_arg} ll;",
+            "r1 = {returns_7} ll;",
+            "callx r2;",
+            "exit;",
+            calls_arg = sym calls_arg,
+            returns_7 = sym returns_7,
+            options(nostack)
+        );
+    }
+}
+
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: use_stack_304
@@ -1261,6 +1384,40 @@ extern "C" fn callx_callee_reads_caller_stack_nested() {
             "exit;",
             read_idx = sym read_idx,
             apply = sym apply,
+            options(nostack)
+        );
+    }
+}
+
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: reads_one_of_two
+extern "C" fn reads_one_of_two(_a: i64, _b: i64) -> u64 {
+    let ret: u64;
+    unsafe {
+        core::arch::asm!(
+            "r0 = r1;",
+            "exit;",
+            out("r0") ret,
+            options(nostack)
+        );
+    }
+    ret
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: callx_reads_declared_args
+extern "C" fn callx_reads_declared_args() {
+    unsafe {
+        core::arch::asm!(
+            "r1 = 1;",
+            "r2 = 2;",
+            "r3 = {reads_one_of_two} ll;",
+            "callx r3;",
+            "exit;",
+            reads_one_of_two = sym reads_one_of_two,
             options(nostack)
         );
     }

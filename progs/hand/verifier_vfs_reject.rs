@@ -22,6 +22,7 @@ struct callback_head {}
 struct file {
     f_path: path,
     f_task_work: callback_head,
+    f_inode: *mut inode,
 }
 
 #[btf]
@@ -372,6 +373,42 @@ extern "C" fn inode_rename(ctx: *mut u64) -> i32 {
         if ino == 0 {
             return -EACCES;
         }
+    }
+    0
+}
+
+// HAND: inode_field_after_file_put -- translate the C below (see the file comment)
+//   SEC("lsm.s/file_open")
+//   __failure __msg("invalid mem access 'scalar'")
+//   int BPF_PROG(inode_field_after_file_put)
+//   {
+//       struct inode *inode;
+//       struct file *file;
+//       ino_t ino;
+//
+//       file = bpf_get_task_exe_file(bpf_get_current_task_btf());
+//       if (!file)
+//           return 0;
+//
+//       inode = file->f_inode;
+//       bpf_put_file(file);
+//       ino = inode->i_ino;
+//       __sink(ino);
+//       return 0;
+//   }
+#[link_section = "lsm.s/file_open"]
+#[no_mangle]
+extern "C" fn inode_field_after_file_put(_ctx: *mut u64) -> i32 {
+    unsafe {
+        let f = bpf_get_task_exe_file(bpf_get_current_task_btf::<c_void>()) as *mut file;
+        if f.is_null() {
+            return 0;
+        }
+
+        let ip: *mut inode = *(&*f).f_inode().as_ptr();
+        bpf_put_file(f as *mut c_void);
+        let ino: u64 = *(&*ip).i_ino().as_ptr();
+        core::arch::asm!("{0} = {0}", inout(reg) ino => _, options(nostack, preserves_flags));
     }
     0
 }

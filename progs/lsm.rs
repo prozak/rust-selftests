@@ -134,6 +134,106 @@ static mut mprotect_count: i32 = 0;
 #[no_mangle]
 static mut bprm_count: i32 = 0;
 #[no_mangle]
+static mut inode_identity_idmap_seen: u32 = 0;
+#[no_mangle]
+static mut inode_idmapped_mount_seen: u32 = 0;
+
+const INODE_IDMAP_CREATE: u32 = 1 << 0;
+const INODE_IDMAP_LINK: u32 = 1 << 1;
+const INODE_IDMAP_SYMLINK: u32 = 1 << 2;
+const INODE_IDMAP_MKDIR: u32 = 1 << 3;
+const INODE_IDMAP_MKNOD: u32 = 1 << 4;
+const INODE_IDMAP_PERMISSION: u32 = 1 << 5;
+
+// nr_extents sits in an anonymous union and struct of the kernel's
+// struct uid_gid_map; CO-RE finds it through them by name.
+#[btf]
+struct uid_gid_map {
+    nr_extents: u32,
+}
+
+#[btf]
+struct mnt_idmap {
+    uid_map: uid_gid_map,
+    gid_map: uid_gid_map,
+}
+
+#[inline(always)]
+fn is_monitored_idmap(idmap: *const mnt_idmap) -> bool {
+    let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
+
+    (unsafe { monitored_pid }) as u32 == pid && !idmap.is_null()
+}
+
+#[inline(always)]
+fn is_identity_idmap(idmap: *const mnt_idmap) -> bool {
+    unsafe {
+        *(&*idmap).uid_map().nr_extents().as_ptr() == 0
+            && *(&*idmap).gid_map().nr_extents().as_ptr() == 0
+    }
+}
+
+#[inline(always)]
+fn record_inode_idmap(idmap: *const mnt_idmap, hook: u32, ret: i32) -> i32 {
+    if ret != 0 || !is_monitored_idmap(idmap) {
+        return ret;
+    }
+    if is_identity_idmap(idmap) {
+        unsafe { inode_identity_idmap_seen |= hook };
+    } else {
+        unsafe { inode_idmapped_mount_seen |= hook };
+    }
+    0
+}
+
+#[link_section = "lsm/inode_create"]
+#[no_mangle]
+extern "C" fn test_inode_create(ctx: *const u64) -> i32 {
+    let idmap = arg(ctx, 0) as *const mnt_idmap;
+    let ret = arg(ctx, 4) as i32;
+    record_inode_idmap(idmap, INODE_IDMAP_CREATE, ret)
+}
+
+#[link_section = "lsm/inode_link"]
+#[no_mangle]
+extern "C" fn test_inode_link(ctx: *const u64) -> i32 {
+    let idmap = arg(ctx, 0) as *const mnt_idmap;
+    let ret = arg(ctx, 4) as i32;
+    record_inode_idmap(idmap, INODE_IDMAP_LINK, ret)
+}
+
+#[link_section = "lsm/inode_symlink"]
+#[no_mangle]
+extern "C" fn test_inode_symlink(ctx: *const u64) -> i32 {
+    let idmap = arg(ctx, 0) as *const mnt_idmap;
+    let ret = arg(ctx, 4) as i32;
+    record_inode_idmap(idmap, INODE_IDMAP_SYMLINK, ret)
+}
+
+#[link_section = "lsm/inode_mkdir"]
+#[no_mangle]
+extern "C" fn test_inode_mkdir(ctx: *const u64) -> i32 {
+    let idmap = arg(ctx, 0) as *const mnt_idmap;
+    let ret = arg(ctx, 4) as i32;
+    record_inode_idmap(idmap, INODE_IDMAP_MKDIR, ret)
+}
+
+#[link_section = "lsm/inode_mknod"]
+#[no_mangle]
+extern "C" fn test_inode_mknod(ctx: *const u64) -> i32 {
+    let idmap = arg(ctx, 0) as *const mnt_idmap;
+    let ret = arg(ctx, 5) as i32;
+    record_inode_idmap(idmap, INODE_IDMAP_MKNOD, ret)
+}
+
+#[link_section = "lsm/inode_permission"]
+#[no_mangle]
+extern "C" fn test_inode_permission(ctx: *const u64) -> i32 {
+    let idmap = arg(ctx, 0) as *const mnt_idmap;
+    let ret = arg(ctx, 3) as i32;
+    record_inode_idmap(idmap, INODE_IDMAP_PERMISSION, ret)
+}
+#[no_mangle]
 static mut copy_test: i32 = 0;
 
 #[inline(never)]

@@ -108,6 +108,12 @@ extern "C" {
         buffer__opt: *mut c_void,
         buffer__szk: u32,
     ) -> *mut c_void;
+    fn bpf_dynptr_slice_rdwr(
+        ptr: *const bpf_dynptr,
+        offset: u32,
+        buffer__opt: *mut c_void,
+        buffer__szk: u32,
+    ) -> *mut c_void;
     fn bpf_dynptr_adjust(ptr: *const bpf_dynptr, start: u32, end: u32) -> i32;
     fn bpf_dynptr_is_null(ptr: *const bpf_dynptr) -> u8;
     fn bpf_dynptr_is_rdonly(ptr: *const bpf_dynptr) -> u8;
@@ -418,6 +424,45 @@ extern "C" fn test_dynptr_skb_slice_non_linear(skb: *mut __sk_buff) -> i32 {
         unsafe { bpf_dynptr_slice(dp(&ptr), TEST_SKB_LINEAR_SIZE + 1, core::ptr::null_mut(), 1) };
     if !data.is_null() {
         set_err(2);
+    }
+
+    1
+}
+
+/*
+ * The tcp header is not in the linear part: the slice is the buffer, and a store
+ * through the slice is seen in the buffer. As in the documentation, the stores
+ * come before the compare with the buffer: after it a compiler may use one
+ * pointer in place of the other.
+ */
+#[link_section = "?tc"]
+#[no_mangle]
+extern "C" fn test_dynptr_skb_slice_rdwr_buffer(skb: *mut __sk_buff) -> i32 {
+    /* struct tcphdr buffer = {}: 20 bytes, source at 0, dest at 2 */
+    let mut buffer = [0u16; 10];
+    let bufp = buffer.as_mut_ptr();
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_skb(skb as *mut c_void, 0, dp(&ptr) as *mut bpf_dynptr);
+        let tcp = bpf_dynptr_slice_rdwr(dp(&ptr), TEST_SKB_LINEAR_SIZE, bufp as *mut c_void, 20) as *mut u16;
+        if tcp.is_null() {
+            set_err(1);
+            return 1;
+        }
+
+        tcp.write(0x1234);
+        if bufp.read() != 0x1234 {
+            set_err(2);
+            return 1;
+        }
+        /* a read of the buffer does not invalidate the slice */
+        tcp.add(1).write(0x5678);
+        if tcp != bufp {
+            set_err(3);
+        } else if bpf_dynptr_write(dp(&ptr), TEST_SKB_LINEAR_SIZE as u64, bufp as *mut c_void, 20, 0) != 0 {
+            set_err(4);
+        }
     }
 
     1
@@ -1024,6 +1069,112 @@ extern "C" fn test_dynptr_copy_xdp(xdp: *mut xdp_md) -> i32 {
     }
 
     bpf_ringbuf_discard_dynptr(dpv(&ptr_buf), 0);
+    XDP_DROP
+}
+
+#[inline(always)]
+fn fill_xdp(ptr: *const bpf_dynptr, start: u32, n: u32) -> i32 {
+    let mut b: u8 = 0;
+
+    bpf_for!(it, i, 0, n, {
+        b = (start.wrapping_add(i as u32) % 251) as u8;
+        if bpf_dynptr_write(ptr, start.wrapping_add(i as u32) as u64, addr_of_mut!(b) as *mut c_void, 1, 0) != 0 {
+            unsafe { bpf_iter_num_destroy(it.as_mut_ptr()) };
+            return 1;
+        }
+    });
+    0
+}
+
+#[inline(always)]
+fn check_xdp(ptr: *const bpf_dynptr, at: u32, n: u32, from: u32) -> i32 {
+    let mut b: u8 = 0;
+
+    bpf_for!(it, i, 0, n, {
+        if bpf_dynptr_read(addr_of_mut!(b) as *mut c_void, 1, ptr, at.wrapping_add(i as u32) as u64, 0) != 0 {
+            unsafe { bpf_iter_num_destroy(it.as_mut_ptr()) };
+            return 1;
+        }
+        if b != (from.wrapping_add(i as u32) % 251) as u8 {
+            unsafe { bpf_iter_num_destroy(it.as_mut_ptr()) };
+            return 1;
+        }
+    });
+    0
+}
+
+#[link_section = "?xdp"]
+#[no_mangle]
+extern "C" fn test_dynptr_copy_xdp_overlap(xdp: *mut xdp_md) -> i32 {
+    let data_end = unsafe { (*xdp).data_end } as u64;
+    let data = unsafe { (*xdp).data } as u64;
+    let off = data_end.wrapping_sub(data).wrapping_sub(1000) as u32;
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_xdp(xdp, 0, dp(&ptr) as *mut bpf_dynptr);
+    }
+    if fill_xdp(dp(&ptr), off, 1300) != 0 {
+        set_err(1);
+        return XDP_DROP;
+    }
+    set_err(unsafe { bpf_dynptr_copy(dp(&ptr), off.wrapping_add(100), dp(&ptr), off, 1200) });
+    if get_err() != 0 {
+        return XDP_DROP;
+    }
+    if check_xdp(dp(&ptr), off.wrapping_add(100), 1200, off) != 0 {
+        set_err(2);
+    }
+    XDP_DROP
+}
+
+#[link_section = "?xdp"]
+#[no_mangle]
+extern "C" fn test_dynptr_copy_xdp_overlap_src_linear(xdp: *mut xdp_md) -> i32 {
+    let data_end = unsafe { (*xdp).data_end } as u64;
+    let data = unsafe { (*xdp).data } as u64;
+    let lin = data_end.wrapping_sub(data) as u32;
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_xdp(xdp, 0, dp(&ptr) as *mut bpf_dynptr);
+    }
+    if fill_xdp(dp(&ptr), lin.wrapping_sub(64), 118) != 0 {
+        set_err(1);
+        return XDP_DROP;
+    }
+    set_err(unsafe { bpf_dynptr_copy(dp(&ptr), lin.wrapping_sub(10), dp(&ptr), lin.wrapping_sub(64), 64) });
+    if get_err() != 0 {
+        return XDP_DROP;
+    }
+    if check_xdp(dp(&ptr), lin.wrapping_sub(10), 64, lin.wrapping_sub(64)) != 0 {
+        set_err(2);
+    }
+    XDP_DROP
+}
+
+#[link_section = "?xdp"]
+#[no_mangle]
+extern "C" fn test_dynptr_copy_xdp_overlap_dst_frag(xdp: *mut xdp_md) -> i32 {
+    let data_end = unsafe { (*xdp).data_end } as u64;
+    let data = unsafe { (*xdp).data } as u64;
+    let lin = data_end.wrapping_sub(data) as u32;
+    let ptr = MaybeUninit::<bpf_dynptr>::uninit();
+
+    unsafe {
+        bpf_dynptr_from_xdp(xdp, 0, dp(&ptr) as *mut bpf_dynptr);
+    }
+    if fill_xdp(dp(&ptr), lin.wrapping_sub(10), 84) != 0 {
+        set_err(1);
+        return XDP_DROP;
+    }
+    set_err(unsafe { bpf_dynptr_copy(dp(&ptr), lin.wrapping_add(10), dp(&ptr), lin.wrapping_sub(10), 64) });
+    if get_err() != 0 {
+        return XDP_DROP;
+    }
+    if check_xdp(dp(&ptr), lin.wrapping_add(10), 64, lin.wrapping_sub(10)) != 0 {
+        set_err(2);
+    }
     XDP_DROP
 }
 

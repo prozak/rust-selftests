@@ -206,7 +206,7 @@ a 32-thread machine running Ubuntu 24.04 with gcc 13.3.
 
 Host tools: the usual kernel build dependencies (gcc, make, flex, bison,
 bc, libelf, libssl, cmake for pahole), `qemu-system-x86_64`,
-[virtme-ng](https://github.com/arighi/virtme-ng) 1.41, Rust 1.100.1 with the
+[virtme-ng](https://github.com/arighi/virtme-ng) 1.42, Rust 1.100.1 with the
 `rust-src` component (`rust-toolchain.toml` pins it; rustup installs it on
 first use), cmake 3.31 or newer and ninja for LLVM, Python 3.12.
 

@@ -115,54 +115,49 @@ its own.
 
 ## Status
 
-**Kernel bump (2026-11-27), repairs done.** The pin moved to bpf-next
-`7bba28b399b3`; 131 of the 951 translations had a C original that changed
-upstream. The runtime gate on the new pin: 934 PASS, 0 FAIL, 17 NO-ORACLE
-over all 951 objects. Four passing translations still lack programs their
-C originals gained (#79), and the proof sweep on the new pin is running;
-its table is not committed yet. The numbers below are the last complete
-run, on the previous pin.
-
-From `make ci-nightly` on 2026-10-17 (`nightly/20261017-verifier-sweep`,
-the sources of commit 88992f1, the end of the verifier sweep) on bpf-next
-`645f5fcf7a55` with no patches, pahole v1.32, LLVM 23.1.4 (release/23.x
-plus `patches/llvm/`) and rustc 1.99.1. The per-object tables are
+From the runtime gate and the proof sweep of 2026-11-27, after the pin
+moved to bpf-next `7bba28b399b3` (no patches; pahole v1.32, LLVM 23.1.4 of
+release/23.x plus `patches/llvm/`, rustc 1.99.1). 131 of the translations
+had a C original that changed upstream since the previous pin and were
+repaired; four that pass still lack programs their C originals gained
+(#79). The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
-**Runtime gate** (776 objects, eight 4-CPU KVM guests at a time, 44 minutes):
+**Runtime gate** (951 objects, eight 4-CPU KVM guests at a time):
 
 | | objects |
 |---|---:|
-| PASS | 766 |
+| PASS | 934 |
 | FAIL | 0 |
-| NO-ORACLE | 10 |
+| NO-ORACLE | 17 |
 
-The ten NO-ORACLE objects have no `prog_tests` consumer, or only one listed
-in [`scripts/known-bad-tests`](scripts/known-bad-tests) (`fs_kfuncs`, whose
-xattr subtests fail with the C objects on this virtiofs root). Three more
-entries there name tests that fail with the pristine C objects of a clang 23
-build at this pin (`verifier_stack_arg`, a `stack_arg_precision` subtest, an
-`exceptions` subtest); the list also reaches test_progs as its `-d`
-denylist.
+The NO-ORACLE objects have no `prog_tests` consumer, or only one listed in
+[`scripts/known-bad-tests`](scripts/known-bad-tests): tests that fail with
+the pristine C objects too (`fs_kfuncs`, whose xattr subtests fail on this
+virtiofs root; `verifier_stack_arg` with a clang 23 build). The list also
+reaches test_progs as its `-d` denylist.
 
-**Proof sweep** (same 776 objects, 180 s each, 26 minutes at eight jobs):
+**Proof sweep** (same 951 objects, 180 s each, about half an hour at eight
+jobs):
 
 | | objects |
 |---|---:|
-| EQUIV — every program proved equivalent to its C original | 505 |
-| BAIL — some program met something the checker does not model | 191 |
-| TIMEOUT | 49 |
-| UNKNOWN | 16 |
-| NOPROGS — the object has no programs | 13 |
-| INEQUIV | 1 |
+| EQUIV — every program proved equivalent to its C original | 591 |
+| BAIL — some program met something the checker does not model | 265 |
+| TIMEOUT | 57 |
+| UNKNOWN | 19 |
+| NOPROGS — the object has no programs | 15 |
+| INEQUIV | 3 |
 | ERROR | 1 |
 
-Counted by program rather than by object, 3197 of the 4087 programs in the
-EQUIV and BAIL rows are proved.
+Counted by program rather than by object, 3803 of the 5040 programs in the
+EQUIV and BAIL rows are proved. The ERROR is `test_urandom_usdt`, a
+recursion limit in the checker (#61).
 
-**The verifier sweep** (#25, #27; 2026-10-17) is what this run adds: 140 of
-the 143 `verifier_*.c` files, 138 objects more than the LLVM 23 run. The
+**The verifier sweep** (#25, #27; 2026-10-17) added 140 of
+the 143 `verifier_*.c` files (numbers in this paragraph are that run's,
+on the previous pin). The
 naked asm programs, some 2200 functions, are generated verbatim from the C
 source and the C object by `scripts/naked_gen.py`, and translint's
 `naked-verbatim` class compares them with the C object instruction by
@@ -184,7 +179,9 @@ The run before it, `nightly/20261017-llvm23`, was the first on LLVM 23;
 [docs/history/llvm23-move-2026-10-17.md](docs/history/llvm23-move-2026-10-17.md)
 has what the move broke and how each piece was fixed.
 
-The INEQUIV is `cpumask_success`. Its kfuncs return `bool`, and on x86-64
+Two of the INEQUIV are `cpumask_success` and `cpumask_failure` (#36), the
+third is `dynptr_success` (`test_dynptr_memset_readonly`), which predates
+this pin and is not explained yet. The cpumask kfuncs return `bool`, and on x86-64
 only the low byte of that return is defined. clang masks the result to one
 bit; rustc marks the return as already zero-extended, so the Rust object
 tests the whole register. That is a defect in how the object is built, not
@@ -193,7 +190,7 @@ return clean values on the test machine, and the two that were seen not to
 are not called directly (the source says where). The kernel's
 `bpf_list_empty()` does not return a clean value, so `refcounted_kptr.rs`
 masks its three list predicates by hand (its header explains). Until the
-build masks these returns, `make ci-local` fails on this object.
+build masks these returns, `make ci-local` fails on these objects.
 
 ## Reproducing it
 

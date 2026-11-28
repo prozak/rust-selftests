@@ -206,7 +206,9 @@ for 883 objects (5809 worker seconds), every verdict unchanged. Two rows
 turned PASS into NO-ORACLE
 with the narrower filter, `verifier_stack_arg` and `pyperf600`: their only
 test is in `known-bad-tests`, and the other tests of their file, which the
-old filter ran, never loaded them.
+old filter ran, never loaded them. (Both tests pass with the C objects
+since the clang 24 build and left the list on 2026-11-28; the two rows are
+PASS again.)
 
 ## Running a single test
 

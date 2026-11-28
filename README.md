@@ -128,15 +128,15 @@ pin and were repaired or completed. The per-object tables are
 
 | | objects |
 |---|---:|
-| PASS | 934 |
+| PASS | 936 |
 | FAIL | 0 |
-| NO-ORACLE | 17 |
+| NO-ORACLE | 15 |
 
 The NO-ORACLE objects have no `prog_tests` consumer, or only one listed in
 [`scripts/known-bad-tests`](scripts/known-bad-tests): tests that fail with
-the pristine C objects too (`fs_kfuncs`, whose xattr subtests fail on this
-virtiofs root; `verifier_stack_arg`, listed since the clang 23 build and not
-re-checked with clang 24). The list also
+the pristine C objects too, or that skip themselves in this guest
+(`fs_kfuncs`, whose xattr subtests fail on this virtiofs root; `arena_memcg`,
+which skips). Every entry was re-checked on 2026-11-28. The list also
 reaches test_progs as its `-d` denylist.
 
 **Proof sweep** (same 951 objects, 180 s each, about half an hour at eight

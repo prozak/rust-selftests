@@ -362,10 +362,10 @@ extern "C" fn test_right_spinlock_false(_ctx: *const c_void) -> i64 {
 bpf_object!("GPL");
 bpf_rs_core::test_tags! {
     rbtree_search: __retval("0");
-    test_root_spinlock_true: __failure, __msg("call bpf_rbtree_root{{.+}}; R0{{(_w)?}}=rcu_ptr_or_null_node_data(id={{[0-9]+}},non_own_ref");
-    test_left_spinlock_true: __failure, __msg("call bpf_rbtree_{{(left|right).+}}; R0{{(_w)?}}=rcu_ptr_or_null_node_data(id={{[0-9]+}},non_own_ref");
-    test_right_spinlock_true: __failure, __msg("call bpf_rbtree_{{(left|right).+}}; R0{{(_w)?}}=rcu_ptr_or_null_node_data(id={{[0-9]+}},non_own_ref");
-    test_root_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_rb_root");
-    test_left_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_rb_root");
-    test_right_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_rb_root");
+    test_root_spinlock_true: __failure, __msg("call bpf_rbtree_root{{.+}}; R0{{(_w)?}}=rcu_ptr_or_null_node_data(id={{[0-9]+}},non_own_ref"), __log_level(2);
+    test_left_spinlock_true: __failure, __msg("call bpf_rbtree_{{(left|right).+}}; R0{{(_w)?}}=rcu_ptr_or_null_node_data(id={{[0-9]+}},non_own_ref"), __log_level(2);
+    test_right_spinlock_true: __failure, __msg("call bpf_rbtree_{{(left|right).+}}; R0{{(_w)?}}=rcu_ptr_or_null_node_data(id={{[0-9]+}},non_own_ref"), __log_level(2);
+    test_root_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_rb_root"), __log_level(2);
+    test_left_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_rb_root"), __log_level(2);
+    test_right_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_rb_root"), __log_level(2);
 }

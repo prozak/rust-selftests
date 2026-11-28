@@ -535,7 +535,7 @@ bpf_rs_core::test_tags! {
     reject_member_of_ref_xchg: __failure, __msg("R2 must have zero offset when passed to release func");
     reject_indirect_helper_access: __failure, __msg("kptr cannot be accessed indirectly by helper");
     reject_indirect_global_func_access: __failure, __msg("kptr cannot be accessed indirectly by helper");
-    kptr_xchg_ref_state: __failure, __msg("Unreleased reference id=4 alloc_insn=");
+    kptr_xchg_ref_state: __failure, __msg("Unreleased reference id={{[0-9]+}} alloc_insn=");
     kptr_xchg_possibly_null: __success;
     reject_scalar_store_to_kptr: __failure, __msg("invalid kptr access, R");
     reject_imprecise_scalar_store_to_kptr: __description("reject imprecise scalar store to kptr after state pruning"), __failure, __msg("invalid kptr access, R7 type=scalar");

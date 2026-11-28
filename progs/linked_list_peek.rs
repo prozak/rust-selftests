@@ -220,8 +220,8 @@ extern "C" fn test_back_spinlock_false(_ctx: *const c_void) -> i64 {
 bpf_object!("GPL");
 bpf_rs_core::test_tags! {
     list_peek: __retval("0");
-    test_front_spinlock_true: __failure, __msg("call bpf_list_{{(front|back).+}}; R0{{(_w)?}}=ptr_or_null_node_data(id={{[0-9]+}},non_own_ref");
-    test_back_spinlock_true: __failure, __msg("call bpf_list_{{(front|back).+}}; R0{{(_w)?}}=ptr_or_null_node_data(id={{[0-9]+}},non_own_ref");
-    test_front_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_list_head");
-    test_back_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_list_head");
+    test_front_spinlock_true: __failure, __msg("call bpf_list_{{(front|back).+}}; R0{{(_w)?}}=ptr_or_null_node_data(id={{[0-9]+}},non_own_ref"), __log_level(2);
+    test_back_spinlock_true: __failure, __msg("call bpf_list_{{(front|back).+}}; R0{{(_w)?}}=ptr_or_null_node_data(id={{[0-9]+}},non_own_ref"), __log_level(2);
+    test_front_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_list_head"), __log_level(2);
+    test_back_spinlock_false: __failure, __msg("bpf_spin_lock at off=0 must be held for bpf_list_head"), __log_level(2);
 }

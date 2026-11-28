@@ -117,7 +117,7 @@ its own.
 
 From the runtime gate and the proof sweep of 2026-11-27, after the pin
 moved to bpf-next `7bba28b399b3` (no patches; pahole v1.32, LLVM 23.1.4 of
-release/23.x plus `patches/llvm/`, rustc 1.99.1). 131 of the translations
+release/23.x plus `patches/llvm/`, rustc 1.100.1). 131 of the translations
 had a C original that changed upstream since the previous pin and were
 repaired or completed. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
@@ -143,16 +143,17 @@ jobs):
 | | objects |
 |---|---:|
 | EQUIV — every program proved equivalent to its C original | 591 |
-| BAIL — some program met something the checker does not model | 265 |
-| TIMEOUT | 57 |
-| UNKNOWN | 19 |
+| BAIL — some program met something the checker does not model | 266 |
+| TIMEOUT | 56 |
+| UNKNOWN | 20 |
 | NOPROGS — the object has no programs | 15 |
 | INEQUIV | 3 |
-| ERROR | 1 |
+| ERROR | 0 |
 
-Counted by program rather than by object, 3822 of the 5040 programs in the
-EQUIV and BAIL rows are proved. The ERROR is `test_urandom_usdt`, a
-recursion limit in the checker (#61).
+Counted by program rather than by object, 3842 of the 5064 programs in the
+EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
+in the checker on some runs (#61) and times out on others, as in this one.
+The move from rustc 1.99.1 to 1.100.1 changed no EQUIV or INEQUIV verdict.
 
 **The verifier sweep** (#25, #27; 2026-10-17) added 140 of
 the 143 `verifier_*.c` files (numbers in this paragraph are that run's,
@@ -200,7 +201,7 @@ a 32-thread machine running Ubuntu 24.04 with gcc 13.3.
 
 Host tools: the usual kernel build dependencies (gcc, make, flex, bison,
 bc, libelf, libssl, cmake for pahole), `qemu-system-x86_64`,
-[virtme-ng](https://github.com/arighi/virtme-ng) 1.41, Rust 1.99.1 with the
+[virtme-ng](https://github.com/arighi/virtme-ng) 1.41, Rust 1.100.1 with the
 `rust-src` component (`rust-toolchain.toml` pins it; rustup installs it on
 first use), cmake and ninja for LLVM, Python 3.12.
 

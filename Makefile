@@ -235,15 +235,19 @@ $(BLDDIR)/%-opt.bc: $(BLDDIR)/%-reloc.bc $(BLDDIR)/%.keep
 # btf_tags.py (rust-bpf PR #6) runs last, as in rust-bpf's own Makefile: it
 # turns the `.btf_tags` manifest that #[btf_tag] leaves in the IR into
 # debug-info annotations, from which llc emits BTF decl and type tags.
+# agg_ret_fix.py: add_ksyms.py at the pinned rust-bpf misreads an aggregate
+# return type (rustc 1.100 returns 16 bytes as [2 x i64]).
 $(BLDDIR)/%-ksyms.bc: $(BLDDIR)/%-opt.bc $(RUSTBPF)/btf_tags.py
 	$(LLVM_DIS) $< -o $@.ll
 	KSYM_BTF_FILES="$(KSYM_BTF_FILES)" BPFTOOL="$(BPFTOOL_BIN)" \
 		python3 $(RUSTBPF)/add_ksyms.py $@.ll $@.ll
+	python3 scripts/agg_ret_fix.py $@.ll $@.ll
 	$(LLVM_AS) $@.ll -o $@.tmp.bc
 	$(OPT) -passes=simplifycfg $@.tmp.bc -o $@.tmp2.bc
 	$(LLVM_DIS) $@.tmp2.bc -o $@.ll
 	KSYM_BTF_FILES="$(KSYM_BTF_FILES)" BPFTOOL="$(BPFTOOL_BIN)" \
 		python3 $(RUSTBPF)/add_ksyms.py $@.ll $@.ll
+	python3 scripts/agg_ret_fix.py $@.ll $@.ll
 	python3 $(RUSTBPF)/btf_tags.py $@.ll $@.ll
 	$(LLVM_AS) $@.ll -o $@
 	@rm -f $@.ll $@.tmp.bc $@.tmp2.bc

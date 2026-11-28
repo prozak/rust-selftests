@@ -9,6 +9,15 @@ use bpf_rs_core::helpers::bpf_skb_pull_data;
 #[allow(non_camel_case_types)]
 type op_fn = extern "C" fn(i32) -> i32;
 
+/// An element of packed_ops, the C's anonymous packed `struct { char tag;
+/// int (*op)(int); }`: the generated file names that type after its BTF id,
+/// which moves with the kernel pin.
+#[repr(C, packed)]
+struct PackedOp {
+    tag: i8,
+    op: extern "C" fn(i32) -> i32,
+}
+
 // HAND: global_add3 -- translate the C below (see the file comment)
 //   __noinline __used
 //   int global_add3(int x)
@@ -382,7 +391,162 @@ extern "C" fn callx_c_switch_table(_ctx: *mut c_void) -> i32 {
 #[no_mangle]
 extern "C" fn callx_c_packed_struct(_ctx: *mut c_void) -> i32 {
     unsafe {
-        let e = core::ptr::addr_of!(packed_ops).cast::<__anon_type236>().add((op_idx & 1) as usize);
+        let e = core::ptr::addr_of!(packed_ops).cast::<PackedOp>().add((op_idx & 1) as usize);
         core::ptr::addr_of!((*e).tag).read_unaligned() as i32
+    }
+}
+
+// HAND: op_a -- translate the C below (see the file comment)
+//   (definition of op_a not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_a(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_a, 2): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(2)
+}
+
+// HAND: op_b -- translate the C below (see the file comment)
+//   (definition of op_b not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_b(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_b, 3): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(3)
+}
+
+// HAND: op_c -- translate the C below (see the file comment)
+//   (definition of op_c not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_c(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_c, 4): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(4)
+}
+
+// HAND: op_d -- translate the C below (see the file comment)
+//   (definition of op_d not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_d(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_d, 5): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(5)
+}
+
+// HAND: op_e -- translate the C below (see the file comment)
+//   (definition of op_e not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_e(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_e, 6): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(6)
+}
+
+// HAND: op_f -- translate the C below (see the file comment)
+//   (definition of op_f not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_f(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_f, 7): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(7)
+}
+
+// HAND: op_g -- translate the C below (see the file comment)
+//   (definition of op_g not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_g(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_g, 8): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(8)
+}
+
+// HAND: op_h -- translate the C below (see the file comment)
+//   (definition of op_h not found in the source)
+#[no_mangle]
+#[inline(never)]
+extern "C" fn op_h(arg: *mut c_void) -> i32 {
+    let arg = arg as *mut i32;
+    // the C's OP(op_h, 9): the argument is never NULL, so the verifier
+    // removes the check and its branch
+    if arg.is_null() {
+        return bpf_rs_core::helpers::bpf_get_prandom_u32() as i32;
+    }
+    unsafe { *arg }.wrapping_add(9)
+}
+
+// HAND: callx_rodata_table_of_ops -- translate the C below (see the file comment)
+//   /* the same in C: each function of the table loses its first instructions */
+//   SEC("socket")
+//   __success __retval(124)
+//   int callx_rodata_table_of_ops(void *ctx)
+//   {
+//       int i, sum = 0;
+//
+//       for (i = 0; i < 8; i++)
+//           sum += ops_table[i](&ops_arg);
+//       return sum;
+//   }
+#[link_section = "socket"]
+#[no_mangle]
+extern "C" fn callx_rodata_table_of_ops(_ctx: *mut c_void) -> i32 {
+    let mut sum: i32 = 0;
+
+    let mut i = 0usize;
+    while i < 8 {
+        // the table is volatile, so that the compiler doesn't replace it
+        // with direct calls
+        let f = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(ops_table[i])) };
+        sum = sum.wrapping_add(f(core::ptr::addr_of_mut!(ops_arg) as *mut c_void));
+        i += 1;
+    }
+    sum
+}
+
+// HAND: __kfunc_btf_root -- translate the C below (see the file comment)
+//   void __kfunc_btf_root(void)
+//   {
+//       bpf_preempt_disable();
+//       bpf_preempt_enable();
+//   }
+#[no_mangle]
+#[inline(never)]
+extern "C" fn __kfunc_btf_root() {
+    unsafe {
+        bpf_preempt_disable();
+        bpf_preempt_enable();
     }
 }

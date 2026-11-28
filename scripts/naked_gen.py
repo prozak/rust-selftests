@@ -1490,7 +1490,9 @@ class Generator:
                     # its symbol name, spelled with underscores in Rust
                     rname = re.sub(r"\W", "_", var.name)
                     attrs = [a for a in attrs if a != "#[no_mangle]"] + [f'#[export_name = "{var.name}"]']
-                if not mut and ("*mut " in ty or "*const " in ty):
+                # a function pointer is Sync whatever its parameters are
+                data_ty = re.sub(r'extern "C" fn\([^()]*\)(?: -> [\w:]+)?', "fn", ty)
+                if not mut and ("*mut " in data_ty or "*const " in data_ty):
                     # raw pointers are not Sync: a `static mut`, kept read-only
                     # by the explicit section
                     mut = "mut "

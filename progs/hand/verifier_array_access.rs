@@ -314,3 +314,111 @@ extern "C" fn doesnt_reject_irrelevant_maps() -> u32 {
     }
     42
 }
+
+// HAND: an_array_with_one_of_two_constants_no_nullness -- translate the C below (see the file comment)
+//   SEC("socket")
+//   __description("valid map access into an array using one of two constants without nullness")
+//   __success __retval(4)
+//   unsigned int an_array_with_one_of_two_constants_no_nullness(void)
+//   {
+//       __u32 __attribute__((aligned(8))) key;
+//       struct test_val *val;
+//
+//       /* the paths meet in front of the one store to key */
+//       key = bpf_get_prandom_u32() > 42 ? 1 : 0;
+//       val = bpf_map_lookup_elem(&map_array, &key);
+//       val->index = offsetof(struct test_val, foo);
+//
+//       return val->index;
+//   }
+#[link_section = "socket"]
+#[no_mangle]
+extern "C" fn an_array_with_one_of_two_constants_no_nullness() -> u32 {
+    /* the paths meet in front of the one store to key */
+    key8!(key, if bpf_get_prandom_u32() > 42 { 1 } else { 0 });
+    let val = bpf_map_lookup_elem(&map_array, key8_ref(&key)) as *mut test_val;
+    unsafe {
+        (*val).index = 4; // offsetof(struct test_val, foo)
+        (*val).index
+    }
+}
+
+// HAND: an_array_with_one_of_two_constants_out_of_bounds -- translate the C below (see the file comment)
+//   SEC("socket")
+//   __description("invalid map access into an array using one of two constants without nullness")
+//   __failure __msg("R0 invalid mem access 'map_value_or_null'")
+//   unsigned int an_array_with_one_of_two_constants_out_of_bounds(void)
+//   {
+//       __u32 __attribute__((aligned(8))) key;
+//       struct test_val *val;
+//
+//       /* 2 is out of bounds */
+//       key = bpf_get_prandom_u32() > 42 ? 1 : 2;
+//       val = bpf_map_lookup_elem(&map_array, &key);
+//       val->index = offsetof(struct test_val, foo);
+//
+//       return val->index;
+//   }
+#[link_section = "socket"]
+#[no_mangle]
+extern "C" fn an_array_with_one_of_two_constants_out_of_bounds() -> u32 {
+    /* 2 is out of bounds */
+    key8!(key, if bpf_get_prandom_u32() > 42 { 1 } else { 2 });
+    let val = bpf_map_lookup_elem(&map_array, key8_ref(&key)) as *mut test_val;
+    unsafe {
+        (*val).index = 4; // offsetof(struct test_val, foo)
+        (*val).index
+    }
+}
+
+// HAND: an_array_with_a_key_in_range_no_nullness -- translate the C below (see the file comment)
+//   SEC("socket")
+//   __description("valid map access into an array using a key below max_entries without nullness")
+//   __success __retval(4)
+//   unsigned int an_array_with_a_key_in_range_no_nullness(void)
+//   {
+//       __u32 __attribute__((aligned(8))) key;
+//       struct test_val *val;
+//
+//       key = bpf_get_prandom_u32() & 1;
+//       val = bpf_map_lookup_elem(&map_array, &key);
+//       val->index = offsetof(struct test_val, foo);
+//
+//       return val->index;
+//   }
+#[link_section = "socket"]
+#[no_mangle]
+extern "C" fn an_array_with_a_key_in_range_no_nullness() -> u32 {
+    key8!(key, bpf_get_prandom_u32() & 1);
+    let val = bpf_map_lookup_elem(&map_array, key8_ref(&key)) as *mut test_val;
+    unsafe {
+        (*val).index = 4; // offsetof(struct test_val, foo)
+        (*val).index
+    }
+}
+
+// HAND: a_pcpu_array_with_a_key_in_range_no_nullness -- translate the C below (see the file comment)
+//   SEC("socket")
+//   __description("valid map access into a pcpu array using a key below max_entries without nullness")
+//   __success __retval(4)
+//   unsigned int a_pcpu_array_with_a_key_in_range_no_nullness(void)
+//   {
+//       __u32 __attribute__((aligned(8))) key;
+//       struct test_val *val;
+//
+//       key = bpf_get_prandom_u32() & 1;
+//       val = bpf_map_lookup_elem(&map_array_pcpu, &key);
+//       val->index = offsetof(struct test_val, foo);
+//
+//       return val->index;
+//   }
+#[link_section = "socket"]
+#[no_mangle]
+extern "C" fn a_pcpu_array_with_a_key_in_range_no_nullness() -> u32 {
+    key8!(key, bpf_get_prandom_u32() & 1);
+    let val = bpf_map_lookup_elem(&map_array_pcpu, key8_ref(&key)) as *mut test_val;
+    unsafe {
+        (*val).index = 4; // offsetof(struct test_val, foo)
+        (*val).index
+    }
+}

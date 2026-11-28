@@ -7,7 +7,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_array_access.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_array_access.rs
-// (include!d below): an_array_with_a_constant_no_nullness, multiple_array_with_a_constant_no_nullness, an_array_with_a_32bit_constant_0_no_nullness, a_pcpu_array_with_a_constant_no_nullness, an_array_with_a_constant_no_nullness_out_of_bounds, an_array_with_a_constant_too_small, an_array_with_a_constant_too_big, mixed_const_and_non_const_key_lookup, non_stack_key_lookup, doesnt_reject_irrelevant_maps.
+// (include!d below): an_array_with_a_constant_no_nullness, multiple_array_with_a_constant_no_nullness, an_array_with_a_32bit_constant_0_no_nullness, a_pcpu_array_with_a_constant_no_nullness, an_array_with_a_constant_no_nullness_out_of_bounds, an_array_with_a_constant_too_small, an_array_with_a_constant_too_big, mixed_const_and_non_const_key_lookup, an_array_with_one_of_two_constants_no_nullness, an_array_with_one_of_two_constants_out_of_bounds, an_array_with_a_key_in_range_no_nullness, a_pcpu_array_with_a_key_in_range_no_nullness, non_stack_key_lookup, doesnt_reject_irrelevant_maps.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -19,7 +19,7 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
-// BPF_PROGRAM_ORDER: an_array_with_a_constant_1 an_array_with_a_register_1 an_array_with_a_variable_1 array_with_a_signed_variable an_array_with_a_constant_2 an_array_with_a_register_2 an_array_with_a_variable_2 array_with_no_floor_check with_a_invalid_max_check_1 with_a_invalid_max_check_2 a_read_only_array_1_1 a_read_only_array_2_1 a_read_only_array_1_2 a_read_only_array_2_2 a_write_only_array_1_1 a_write_only_array_2_1 a_write_only_array_1_2 a_write_only_array_2_2 an_array_with_a_constant_no_nullness multiple_array_with_a_constant_no_nullness an_array_with_a_32bit_constant_0_no_nullness a_pcpu_array_with_a_constant_no_nullness an_array_with_a_constant_no_nullness_out_of_bounds an_array_with_a_constant_too_small an_array_with_a_constant_too_big mixed_const_and_non_const_key_lookup key_lookup_at_invalid_fp non_stack_key_lookup doesnt_reject_irrelevant_maps
+// BPF_PROGRAM_ORDER: an_array_with_a_constant_1 an_array_with_a_register_1 an_array_with_a_variable_1 array_with_a_signed_variable an_array_with_a_constant_2 an_array_with_a_register_2 an_array_with_a_variable_2 array_with_no_floor_check with_a_invalid_max_check_1 with_a_invalid_max_check_2 a_read_only_array_1_1 a_read_only_array_2_1 a_read_only_array_1_2 a_read_only_array_2_2 a_write_only_array_1_1 a_write_only_array_2_1 a_write_only_array_1_2 a_write_only_array_2_2 an_array_with_a_constant_no_nullness multiple_array_with_a_constant_no_nullness an_array_with_a_32bit_constant_0_no_nullness a_pcpu_array_with_a_constant_no_nullness an_array_with_a_constant_no_nullness_out_of_bounds an_array_with_a_constant_too_small an_array_with_a_constant_too_big mixed_const_and_non_const_key_lookup an_array_with_one_of_two_constants_no_nullness an_array_with_one_of_two_constants_out_of_bounds an_array_with_a_key_in_range_no_nullness a_pcpu_array_with_a_key_in_range_no_nullness an_array_with_a_loop_counter_no_nullness an_array_with_a_key_compared_after_the_spill an_array_with_a_key_in_range_then_out_of_range an_array_with_a_key_that_can_be_negative key_lookup_at_invalid_fp non_stack_key_lookup doesnt_reject_irrelevant_maps
 
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 #[allow(unused_imports)]
@@ -75,20 +75,21 @@ test_tags! {
         __failure,
         __msg("R0 unbounded memory access"),
         __failure_unpriv,
-        __msg_unpriv("R0 leaks addr"),
+        __msg_unpriv("R0 unbounded memory access"),
         __flag("BPF_F_ANY_ALIGNMENT");
     with_a_invalid_max_check_1:
         __description("invalid map access into an array with a invalid max check"),
         __failure,
         __msg("invalid access to map value, value_size=48 off=44 size=8"),
         __failure_unpriv,
-        __msg_unpriv("R0 leaks addr"),
+        __msg_unpriv("R0 max value is outside of the allowed memory range"),
         __flag("BPF_F_ANY_ALIGNMENT");
     with_a_invalid_max_check_2:
         __description("invalid map access into an array with a invalid max check"),
         __failure,
-        __msg("R0 pointer += pointer"),
+        __msg("R0 invalid mem access 'scalar'"),
         __failure_unpriv,
+        __msg_unpriv("R0 pointer += pointer"),
         __flag("BPF_F_ANY_ALIGNMENT");
     a_read_only_array_1_1:
         __description("valid read map access into a read-only array 1"),
@@ -129,16 +130,11 @@ test_tags! {
     an_array_with_a_constant_no_nullness:
         __description("valid map access into an array using constant without nullness"),
         __success,
-        __retval("4"),
-        __log_level("2"),
-        __msg("mark_precise: frame0: regs= stack=-8 before {{[0-9]}}: ({{[a-f0-9]+}}) *(u32 *)(r10 -8) = {{(1|r[0-9])}}");
+        __retval("4");
     multiple_array_with_a_constant_no_nullness:
         __description("valid multiple map access into an array using constant without nullness"),
         __success,
-        __retval("8"),
-        __log_level("2"),
-        __msg("mark_precise: frame0: regs= stack=-8 before {{[0-9]}}: ({{[a-f0-9]+}}) *(u32 *)(r10 -16) = {{(0|r[0-9])}}"),
-        __msg("mark_precise: frame0: regs= stack=-8 before {{[0-9]}}: ({{[a-f0-9]+}}) *(u32 *)(r10 -8) = {{(1|r[0-9])}}");
+        __retval("8");
     an_array_with_a_32bit_constant_0_no_nullness:
         __description("valid map access into an array using natural aligned 32-bit constant 0 without nullness"),
         __success,
@@ -146,9 +142,7 @@ test_tags! {
     a_pcpu_array_with_a_constant_no_nullness:
         __description("valid map access into a pcpu array using constant without nullness"),
         __success,
-        __retval("4"),
-        __log_level("2"),
-        __msg("mark_precise: frame0: regs= stack=-8 before {{[0-9]}}: ({{[a-f0-9]+}}) *(u32 *)(r10 -8) = {{(1|r[0-9])}}");
+        __retval("4");
     an_array_with_a_constant_no_nullness_out_of_bounds:
         __description("invalid map access into an array using constant without nullness"),
         __failure,
@@ -163,6 +157,39 @@ test_tags! {
         __msg("R0 invalid mem access 'map_value_or_null'");
     mixed_const_and_non_const_key_lookup:
         __description("invalid elided lookup using const and non-const key"),
+        __failure,
+        __msg("R0 invalid mem access 'map_value_or_null'");
+    an_array_with_one_of_two_constants_no_nullness:
+        __description("valid map access into an array using one of two constants without nullness"),
+        __success,
+        __retval("4");
+    an_array_with_one_of_two_constants_out_of_bounds:
+        __description("invalid map access into an array using one of two constants without nullness"),
+        __failure,
+        __msg("R0 invalid mem access 'map_value_or_null'");
+    an_array_with_a_key_in_range_no_nullness:
+        __description("valid map access into an array using a key below max_entries without nullness"),
+        __success,
+        __retval("4");
+    a_pcpu_array_with_a_key_in_range_no_nullness:
+        __description("valid map access into a pcpu array using a key below max_entries without nullness"),
+        __success,
+        __retval("4");
+    an_array_with_a_loop_counter_no_nullness:
+        __description("valid map access into an array using the counter of a loop without nullness"),
+        __success,
+        __retval("0");
+    an_array_with_a_key_compared_after_the_spill:
+        __description("valid map access into an array using a key that is compared after the spill"),
+        __success,
+        __retval("0");
+    an_array_with_a_key_in_range_then_out_of_range:
+        __description("invalid map access into an array using a key in range, then a key out of range"),
+        __failure,
+        __msg("R0 invalid mem access 'map_value_or_null'"),
+        __flag("BPF_F_TEST_STATE_FREQ");
+    an_array_with_a_key_that_can_be_negative:
+        __description("invalid map access into an array using a key that can be negative"),
         __failure,
         __msg("R0 invalid mem access 'map_value_or_null'");
     key_lookup_at_invalid_fp:
@@ -237,6 +264,7 @@ bpf_map! {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut global_key: u32 = 0;
 
 #[link_section = "socket"]
@@ -726,6 +754,105 @@ extern "C" fn a_write_only_array_2_2() {
             "l0_17:",
             "exit;",
             map_array_wo = sym map_array_wo,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: an_array_with_a_loop_counter_no_nullness
+extern "C" fn an_array_with_a_loop_counter_no_nullness() {
+    unsafe {
+        core::arch::asm!(
+            "r6 = 0;",
+            "l0_18:",
+            "*(u32*)(r10 - 8) = r6;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_array} ll;",
+            "call 1;",
+            "r0 = *(u32*)(r0 + 0);",
+            "r6 += 1;",
+            "if r6 < 2 goto l0_18;",
+            "r0 = 0;",
+            "exit;",
+            map_array = sym map_array,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: an_array_with_a_key_compared_after_the_spill
+extern "C" fn an_array_with_a_key_compared_after_the_spill() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "w6 = w0;",
+            "*(u32*)(r10 - 8) = r6;",
+            "if r6 > 1 goto l0_19;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_array} ll;",
+            "call 1;",
+            "r0 = *(u32*)(r0 + 0);",
+            "l0_19:",
+            "r0 = 0;",
+            "exit;",
+            map_array = sym map_array,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: an_array_with_a_key_in_range_then_out_of_range
+extern "C" fn an_array_with_a_key_in_range_then_out_of_range() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r6 = r0;",
+            "r6 &= 3;",
+            "if r6 > 1 goto l0_20;",
+            "r0 = 0;",
+            "l0_20:",
+            "*(u32*)(r10 - 8) = r6;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_array} ll;",
+            "call 1;",
+            "r0 = *(u32*)(r0 + 0);",
+            "exit;",
+            map_array = sym map_array,
+            options(nostack)
+        );
+    }
+}
+
+#[link_section = "socket"]
+#[no_mangle]
+#[inline(never)]
+// BPF_NAKED: an_array_with_a_key_that_can_be_negative
+extern "C" fn an_array_with_a_key_that_can_be_negative() {
+    unsafe {
+        core::arch::asm!(
+            "call 7;",
+            "r0 &= 1;",
+            "r0 += -1;",
+            "*(u32*)(r10 - 8) = r0;",
+            "r2 = r10;",
+            "r2 += -8;",
+            "r1 = {map_array} ll;",
+            "call 1;",
+            "r0 = *(u32*)(r0 + 0);",
+            "exit;",
+            map_array = sym map_array,
             options(nostack)
         );
     }

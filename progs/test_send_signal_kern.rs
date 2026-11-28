@@ -33,6 +33,8 @@ static mut status: u32 = 0;
 static mut signal_thread: u32 = 0;
 #[no_mangle]
 static mut target_pid: u32 = 0;
+#[no_mangle]
+static mut kworker_test: u32 = 0;
 
 #[inline(always)]
 fn bpf_send_signal_test() -> i32 {
@@ -95,6 +97,34 @@ extern "C" fn send_signal_tp(_ctx: *const core::ffi::c_void) -> i32 {
 #[no_mangle]
 extern "C" fn send_signal_tp_sched(_ctx: *const core::ffi::c_void) -> i32 {
     bpf_send_signal_test()
+}
+
+/*
+ * Send a signal to a task other than current, from a context where current
+ * is a kernel thread. No filtering on current is possible here, so this is
+ * driven by target_pid, and gated on kworker_test so that it stays inactive
+ * in the other tests.
+ */
+#[link_section = "tp_btf/workqueue_execute_start"]
+#[no_mangle]
+extern "C" fn send_signal_kworker(_ctx: *const core::ffi::c_void) -> i32 {
+    if unsafe { status } != 0 || unsafe { kworker_test } == 0 || unsafe { target_pid } == 0 {
+        return 0;
+    }
+
+    let target_task = unsafe { bpf_task_from_pid(target_pid as i32) };
+    if target_task.is_null() {
+        return 0;
+    }
+
+    let ret = unsafe { bpf_send_signal_task(target_task, sig as i32, PIDTYPE_TGID, 8) };
+    unsafe { bpf_task_release(target_task) };
+
+    if ret == 0 {
+        unsafe { status = 1 };
+    }
+
+    0
 }
 
 #[link_section = "perf_event"]

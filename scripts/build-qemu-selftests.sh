@@ -20,6 +20,15 @@ PAHOLE="${BUILD_DIR}/pahole-$(cat "${REPO}/pahole-commit")/install/bin/pahole"
 export PAHOLE
 export PATH="$(dirname "${PAHOLE}"):${PATH}"
 
+# clang of LLVM main (24) warns about unsequenced accesses to a volatile
+# (`ret += global_subprog(ret)`), and the selftests build with -Werror:
+# progs/rcu_read_lock.c and libarena (bitmap, spmc) at the pinned kernel do
+# not compile, and without their skeletons test_progs does not link. The
+# driver appends the option; the sources stay those of the pin. Set
+# CCC_OVERRIDE_OPTIONS (empty for a clang that does not know the warning) to
+# change it.
+export CCC_OVERRIDE_OPTIONS="${CCC_OVERRIDE_OPTIONS-+-Wno-error=unsequenced-volatile}"
+
 mkdir -p "${OUT}"
 # bpftool flavor dir expected by swap-and-test.sh's BPFTOOL derivation.
 # It must come from THIS tree: skeleton generation opens every object with

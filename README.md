@@ -115,11 +115,12 @@ its own.
 
 ## Status
 
-From the runtime gate and the proof sweep of 2026-11-27, after the pin
-moved to bpf-next `7bba28b399b3` (no patches; pahole v1.32, LLVM 23.1.4 of
-release/23.x plus `patches/llvm/`, rustc 1.100.1). 131 of the translations
-had a C original that changed upstream since the previous pin and were
-repaired or completed. The per-object tables are
+From the runtime gate and the proof sweep of 2026-11-28, on bpf-next
+`7bba28b399b3` (no patches; pahole v1.32), rustc 1.100.1, rust-bpf
+`ed97cb3` and LLVM main `4092f92b3ceb` (24.0.0git, no patches) for both
+sides: llc and opt for the Rust objects, clang for the C objects. 131 of
+the translations had a C original that changed upstream since the previous
+pin and were repaired or completed. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
@@ -134,7 +135,8 @@ repaired or completed. The per-object tables are
 The NO-ORACLE objects have no `prog_tests` consumer, or only one listed in
 [`scripts/known-bad-tests`](scripts/known-bad-tests): tests that fail with
 the pristine C objects too (`fs_kfuncs`, whose xattr subtests fail on this
-virtiofs root; `verifier_stack_arg` with a clang 23 build). The list also
+virtiofs root; `verifier_stack_arg`, listed since the clang 23 build and not
+re-checked with clang 24). The list also
 reaches test_progs as its `-d` denylist.
 
 **Proof sweep** (same 951 objects, 180 s each, about half an hour at eight
@@ -150,10 +152,13 @@ jobs):
 | INEQUIV | 3 |
 | ERROR | 0 |
 
-Counted by program rather than by object, 3842 of the 5064 programs in the
+Counted by program rather than by object, 3843 of the 5064 programs in the
 EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
 in the checker on some runs (#61) and times out on others, as in this one.
-The move from rustc 1.99.1 to 1.100.1 changed no EQUIV or INEQUIV verdict.
+The moves of 2026-11-27/28 (rustc 1.99.1 to 1.100.1, rust-bpf d01782f to
+master, LLVM 23 to main on both sides) changed no verdict; 224 Rust objects
+and 306 C objects changed in their instructions. No object has an unwind
+instruction: the translations never reach a panic (#81).
 
 **The verifier sweep** (#25, #27; 2026-10-17) added 140 of
 the 143 `verifier_*.c` files (numbers in this paragraph are that run's,
@@ -203,7 +208,7 @@ Host tools: the usual kernel build dependencies (gcc, make, flex, bison,
 bc, libelf, libssl, cmake for pahole), `qemu-system-x86_64`,
 [virtme-ng](https://github.com/arighi/virtme-ng) 1.41, Rust 1.100.1 with the
 `rust-src` component (`rust-toolchain.toml` pins it; rustup installs it on
-first use), cmake and ninja for LLVM, Python 3.12.
+first use), cmake 3.31 or newer and ninja for LLVM, Python 3.12.
 
 ```sh
 git clone --recurse-submodules https://github.com/prozak/rust-selftests
@@ -211,14 +216,21 @@ git clone https://github.com/4ast/rust-bpf            # next to it
 git -C rust-bpf checkout $(cat rust-selftests/rustbpf-commit)
 cd rust-selftests
 
-scripts/build-llvm.sh             # LLVM release/23.x + patches/llvm/ -> .build/llvm  (40 min on 32 CPUs, 2 GB)
+scripts/build-llvm.sh             # LLVM main at the pinned commit -> .build/llvm  (40 min on 32 CPUs, 3 GB + 9 GB to build)
 scripts/build-qemu-kernel.sh      # bpf-next at kernel-commit -> .build/bpf-next   (300 MB fetch, 4 min, 9 GB)
 scripts/build-qemu-selftests.sh   # kernel selftests -> .build/selftests-output-qemu  (1 min, 1.3 GB)
 ```
 
-The LLVM is built from source because the translations need a BPF backend
-fix the release tarballs do not carry yet (`patches/llvm/`, issue #49);
-`scripts/fetch-llvm.sh` installs a release tarball instead once they do.
+The LLVM is built from source because rust-bpf lowers a panic to an unwind
+and the BPF backend knows `llvm.bpf.unwind.exit` only on main (24-dev); no
+release has it yet (`scripts/fetch-llvm.sh` comes back when one does). The
+same install provides the clang the C objects are built with. Ubuntu
+24.04's cmake is too old for LLVM main: `python3 -m venv .build/cmake-venv
+&& .build/cmake-venv/bin/pip install 'cmake>=3.31'`, and the script picks
+it up. clang 24 warns about unsequenced accesses to a volatile, which the
+selftests' `-Werror` turns into an error in `progs/rcu_read_lock.c` and
+libarena at this pin; `build-qemu-selftests.sh` demotes it
+(`CCC_OVERRIDE_OPTIONS`).
 
 Build what the objects take from rust-bpf (`bpf-postproc`, the `#[btf]`
 macros, `core`/`alloc`/`btf` and `__multi3`) with the same LLVM and the same
@@ -229,13 +241,23 @@ make rustbpf-deps
 ```
 
 rust-bpf's own default goal builds its sched_ext ports and test corpus,
-which need an LLVM with arena passes that are not upstream yet; this target
+which need an LLVM feature that is not upstream yet (`+arena`); this target
 leaves them out. The translations are built with rust-bpf at
-[`rustbpf-commit`](rustbpf-commit): later rust-bpf lowers every panic to
-an unwind (`llvm.bpf.unwind.exit`) and drops the mode these objects use,
-and its README asks for an LLVM and a kernel with parts that are not
-upstream yet. A checkout elsewhere than `../rust-bpf` is passed as
-`make RUSTBPF=/path/to/rust-bpf`.
+[`rustbpf-commit`](rustbpf-commit), and differ from rust-bpf's own programs
+in three ways, all in the `Makefile`:
+
+- nounwind inference stays on (`NO_NOUNWIND` is empty): rust-bpf lets every
+  function unwind, which here puts an unwind exit after a call made while
+  the translation holds something it releases by hand;
+- `scripts/arena_flat_undo.py` takes back the address-space wrappers
+  rust-bpf puts around arena kfuncs, which are for programs whose whole
+  memory is in arena;
+- `scripts/agg_ret_fix.py` repairs the `ret` its `add_ksyms.py` writes for a
+  function returning 16 bytes.
+
+A checkout elsewhere than `../rust-bpf` is passed as
+`make RUSTBPF=/path/to/rust-bpf`, or set once in an untracked `config.mk`
+next to the `Makefile`.
 
 Then:
 

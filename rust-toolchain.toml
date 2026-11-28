@@ -1,6 +1,7 @@
 # The rustc every object is built with (Makefile: RUSTC ?= rustc, resolved
-# by the rustup proxy from this file). Its LLVM major must match LLVM_PREFIX:
-# 1.100.1 is on LLVM 23.1, scripts/build-llvm.sh installs release/23.x.
+# by the rustup proxy from this file). Its LLVM must not be newer than the
+# one in LLVM_PREFIX, which reads its bitcode: 1.100.1 is on LLVM 23.1,
+# scripts/build-llvm.sh installs main (24-dev).
 # rust-bpf's bld_deps must be built with the same rustc (README).
 [toolchain]
 channel = "1.100.1"

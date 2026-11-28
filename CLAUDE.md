@@ -29,8 +29,8 @@ the part that was being re-derived at the start of every session.
 |---|---|
 | C sources, prog_tests consumers | `.build/bpf-next/tools/testing/selftests/bpf/{progs,prog_tests}` |
 | C objects + built selftests (the oracle's tree) | `.build/selftests-output-qemu/` (`SELFTESTS_OUTPUT`); kernel pin in `kernel-commit` |
-| LLVM 23 (llc/opt), bpftool | `.build/llvm/bin/`, `.build/bpftool-output-qemu/bpftool` |
-| rust-bpf (add_ksyms.py, btf crate) | `../rust-bpf` (`RUSTBPF`) |
+| LLVM main, 24-dev (llc/opt for Rust, clang for the C objects), bpftool | `.build/llvm/bin/`, `.build/bpftool-output-qemu/bpftool` |
+| rust-bpf at `rustbpf-commit` (add_ksyms.py, btf crate) | `../rust-bpf-master` on this machine (`RUSTBPF` in the untracked `config.mk`; `../rust-bpf` is the user's working branch, do not build from it) |
 | helper / map / ctx / prog-type bindings (NOT in rust-bpf) | `bpf-rs-core/src/{helpers,maps,ctx,progs}.rs`; `command grep -n 'fn bpf_<name>' bpf-rs-core/src/helpers.rs` |
 | built Rust objects | `bld/<name>.bpf.o` |
 | gate baseline / logs | `qemu/gate/baseline.tsv` (name, rust_md5, c_md5, env_md5, verdict PASS/FAIL/NO-ORACLE, seconds, test_progs summary), `qemu/gate/logs/<name>.log` (Rust) and `<name>.c.log` (C re-check) |

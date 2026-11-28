@@ -29,8 +29,9 @@
 #                     test_progs, generated skeletons)
 #   RUSTBPF           4ast/rust-bpf checkout with built bld_deps/ and tools,
 #                     with pull request #6 (btf_tags.py) merged
-#   LLVM_PREFIX       LLVM 23 install (scripts/build-llvm.sh): the clang of the C objects
-#   RUST_LLVM_PREFIX  LLVM main install (same script): llc/opt/llvm-link/... of the Rust objects
+#   LLVM_PREFIX       LLVM install (scripts/build-llvm.sh: upstream main, 24-dev):
+#                     llc/opt/llvm-link/... of the Rust objects and the clang
+#                     of the C objects
 #   UML_HARNESS       uml-veristat checkout (uml-veristat/uml-test-progs;
 #                     FLAVOR=uml only)
 #   UML_INSTALL_DIR   uml-veristat install to boot (FLAVOR=uml only)
@@ -39,6 +40,9 @@
 # by kernel-commit, booted by virtme-ng/KVM. uml: the parked UML branch
 # (older pin, patched kernel, reduced feature set) -- only when asked for
 # explicitly.
+# Settings of this machine (a rust-bpf checkout elsewhere than ../rust-bpf,
+# say): config.mk next to this file, not tracked.
+-include $(CURDIR)/config.mk
 FLAVOR ?= qemu
 BUILD_DIR ?= $(CURDIR)/.build
 ifeq ($(FLAVOR),qemu)
@@ -60,15 +64,6 @@ else
 $(error unknown FLAVOR '$(FLAVOR)' (qemu or uml))
 endif
 export FLAVOR BUILD_DIR VMLINUX_BTF QEMU_KERNEL TEST_RUNNER UML_HARNESS UML_INSTALL_DIR
-# The LLVM of the Rust pipeline (llc, opt, llvm-as, ...): rust-bpf lowers a
-# panic to an unwind, which takes an LLVM that knows llvm.bpf.unwind.exit
-# (main; release/23.x does not). LLVM_PREFIX stays the LLVM whose clang builds
-# the C objects until both are one again (scripts/build-llvm.sh builds either).
-ifeq ($(FLAVOR),qemu)
-RUST_LLVM_PREFIX ?= $(BUILD_DIR)/llvm-main
-else
-RUST_LLVM_PREFIX ?= $(LLVM_PREFIX)
-endif
 SELFTESTS_SRC := $(KERNEL_SRC)/tools/testing/selftests/bpf
 
 # The bpf-next commit the QEMU flavor kernel is built from. The worktree is
@@ -81,16 +76,16 @@ KERNEL_COMMIT := $(shell cat $(CURDIR)/kernel-commit)
 # (vmlinux first = base BTF, then the test kmods' split BTFs).
 BPFTOOL_BIN := $(dir $(SELFTESTS_OUTPUT))bpftool-output-$(patsubst selftests-output-%,%,$(notdir $(SELFTESTS_OUTPUT)))/bpftool
 KSYM_BTF_FILES := $(VMLINUX_BTF) $(wildcard $(SELFTESTS_OUTPUT)/*.ko)
-RUSTBPF ?= $(abspath $(CURDIR)/../rust-bpf-master)
+RUSTBPF ?= $(abspath $(CURDIR)/../rust-bpf)
 
 BLDDIR := $(CURDIR)/bld
-LLC := $(RUST_LLVM_PREFIX)/bin/llc
-OPT := $(RUST_LLVM_PREFIX)/bin/opt
-LLVM_LINK := $(RUST_LLVM_PREFIX)/bin/llvm-link
-LLVM_AS := $(RUST_LLVM_PREFIX)/bin/llvm-as
-LLVM_DIS := $(RUST_LLVM_PREFIX)/bin/llvm-dis
-LLVM_OBJCOPY := $(RUST_LLVM_PREFIX)/bin/llvm-objcopy
-LLVM_READELF := $(RUST_LLVM_PREFIX)/bin/llvm-readelf
+LLC := $(LLVM_PREFIX)/bin/llc
+OPT := $(LLVM_PREFIX)/bin/opt
+LLVM_LINK := $(LLVM_PREFIX)/bin/llvm-link
+LLVM_AS := $(LLVM_PREFIX)/bin/llvm-as
+LLVM_DIS := $(LLVM_PREFIX)/bin/llvm-dis
+LLVM_OBJCOPY := $(LLVM_PREFIX)/bin/llvm-objcopy
+LLVM_READELF := $(LLVM_PREFIX)/bin/llvm-readelf
 TARGET := $(RUSTBPF)/bpfel-unknown-none-v4.json
 DEPDIR := $(RUSTBPF)/bld_deps
 BPF_POSTPROC := $(RUSTBPF)/bld/bpf-postproc
@@ -130,7 +125,7 @@ all: $(addprefix $(BLDDIR)/,$(addsuffix .bpf.o,$(PROGS))) $(BLDDIR)/vmlinux.btf
 # which need an LLVM with the arena passes and a nightly rustc.
 RUSTBPF_TOOLCHAIN = $(shell $(RUSTC) --print sysroot)
 rustbpf-deps:
-	$(MAKE) -C $(RUSTBPF) LLVM_PREFIX=$(RUST_LLVM_PREFIX) \
+	$(MAKE) -C $(RUSTBPF) LLVM_PREFIX=$(LLVM_PREFIX) \
 		RUST_TOOLCHAIN=$(RUSTBPF_TOOLCHAIN) RUSTC=$(RUSTBPF_TOOLCHAIN)/bin/rustc \
 		CARGO=$(RUSTBPF_TOOLCHAIN)/bin/cargo RUST_SRC=$(RUST_SRC) \
 		DEPDIR=$(DEPDIR) NO_NOUNWIND=$(NO_NOUNWIND) \

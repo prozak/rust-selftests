@@ -119,8 +119,7 @@ From the runtime gate and the proof sweep of 2026-11-27, after the pin
 moved to bpf-next `7bba28b399b3` (no patches; pahole v1.32, LLVM 23.1.4 of
 release/23.x plus `patches/llvm/`, rustc 1.99.1). 131 of the translations
 had a C original that changed upstream since the previous pin and were
-repaired; four that pass still lack programs their C originals gained
-(#79). The per-object tables are
+repaired or completed. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
@@ -151,7 +150,7 @@ jobs):
 | INEQUIV | 3 |
 | ERROR | 1 |
 
-Counted by program rather than by object, 3803 of the 5040 programs in the
+Counted by program rather than by object, 3822 of the 5040 programs in the
 EQUIV and BAIL rows are proved. The ERROR is `test_urandom_usdt`, a
 recursion limit in the checker (#61).
 

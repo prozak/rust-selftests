@@ -1568,7 +1568,9 @@ class Generator:
             m = re.fullmatch(r"([A-Za-z_]\w*)\s*\((.*)\)", stmt, re.S)
             if not m or m.group(1) not in kfuncs:
                 return None
-            args = [re.sub(r"\s+", "", a) for a in split_top(m.group(2), ",")]
+            # a kfunc without parameters: `bpf_rcu_read_lock()`
+            args = [re.sub(r"\s+", "", a) for a in split_top(m.group(2), ",")] \
+                if m.group(2).strip() else []
             if any(not re.fullmatch(r"\(*(?:\(void\*\))?0x?[0-9a-fA-F]*\)*", a) for a in args):
                 return None
             out.append(("call", m.group(1), args))

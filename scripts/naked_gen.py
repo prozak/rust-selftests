@@ -743,7 +743,11 @@ class RustTypes:
             return str(int.from_bytes(data[:t.size], "little", signed=bool(t.kflag)))
         if t.kind == K_PTR:
             if base in rels:
-                return rels[base]
+                # the address of a data symbol, as the pointer type the
+                # member has (`int *py = &y`)
+                void = "*mut c_void"
+                r = rels[base]
+                return r[:-len(void)] + self.rust(tid) if r.endswith(" as " + void) else r
             if any(data[:8]):
                 raise Unsupported("non-null pointer initializer without a relocation")
             return "core::ptr::null_mut()"
@@ -1673,7 +1677,10 @@ class Generator:
         hand_text = self.hand[1] if self.hand else ""
 
         out = ["// SPDX-License-Identifier: GPL-2.0", "#![no_std]", "#![no_main]"]
-        if any(f.naked for f in self.funcs) or "asm!" in hand_text:
+        # a hand file's `#[path = "../common/arena.rs"] mod` is inline asm too
+        shared = "".join(open(os.path.join(REPO, "progs", "common", m)).read()
+                         for m in re.findall(r'#\[path = "\.\./common/(\w+\.rs)"\]', hand_text))
+        if any(f.naked for f in self.funcs) or "asm!" in hand_text or "asm!" in shared:
             out += ["#![feature(asm_experimental_arch)]", "#![allow(named_asm_labels)]"]
         if any("as usize" in b for f in self.funcs for _o, b in f.operands) \
                 or any(s[0] == "ref" for f in self.funcs if f.root for s in f.root) \

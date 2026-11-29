@@ -115,12 +115,11 @@ its own.
 
 ## Status
 
-From the runtime gate and the proof sweep of 2026-11-28, on bpf-next
-`7bba28b399b3` (no patches; pahole `b964a4d6`, 27 commits past v1.32),
-rustc 1.100.1, rust-bpf `ed97cb3` and LLVM main `4092f92b3ceb` (24.0.0git, no patches) for both
-sides: llc and opt for the Rust objects, clang for the C objects. 131 of
-the translations had a C original that changed upstream since the previous
-pin and were repaired or completed. The per-object tables are
+From the runtime gate of 2026-11-29 and the proof sweep of the same
+environment, on bpf-next `7a632bb2cc8f` (2026-11-28, no patches; pahole
+`b964a4d6`, 27 commits past v1.32), rustc 1.100.1, rust-bpf `ed97cb3` and
+LLVM main `4092f92b3ceb` (24.0.0git, no patches) for both sides: llc and opt
+for the Rust objects, clang for the C objects. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
@@ -227,10 +226,7 @@ release has it yet (`scripts/fetch-llvm.sh` comes back when one does). The
 same install provides the clang the C objects are built with. Ubuntu
 24.04's cmake is too old for LLVM main: `python3 -m venv .build/cmake-venv
 && .build/cmake-venv/bin/pip install 'cmake>=3.31'`, and the script picks
-it up. clang 24 warns about unsequenced accesses to a volatile, which the
-selftests' `-Werror` turns into an error in `progs/rcu_read_lock.c` and
-libarena at this pin; `build-qemu-selftests.sh` demotes it
-(`CCC_OVERRIDE_OPTIONS`).
+it up.
 
 Build what the objects take from rust-bpf (`bpf-postproc`, the `#[btf]`
 macros, `core`/`alloc`/`btf` and `__multi3`) with the same LLVM and the same

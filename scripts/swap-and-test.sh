@@ -28,9 +28,6 @@ WHICH="${2:-rust}"
 
 : "${KERNEL_SRC:?}" "${SELFTESTS_SRC:?}" "${SELFTESTS_OUTPUT:?}"
 : "${LLVM_PREFIX:?}"
-# As in build-qemu-selftests.sh: any BPF C object this make rebuilds must
-# compile as it did there (clang 24, -Wunsequenced-volatile under -Werror).
-export CCC_OVERRIDE_OPTIONS="${CCC_OVERRIDE_OPTIONS-+-Wno-error=unsequenced-volatile}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FLAVOR="${FLAVOR:-qemu}"
 if [ "${FLAVOR}" = uml ]; then

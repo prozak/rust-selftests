@@ -553,7 +553,7 @@ extern "C" fn rcu_read_lock_global_subprog(_ctx: *const u64) -> i32 {
     let mut ret: i32 = 0;
     unsafe { bpf_rcu_read_lock() };
     if bpf_get_prandom_u32() != 0 {
-        ret = ret.wrapping_add(global_subprog(ret as u64));
+        ret = global_subprog(ret as u64);
     }
     unsafe { bpf_rcu_read_unlock() };
     sink_val(ret);
@@ -574,7 +574,7 @@ extern "C" fn rcu_read_lock_subprog_lock(ctx: *const u64) -> i32 {
 #[no_mangle]
 extern "C" fn rcu_read_lock_global_subprog_lock(_ctx: *const u64) -> i32 {
     let mut ret: i32 = 0;
-    ret = ret.wrapping_add(global_subprog_lock(ret as u64));
+    ret = global_subprog_lock(ret as u64);
     unsafe { bpf_rcu_read_unlock() };
     sink_val(ret);
     0
@@ -595,7 +595,7 @@ extern "C" fn rcu_read_lock_subprog_unlock(ctx: *const u64) -> i32 {
 extern "C" fn rcu_read_lock_global_subprog_unlock(_ctx: *const u64) -> i32 {
     let mut ret: i32 = 0;
     unsafe { bpf_rcu_read_lock() };
-    ret = ret.wrapping_add(global_subprog_unlock(ret as u64));
+    ret = global_subprog_unlock(ret as u64);
     sink_val(ret);
     0
 }
@@ -637,7 +637,7 @@ pub extern "C" fn global_subprog_calling_sleepable_global(i: i32) -> i32 {
 extern "C" fn rcu_read_lock_sleepable_helper_global_subprog(_ctx: *const u64) -> i32 {
     let mut ret: i32 = 0;
     unsafe { bpf_rcu_read_lock() };
-    ret = ret.wrapping_add(global_sleepable_helper_subprog(ret));
+    ret = global_sleepable_helper_subprog(ret);
     unsafe { bpf_rcu_read_unlock() };
     sink_val(ret);
     0
@@ -648,7 +648,7 @@ extern "C" fn rcu_read_lock_sleepable_helper_global_subprog(_ctx: *const u64) ->
 extern "C" fn rcu_read_lock_sleepable_kfunc_global_subprog(_ctx: *const u64) -> i32 {
     let mut ret: i32 = 0;
     unsafe { bpf_rcu_read_lock() };
-    ret = ret.wrapping_add(global_sleepable_kfunc_subprog(ret));
+    ret = global_sleepable_kfunc_subprog(ret);
     unsafe { bpf_rcu_read_unlock() };
     sink_val(ret);
     0
@@ -659,7 +659,7 @@ extern "C" fn rcu_read_lock_sleepable_kfunc_global_subprog(_ctx: *const u64) -> 
 extern "C" fn rcu_read_lock_sleepable_global_subprog_indirect(_ctx: *const u64) -> i32 {
     let mut ret: i32 = 0;
     unsafe { bpf_rcu_read_lock() };
-    ret = ret.wrapping_add(global_subprog_calling_sleepable_global(ret));
+    ret = global_subprog_calling_sleepable_global(ret);
     unsafe { bpf_rcu_read_unlock() };
     sink_val(ret);
     0

@@ -188,7 +188,7 @@ def main(argv=None):
         if stale_env and not args.all:
             print(f"ENVIRONMENT CHANGED: {len(stale_env)} baseline rows are stale (the "
                   f"kernel image, module BTF, swap/boot scripts, known-bad-tests, "
-                  f"gate-serial or QEMU_CPUS differ).")
+                  f"gate-serial, QEMU_CPUS or the virtme-ng / QEMU version differ).")
             print(f"A full re-gate is required (about 40 minutes with {args.workers} workers): "
                   f"rerun with --all, or run make ci-nightly and --reseed its runtime-after.tsv.")
             return 2

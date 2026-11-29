@@ -79,7 +79,8 @@ percent (the gate is throughput-bound: 776 objects of 27 s on average);
 the per-object number is what shows where the time goes.
 
 The environment hash covers the kernel image, the test modules' BTF, the
-swap/boot scripts, `affected_tests.py`, `known-bad-tests`, `gate-serial`
+swap/boot scripts, `affected_tests.py`, `known-bad-tests`, `gate-serial`,
+the virtme-ng and QEMU versions,
 and `QEMU_CPUS` (the gate uses 4, as the nightly does). When it changes every row is stale and
 the gate stops with exit 2 instead of starting a 30-minute full run:
 `scripts/gate.py --all` does that run, or `make ci-nightly` followed by

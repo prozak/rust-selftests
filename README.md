@@ -116,8 +116,8 @@ its own.
 ## Status
 
 From the runtime gate and the proof sweep of 2026-11-28, on bpf-next
-`7bba28b399b3` (no patches; pahole v1.32), rustc 1.100.1, rust-bpf
-`ed97cb3` and LLVM main `4092f92b3ceb` (24.0.0git, no patches) for both
+`7bba28b399b3` (no patches; pahole `b964a4d6`, 27 commits past v1.32),
+rustc 1.100.1, rust-bpf `ed97cb3` and LLVM main `4092f92b3ceb` (24.0.0git, no patches) for both
 sides: llc and opt for the Rust objects, clang for the C objects. 131 of
 the translations had a C original that changed upstream since the previous
 pin and were repaired or completed. The per-object tables are

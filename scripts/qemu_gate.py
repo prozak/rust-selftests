@@ -35,6 +35,7 @@ import time
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "equiv"))
 import guard  # noqa: E402
+import paths as repo_paths  # noqa: E402
 
 CHILDREN = set()
 CHILD_LOCK = threading.RLock()
@@ -351,6 +352,26 @@ def baseline_row(rust_md5, c_md5, env_md5, result):
                 seconds=str(result.get("seconds", "")), summary=summary)
 
 
+def tool_version(argv):
+    """First line of `argv --version`, "" when the tool is not there (the
+    hermetic tests, a host without the gate's tools)."""
+    try:
+        out = subprocess.run(argv + ["--version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    lines = (out.stdout or out.stderr).splitlines()
+    return lines[0].strip() if out.returncode == 0 and lines else ""
+
+
+def guest_tools(env):
+    """The versions of what boots the guest: virtme-ng and QEMU. Neither is
+    a file of this repo or of the kernel tree, and an upgrade of either used
+    to leave every row "unchanged" (virtme-ng 1.41 -> 1.42, 2026-11-28).
+    vng is found as scripts/qemu-test-progs finds it."""
+    vng = env.get("VNG") or shutil.which("vng") or str(Path(repo_paths.BUILD_DIR) / "vng-venv/bin/vng")
+    return "vng=%s qemu=%s" % (tool_version([vng]), tool_version(["qemu-system-x86_64"]))
+
+
 def env_hash(repo, kernel, c_dir, env):
     """One hash over every gate input that is not one of the two objects."""
     repo, kernel, c_dir = Path(repo), Path(kernel), Path(c_dir)
@@ -367,6 +388,7 @@ def env_hash(repo, kernel, c_dir, env):
         h.update(name.encode() + b"\0")
         h.update(path.read_bytes() if path.exists() else b"")
     h.update(f"QEMU_CPUS={env.get('QEMU_CPUS', '')}".encode())
+    h.update(guest_tools(env).encode())
     return h.hexdigest()
 
 

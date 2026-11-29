@@ -1324,11 +1324,17 @@ class Generator:
                 if mt.kind in (K_ENUM, K_ENUM64) and mt.vlen == 1:
                     # `__ulong(map_extra, v)`: an enum whose one enumerator is v
                     ename = f"{var.name}__{mname}"
-                    value = mt.extra[0][1]
-                    if mt.kind == K_ENUM and mt.kflag:
-                        value = value - (1 << 32) if value >= 1 << 31 else value
+                    value, width = mt.extra[0][1], "u64"
+                    if mt.kind == K_ENUM:
+                        # a 32-bit enumerator, read as signed: unsigned
+                        # unless kflag says so (0x80000000U), and the enum
+                        # is as wide as the C's
+                        if not mt.kflag:
+                            value &= 0xffffffff
+                        if mt.size == 4:
+                            width = "i32" if mt.kflag else "u32"
                     self.obj.types.defs.append(
-                        "#[allow(non_camel_case_types)]\n#[repr(u64)]\n"
+                        f"#[allow(non_camel_case_types)]\n#[repr({width})]\n"
                         f"enum {ename} {{\n    __unique_value = {value:#x},\n}}")
                     members.append((mname, ename, f"{ename}::__unique_value"))
                     plain = False

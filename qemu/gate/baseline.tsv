@@ -13,6 +13,8 @@ arena_list	b1798df5c90814beb69b7c2b25bb2a2e	c8a5cc6a8634ad36e7107578ad778c2a	754
 arena_mem_usage	073f57592e554d9e6863e7351879affe	562b5c88849430d645576c165e489176	754eb6c03ebfbb528416b8ef2c5821fa	PASS	3	Summary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED
 arena_memcg	9d1b72bffa71e4c2f105c44582a52aa2	5445a9221223b9578c130d7943e6c76e	754eb6c03ebfbb528416b8ef2c5821fa	NO-ORACLE	2	no consuming prog_tests
 arena_spin_lock	d32216b9cb7de3edcbfc4cd370f57e6d	004211d6b8ef58424a46770db2f5e41b	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/3 PASSED, 0 SKIPPED, 0/0 FAILED
+arena_stack_loop	db77dd667d988c5fb1b86e56abd5ab11	86085d14b70f8cfcb5e81bba2bceb57c	754eb6c03ebfbb528416b8ef2c5821fa	PASS	12	Summary: 2/65 PASSED, 1 SKIPPED, 0/0 FAILED
+arena_stack_throw	d2ba4f8df0831735b5b675033ea407df	833ea27cc56a8a9d4bd18c2c1e02601c	754eb6c03ebfbb528416b8ef2c5821fa	PASS	14	Summary: 2/65 PASSED, 1 SKIPPED, 0/0 FAILED
 arena_strsearch	971eea7a76b24e8e5686f90298b381e6	df1b6c6b0ce43cf059316aaa9194c0a0	754eb6c03ebfbb528416b8ef2c5821fa	PASS	3	Summary: 2/2 PASSED, 0 SKIPPED, 0/0 FAILED
 async_stack_depth	a182e2a03d2873b3898a0d98eaced27a	c004726e32ee9c2a1e74a5a0aa99eca3	754eb6c03ebfbb528416b8ef2c5821fa	PASS	3	Summary: 1/2 PASSED, 2 SKIPPED, 0/0 FAILED
 atomic_bounds	900b3142d0db9952ee982a0e09a06012	b403d9032176999aa6c73d99f6da49b1	754eb6c03ebfbb528416b8ef2c5821fa	PASS	3	Summary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED
@@ -436,6 +438,7 @@ struct_ops_private_stack_fail	ee5109ba5a645b7920ee5e2b1aaa81e9	10051f5de8a5d9c5a
 struct_ops_private_stack_large	6cb4d3997cfdda70d16e8d65912eecb8	f5882b889f9c4ffb31360f78c6f74898	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/4 PASSED, 0 SKIPPED, 0/0 FAILED
 struct_ops_private_stack_recur	da1f70eee845c8eaffb31555f8dcea7b	12ecd5f71fd7fdae67d673b9f3bb8ea0	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/4 PASSED, 0 SKIPPED, 0/0 FAILED
 struct_ops_refcounted	9f61013717a157725a9725e6d2d02e1d	585cbe3eeeb944a36185e87282a992d8	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
+struct_ops_refcounted_fail__arena_stack	dfd256cd72f41f4827fc541dd6a40549	fcbb329c39c50db5c331bc0bc4b13820	754eb6c03ebfbb528416b8ef2c5821fa	PASS	12	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
 struct_ops_refcounted_fail__global_subprog	c6f65d00d4da0439b161070cffcf294b	bb4ad6eea9fa61ddae7be43c0bfda29d	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
 struct_ops_refcounted_fail__ref_leak	087f2a9afaa986133f775f50195ef6cc	4071f67ee529397a3e32c66b34a9e936	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
 struct_ops_refcounted_fail__tail_call	d920dbe5b1b0d2bbe14a84f6c63f9dcb	5397bfdec0f258c994f45e19d32619b3	754eb6c03ebfbb528416b8ef2c5821fa	PASS	4	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
@@ -803,6 +806,7 @@ verifier_arena	7d4350a5c93734bc88ba0c82a843ded8	b6e0eb14942b83a8ae17d3341fb410d1
 verifier_arena_globals1	70797f17fa660b14a852e74c64749f22	3678d2b325e1c802f922caeb8d824314	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/2 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_arena_globals2	cf36ac6ec1b1819c4f8f5c840ee5ee1f	7ea6e68334bb0411577ec9f69b7a75c0	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/1 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_arena_large	f355e3d76ad80e1853a828f3016d6794	262e601713124a4a560351a9cbd73167	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 2/8 PASSED, 0 SKIPPED, 0/0 FAILED
+verifier_arena_stack	b33b98a1c1a04bac4c1d25ea475c3879	38c5ae27fce721c66224fcbdf11be711	754eb6c03ebfbb528416b8ef2c5821fa	PASS	13	Summary: 1/56 PASSED, 1 SKIPPED, 0/0 FAILED
 verifier_array_access	ca93fc7b462175cd3b993169ba196d25	468942e0de090cff3ba06821ca02f855	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/51 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_async_cb_context	3d8ac5081a63994f204e29fbc429d2ec	11be07c87ff61c3495d7b87a7a7ce085	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/15 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_barrier	8248c2db803201e528e61fead858ef8a	c16e1eed6163c9990ef27997661dbb53	754eb6c03ebfbb528416b8ef2c5821fa	PASS	11	Summary: 1/58 PASSED, 0 SKIPPED, 0/0 FAILED

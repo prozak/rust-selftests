@@ -123,11 +123,11 @@ for the Rust objects, clang for the C objects. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
-**Runtime gate** (951 objects, eight 4-CPU KVM guests at a time):
+**Runtime gate** (964 objects, eight 4-CPU KVM guests at a time):
 
 | | objects |
 |---|---:|
-| PASS | 936 |
+| PASS | 949 |
 | FAIL | 0 |
 | NO-ORACLE | 15 |
 
@@ -138,28 +138,42 @@ the pristine C objects too, or that skip themselves in this guest
 which skips). Every entry was re-checked on 2026-11-28. The list also
 reaches test_progs as its `-d` denylist.
 
-**Proof sweep** (same 951 objects, 180 s each, about half an hour at eight
+**Proof sweep** (same 964 objects, 180 s each, about half an hour at eight
 jobs):
 
 | | objects |
 |---|---:|
-| EQUIV — every program proved equivalent to its C original | 591 |
-| BAIL — some program met something the checker does not model | 266 |
-| TIMEOUT | 56 |
+| EQUIV — every program proved equivalent to its C original | 593 |
+| BAIL — some program met something the checker does not model | 275 |
+| TIMEOUT | 58 |
 | UNKNOWN | 20 |
 | NOPROGS — the object has no programs | 15 |
 | INEQUIV | 3 |
 | ERROR | 0 |
 
-Counted by program rather than by object, 3843 of the 5064 programs in the
+Counted by program rather than by object, 3892 of the 5200 programs in the
 EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
 in the checker on some runs (#61) and times out on others, as in this one.
 The moves of 2026-11-27/28 (rustc 1.99.1 to 1.100.1, rust-bpf d01782f to
 master, LLVM 23 to main on both sides) changed no verdict; 224 Rust objects
 and 306 C objects changed in their instructions. Nor did the refresh of
 2026-11-29 (virtme-ng 1.42, pahole master, the next kernel pin, the
-known-bad list cut from seven entries to three). No object has an unwind
-instruction: the translations never reach a panic (#81).
+known-bad list cut from seven entries to three).
+
+**Unwinding** (#81; 2026-11-29). The kernel's own unwind and arena-stack
+tests are translated: `verifier_unwind`, `unwind_attach`, `verifier_budget`,
+`verifier_barrier`, `verifier_arena_stack`, the six `arena_stack*` objects,
+`pro_epilogue_arena_stack` and `struct_ops_refcounted_fail__arena_stack`,
+13 objects, all PASS. They are the only objects with an unwind instruction:
+the C writes `unwind_exit` and `unwind_goto` as raw insns and the
+translations carry the same bytes; no other translation reaches a panic.
+The checker follows `unwind_exit` to the caller's pad since the same day
+(`equiv/README.md`, 'Unwinding'); the sweep with that model changed none
+of the 951 earlier verdicts. Of the 13, `unwind_attach` and
+`arena_stack_fentry` are EQUIV, `verifier_unwind` proves 35 of its 44
+programs (six of the other nine are programs the verifier rejects), the
+r12 programs bail (#84), and `verifier_budget` and `verifier_barrier` time
+out.
 
 **The verifier sweep** (#25, #27; 2026-10-17) added 140 of
 the 143 `verifier_*.c` files (numbers in this paragraph are that run's,

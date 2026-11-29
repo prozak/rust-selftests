@@ -819,6 +819,19 @@ class CObject:
                 out.setdefault(target.name, []).append(t.name)
         return out
 
+    def var_tags(self):
+        """Variable name -> [tag] of the C object's decl tags on a global
+        (`struct bpf_list_head head __contains(elem, l)`, the tag
+        "contains:elem:l")."""
+        btf, out = self.btf, {}
+        for t in btf.types.values():
+            if t.kind != K_DECL_TAG or t.name.startswith("comment:") or t.extra >= 0:
+                continue
+            target = btf.types[t.size]
+            if target.kind == K_VAR:
+                out.setdefault(target.name, []).append(t.name)
+        return out
+
     def type_tags(self):
         """[(struct name, member, tag)] for every struct/union member whose
         pointer type carries a BTF type tag (`__kptr`, `__uptr`, ...),
@@ -1466,6 +1479,7 @@ class Generator:
 
     def globals(self):
         btf, types, elf, out = self.obj.btf, self.obj.types, self.obj.elf, []
+        var_tags = self.obj.var_tags()
         for ds in btf.datasecs():
             if ds.name in (".maps", ".ksyms", ".kconfig", "license") or ds.name.startswith(".arena"):
                 continue
@@ -1496,7 +1510,9 @@ class Generator:
                             rels[off - voff] = f"core::ptr::addr_of!({target.name}) as *mut c_void"
                             self.needs_cvoid = True
                 lit = types.literal(var.size, data, rels)
-                attrs = []
+                # the C's decl tags on the variable (__contains): rust-bpf's
+                # #[btf_tag] puts them on the VAR
+                attrs = [f'#[btf_macros::btf_tag(decl_tag = "{tag}")]' for tag in var_tags.get(var.name, [])]
                 zero = not any(data)
                 # rustc puts a read-only static with relocations (a table of
                 # function pointers) in .data.rel.ro: name the C's section

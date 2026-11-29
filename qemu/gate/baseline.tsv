@@ -820,6 +820,7 @@ verifier_btf_array_access	23bfe5b7abcdf130dbec326543dfad34	a7d62531fbfe56b7f5c87
 verifier_btf_ctx_access	23f747e121431b4ade65ae3f538c6509	d57e0dc646969e214bff01d7b6ccf855	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_btf_flex_array	1d7b307378f589068781fd335fa01e30	ecebe5c3753496cbb653ab5ab7a21091	754eb6c03ebfbb528416b8ef2c5821fa	PASS	5	Summary: 1/1 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_btf_unreliable_prog	0caf461f30876c4454648e425af568cb	923cc657c43246086090ea33332d3a40	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 2/17 PASSED, 0 SKIPPED, 0/0 FAILED
+verifier_budget	9d7282d62f3eefeeadab58cea7085df3	e18116e6badaec4e48a64af73adf60bf	754eb6c03ebfbb528416b8ef2c5821fa	PASS	16	Summary: 1/53 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_call_large_imm	59dbccbf4bbb580df5fadf36f9ae8ebb	d5731d649c8bb98a46c4bc381a259dff	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/1 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_callx	907159eca981c3a2b39b1a12cf765e88	4625a7c68a5feb8c336a517713f8a3ae	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 4/95 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_callx_rodata	c7dd5050198ed89844d319e0e21c7864	1be1c98a3d1b1a3cb411e99539a6c3f4	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/44 PASSED, 0 SKIPPED, 0/0 FAILED

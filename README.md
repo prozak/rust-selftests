@@ -123,11 +123,11 @@ for the Rust objects, clang for the C objects. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
-**Runtime gate** (964 objects, eight 4-CPU KVM guests at a time):
+**Runtime gate** (1005 objects, eight 4-CPU KVM guests at a time):
 
 | | objects |
 |---|---:|
-| PASS | 949 |
+| PASS | 990 |
 | FAIL | 0 |
 | NO-ORACLE | 15 |
 
@@ -138,20 +138,21 @@ the pristine C objects too, or that skip themselves in this guest
 which skips). Every entry was re-checked on 2026-11-28. The list also
 reaches test_progs as its `-d` denylist.
 
-**Proof sweep** (same 964 objects, 180 s each, about half an hour at eight
-jobs):
+**Proof sweep** (same 1005 objects, 180 s each, about half an hour at eight
+jobs; the 41 objects added after the sweep were proved one by one with the
+same checker):
 
 | | objects |
 |---|---:|
-| EQUIV — every program proved equivalent to its C original | 593 |
-| BAIL — some program met something the checker does not model | 275 |
-| TIMEOUT | 58 |
+| EQUIV — every program proved equivalent to its C original | 613 |
+| BAIL — some program met something the checker does not model | 285 |
+| TIMEOUT | 68 |
 | UNKNOWN | 20 |
-| NOPROGS — the object has no programs | 15 |
+| NOPROGS — the object has no programs | 16 |
 | INEQUIV | 3 |
 | ERROR | 0 |
 
-Counted by program rather than by object, 3892 of the 5200 programs in the
+Counted by program rather than by object, 4046 of the 5371 programs in the
 EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
 in the checker on some runs (#61) and times out on others, as in this one.
 The moves of 2026-11-27/28 (rustc 1.99.1 to 1.100.1, rust-bpf d01782f to
@@ -174,6 +175,22 @@ of the 951 earlier verdicts. Of the 13, `unwind_attach` and
 programs (six of the other nine are programs the verifier rejects), the
 r12 programs bail (#84), and `verifier_budget` and `verifier_barrier` time
 out.
+
+**New programs at this pin** (#31; 2026-11-29). 41 of the 189 C programs
+that had no translation are translated, all PASS: 21 `verifier_*`-style
+objects of naked asm (11 generated whole, 10 with 44 C bodies written by
+hand) and 20 small objects (arena, struct_ops, freplace, fmod_ret, kernel
+sockets, user memory), most of them scaffolded by `scripts/naked_gen.py
+--with-c-bodies` from the C object. 20 are EQUIV, 10 BAIL, 10 TIMEOUT and
+one has no programs. Not translated, with the reason: the
+`struct_ops_nullable*` and `struct_ops_arena_member*` objects (14; their
+tests skip themselves here, the guest's `bpf_testmod` BTF has no type tags,
+#85); `patch_list`, `verifier_loop_need`, `compute_live_registers`,
+`arena_data_ptrs`, `uptr_map_failure` and `many_progs` (the generator does
+not handle them yet, #86); `test_log_fixup` (deliberately broken CO-RE
+relocations). The 28 `plain_c_*` objects, the large hand files
+(`verifier_passes`, `timed_may_goto`, `exceptions`, ...) and the type-only
+`btf__*` objects are the rest of the pool (`scripts/survey.sh`).
 
 **The verifier sweep** (#25, #27; 2026-10-17) added 140 of
 the 143 `verifier_*.c` files (numbers in this paragraph are that run's,

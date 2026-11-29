@@ -87,14 +87,23 @@ def ident(name):
     return "r#" + name if name in RUST_KEYWORDS else name
 
 
+# keywords that cannot be raw identifiers
+NO_RAW_IDENT = {"self", "Self", "super", "crate"}
+
+
 def rust_fn(name):
-    """The Rust name of a C function: a keyword (`self`) gets a trailing
-    underscore and keeps its symbol through #[export_name]."""
-    return name + "_" if name in RUST_KEYWORDS else name
+    """The Rust name of a C function: a keyword is a raw identifier
+    (`r#loop`: the symbol and the BTF FUNC are both `loop`). The few that
+    cannot be raw get a trailing underscore and keep the symbol through
+    #[export_name]; their BTF FUNC then has the Rust name, which libbpf
+    refuses for a global function (no such C function so far)."""
+    if name in NO_RAW_IDENT:
+        return name + "_"
+    return ident(name)
 
 
 def fn_attrs(name):
-    return f'#[export_name = "{name}"]' if name in RUST_KEYWORDS else "#[no_mangle]"
+    return f'#[export_name = "{name}"]' if name in NO_RAW_IDENT else "#[no_mangle]"
 
 
 # --- clang: the selftests' own flags ---------------------------------------

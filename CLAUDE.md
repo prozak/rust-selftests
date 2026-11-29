@@ -101,5 +101,6 @@ Tags `scripts/btf_test_tags.py` accepts (same spelling as `bpf_misc.h`):
 
 WSL2, 32 CPUs, 23 GB RAM, ~600 GB free on `/`. `gate.py --workers` caps at 8
 (one KVM guest each); `guard.py --jobs 8`. Full gate ~10 min, full prover sweep
-hours (run only when the toolchain hash changes). Check-ins while runs go:
+~35 min (`guard.py --jobs 8 --all`, only when the toolchain hash changes; its
+output reaches a log in buffered blocks, and it exits 1 on the known INEQUIVs). Check-ins while runs go:
 `tail` the run's own log, never the whole console.

@@ -607,6 +607,25 @@ of the built object against the C object instruction by instruction,
 relocation symbols included, which is the real assertion for a verbatim
 translation: the prover only sees the programs that load.
 
+### Unwind instructions
+
+The kernel's tests write `unwind_exit` and `unwind_goto` as raw insns
+(`.8byte %[insn_unwind_exit]` through `__imm_insn`), and so does the
+translation: `.8byte 4245` is `unwind_exit` (0x1095: EXIT with src_reg 1),
+`.8byte <0x10e5 | off << 16>` is `unwind_goto off` (JCOND with src_reg 1;
+`.8byte 135397`, 0x210e5, skips two insns).
+`naked_gen.py` resolves them like any other encoded instruction and
+naked-verbatim compares the bytes. In a function that is NOT naked
+(`exception_cb_unwinds` in `progs/hand/verifier_unwind.rs`: its argument
+has to have a name in BTF) the verifier rejects an insn after
+`unwind_exit` that nothing jumps to ("unreachable insn"), so the asm has
+to fall through into the code that follows it, as in clang's object.
+Write the C's `if (cookie) asm(...); return 0;` with an early return,
+`if cookie == 0 { return 0; }` and then the asm: with the C's shape rustc
+lays the asm block out last and ends it with a jump back to the return.
+`options(noreturn)` does not help: rust-bpf's `add_ksyms.py` turns the
+`unreachable` behind it into a `ret`.
+
 C's `__kptr` (and `__kptr_untrusted`, `__percpu_kptr`, `__uptr`) is a BTF
 type tag on a pointer, which rustc cannot emit. Declare the field as a
 plain pointer and list it in `btf_type_tags!`; `scripts/btf_type_tags.py`

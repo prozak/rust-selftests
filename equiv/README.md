@@ -201,6 +201,16 @@ Tier 5 — kfuncs, arena, may_goto, and the helper tail:
 - may_goto (JCOND) is modeled as never taken: its escape branch fires
   after ~8M iterations, far beyond any enumerable path (deliberate,
   documented assumption).
+- Unwinding (2026-11-29): `unwind_exit` (EXIT with src_reg 1) leaves a
+  subprogram like `exit`, and the caller goes on at the target of the
+  `unwind_goto` (JCOND with src_reg 1) that follows the call, with r0
+  and its own frame; reached by a return, `unwind_goto` falls through.
+  In the top frame (the main program, an exception callback after
+  bpf_throw) `unwind_exit` is `exit`. A return to anything but
+  `unwind_goto`, an `unwind_exit` of a helper callback and the reserved
+  src_reg values BAIL: the verifier rejects them. The unwinding that the
+  verifier adds when a program runs out of budget is not modeled, the
+  same stance as for may_goto.
 - Helper-tail coverage, all on tier-2 rationale: a data-driven
   side-effect table (redirect family, skb_adjust_room/change_head/
   pull_data, set_tunnel_key, setsockopt, bind, lwt_push_encap, sk_assign,

@@ -175,6 +175,31 @@ Feasibility is checked before queueing a side, so a branch that cannot be taken 
 - path 0: `(none)`
   - returns `1`
 
+### Unwinding to the caller's pad
+
+`unwind_exit` (EXIT with src_reg 1) leaves a subprogram like `exit`, but the caller goes on at the target of the `unwind_goto` (JCOND with src_reg 1) that follows the call, with r0 and its own frame; a return falls through `unwind_goto`. In the top frame `unwind_exit` is `exit`. The unwinding that the verifier adds to a program that runs out of budget is not modeled (like may_goto's escape branch).
+
+```
+   0  call pc+4
+   1  unwind_goto +1
+   2  exit
+   3  add64 r0, 10
+   4  exit
+   5  ldxdw r2, [r1+0]
+   6  if r2 != 0 goto +2
+   7  mov64 r0, 7
+   8  exit
+   9  mov64 r0, 5
+  10  unwind_exit
+```
+
+*2 path(s):*
+
+- path 0: `And(ctx[0] == 0, ctx[1] == 0, ctx[2] == 0, ctx[3] == 0, ctx[4] == 0, ctx[5] == 0, ctx[6] == 0, ctx[7] == 0)`
+  - returns `7`
+- path 1: `Not(And(ctx[0] == 0, ctx[1] == 0, ctx[2] == 0, ctx[3] == 0, ctx[4] == 0, ctx[5] == 0, ctx[6] == 0, ctx[7] == 0))`
+  - returns `15`
+
 ## Helpers
 
 ### Environment read (shared oracle)

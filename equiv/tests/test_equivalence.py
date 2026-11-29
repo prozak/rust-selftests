@@ -217,6 +217,124 @@ def test_subprog_return_value_flows_back():
     assert verdict(with_call, direct) == "EQUIV"
 
 
+# ------------------------------------------------------------------ unwinding
+#
+# unwind_exit is EXIT with src_reg 1 (BPF_UNWIND_EXIT), unwind_goto is JCOND
+# with src_reg 1 (BPF_UNWIND_GOTO): "the same as bpf_exit, except that
+# BPF_UNWIND_GOTO after the call is taken" (uapi/linux/bpf.h). The shapes are
+# the kernel's own, progs/verifier_unwind.c.
+
+def unwind_exit():
+    return asm.raw(0x95, src=1)
+
+
+def unwind_goto(off):
+    return asm.raw(0xe5, src=1, off=off)
+
+
+# r1 == ctx; the callee returns 7 when the ctx's first word is 0, otherwise
+# it unwinds with r0 = 5. The pad adds 10.
+MAY_UNWIND = (
+    asm.raw(0x85, src=1, imm=4),          # 0: call -> 5
+    unwind_goto(1),                       # 1: the pad is insn 3
+    asm.exit_(),                          # 2: a return carries on here
+    asm.add64_imm(R0, 10),                # 3: the pad
+    asm.exit_(),                          # 4
+    asm.ldx(8, R2, R1, 0),                # 5: the callee
+    asm.jne_imm(R2, 0, 2),                # 6
+    asm.mov64_imm(R0, 7),                 # 7
+    asm.exit_(),                          # 8
+    asm.mov64_imm(R0, 5),                 # 9
+)
+
+
+def test_unwind_exit_goes_to_the_callers_pad():
+    """A return falls through unwind_goto; unwind_exit takes it, and r0
+    reaches the pad."""
+    calls = asm.prog(*MAY_UNWIND, unwind_exit())
+    inlined = asm.prog(
+        asm.ldx(8, R2, R1, 0),
+        asm.jne_imm(R2, 0, 2),
+        asm.mov64_imm(R0, 7),
+        asm.exit_(),
+        asm.mov64_imm(R0, 15),
+        asm.exit_())
+    assert verdict(calls, inlined) == "EQUIV"
+
+
+def test_unwind_exit_is_not_a_return():
+    """The same caller around a callee that returns 5 where the other
+    unwinds with it: the pad's `r0 += 10` tells them apart. (Read as a plain
+    exit, which the executor did before it knew the instruction, the two
+    were equivalent.)"""
+    unwinds = asm.prog(*MAY_UNWIND, unwind_exit())
+    returns = asm.prog(*MAY_UNWIND, asm.exit_())
+    assert verdict(unwinds, returns) == "INEQUIV"
+
+
+def test_unwind_through_two_frames():
+    """A frame that owns nothing passes the unwind on: its pad is
+    unwind_exit."""
+    p = asm.prog(
+        asm.raw(0x85, src=1, imm=4),      # 0: call -> 5
+        unwind_goto(1),                   # 1: pad at 3
+        asm.exit_(),                      # 2
+        asm.add64_imm(R0, 100),           # 3: the pad
+        asm.exit_(),                      # 4
+        asm.raw(0x85, src=1, imm=4),      # 5: passes_on: call -> 10
+        unwind_goto(2),                   # 6: pad at 9
+        asm.add64_imm(R0, 1),             # 7
+        asm.exit_(),                      # 8
+        unwind_exit(),                    # 9
+        asm.mov64_imm(R0, 5),             # 10: always_unwinds
+        unwind_exit())                    # 11
+    direct = asm.prog(asm.mov64_imm(R0, 105), asm.exit_())
+    assert verdict(p, direct) == "EQUIV"
+
+
+def test_pad_sees_the_callers_registers():
+    """r6-r9 in the pad are the caller's, as after a return."""
+    p = asm.prog(
+        asm.mov64_imm(R6, 1000),
+        asm.raw(0x85, src=1, imm=4),      # 1: call -> 6
+        unwind_goto(1),                   # 2: pad at 4
+        asm.exit_(),                      # 3
+        asm.add64_reg(R0, R6),            # 4: the pad
+        asm.exit_(),                      # 5
+        asm.mov64_imm(R6, 1),             # 6: the callee clobbers r6
+        asm.mov64_imm(R0, 5),
+        unwind_exit())
+    direct = asm.prog(asm.mov64_imm(R0, 1005), asm.exit_())
+    assert verdict(p, direct) == "EQUIV"
+
+
+def test_unwind_exit_of_the_main_prog_is_exit():
+    unwinds = asm.prog(asm.mov64_imm(R0, 3), unwind_exit())
+    exits = asm.prog(asm.mov64_imm(R0, 3), asm.exit_())
+    assert verdict(unwinds, exits) == "EQUIV"
+
+
+def test_unwind_exit_without_a_pad_bails():
+    """The verifier refuses a call of a subprog that can unwind with no
+    unwind_goto behind it; the executor does not guess."""
+    p = asm.prog(
+        asm.raw(0x85, src=1, imm=1),      # call -> 2
+        asm.exit_(),
+        asm.mov64_imm(R0, 5),
+        unwind_exit())
+    with pytest.raises(Bail, match="not unwind_goto"):
+        verdict(p, p)
+
+
+def test_reserved_src_reg_of_exit_and_jcond_bails():
+    p = asm.prog(asm.mov64_imm(R0, 0), asm.raw(0x95, src=2))
+    with pytest.raises(Bail, match="reserved src_reg"):
+        verdict(p, p)
+    p = asm.prog(asm.mov64_imm(R0, 0), asm.raw(0xe5, src=2), asm.exit_())
+    with pytest.raises(Bail, match="reserved src_reg"):
+        verdict(p, p)
+
+
 # ------------------------------------------- generic (prototype-driven) helpers
 
 # check.helper_sigs()'s shape: id -> (name, [(is_ptr, pointee size,

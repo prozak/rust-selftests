@@ -2393,6 +2393,15 @@ class Executor:
                         pc += 1
                         continue
                     if code == 9:  # EXIT
+                        # src_reg 1 is BPF_UNWIND_EXIT: "the same as
+                        # bpf_exit, except that BPF_UNWIND_GOTO after the
+                        # call is taken" (uapi/linux/bpf.h)
+                        if src > 1:
+                            raise Bail(f"exit with reserved src_reg {src} in {what}")
+                        unwinds = src == 1
+                        if unwinds and stack and stack[-1][0] == "__cb":
+                            # the verifier's "callback cannot unwind"
+                            raise Bail(f"unwind_exit of a helper callback in {what}")
                         if stack and stack[-1][0] == "__cb":
                             # callback iteration finished; decide continue vs
                             # stop (nonzero return stops for_each/loop)
@@ -2446,6 +2455,20 @@ class Executor:
                             ret_r0 = regs[0]
                             regs = caller_regs[:]   # caller's frame is intact
                             regs[0] = ret_r0        # only r0 comes back
+                            if unwinds:
+                                # the caller goes on at its pad: the target
+                                # of the unwind_goto that follows the call.
+                                # r0, r6-r9 and the stack are what a return
+                                # would have left. (The top frame, also the
+                                # one of an exception callback, has no
+                                # caller: there unwind_exit is exit, below.)
+                                pad = insns[pc] if 0 <= pc < len(insns) else None
+                                if pad is None or pad["op"] != 0xe5 \
+                                        or pad["src"] != 1:
+                                    raise Bail(f"unwind_exit in {what} returns to "
+                                               f"{cursec}@{pc}, which is not "
+                                               f"unwind_goto")
+                                pc += 1 + pad["off"]
                             continue
                         ret = need_data(regs[0], what)
                         self.paths.append(Path(conds, ret, mem))
@@ -2453,6 +2476,13 @@ class Executor:
                     if code == 0:  # JA (gotol when JMP32)
                         pc += 1 + (ins["imm"] if cls == 6 else ins["off"])
                         continue
+                    if code == 14 and src == 1:  # JCOND, BPF_UNWIND_GOTO
+                        # taken only by the unwind_exit of the call in front
+                        # of it (see EXIT); a return falls through
+                        pc += 1
+                        continue
+                    if code == 14 and src != 0:
+                        raise Bail(f"JCOND with reserved src_reg {src} in {what}")
                     if code == 14:  # JCOND (may_goto)
                         # the escape branch only fires after ~8M iterations —
                         # far beyond any path this executor can enumerate —

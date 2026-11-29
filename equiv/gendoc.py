@@ -113,6 +113,24 @@ ENTRIES = [
                asm.mov64_imm(R0, 1), asm.exit_()),
       "Feasibility is checked before queueing a side, so a branch that "
       "cannot be taken produces no path at all."),
+    E("Unwinding to the caller's pad", "Paths",
+      asm.prog(asm.raw(0x85, src=1, imm=4),      # call the subprogram
+               asm.raw(0xe5, src=1, off=1),      # unwind_goto: the pad
+               asm.exit_(),                      # after a return
+               asm.add64_imm(R0, 10),            # the pad
+               asm.exit_(),
+               asm.ldx(8, R2, R1, 0),            # the subprogram
+               asm.jne_imm(R2, 0, 2),
+               asm.mov64_imm(R0, 7), asm.exit_(),
+               asm.mov64_imm(R0, 5),
+               asm.raw(0x95, src=1)),            # unwind_exit
+      "`unwind_exit` (EXIT with src_reg 1) leaves a subprogram like "
+      "`exit`, but the caller goes on at the target of the `unwind_goto` "
+      "(JCOND with src_reg 1) that follows the call, with r0 and its own "
+      "frame; a return falls through `unwind_goto`. In the top frame "
+      "`unwind_exit` is `exit`. The unwinding that the verifier adds to a "
+      "program that runs out of budget is not modeled (like may_goto's "
+      "escape branch)."),
 
     # ------------------------------------------------------------- helpers
     E("Environment read (shared oracle)", "Helpers",
@@ -234,6 +252,13 @@ def _disasm(code):
     for i in range(len(code) // 8):
         op, regs, off, imm = struct.unpack_from("<BBhi", code, i * 8)
         fmt = _OPS.get(op, f"opcode {op:#04x}")
+        # the src_reg field tells these apart (uapi/linux/bpf.h)
+        if op == 0x85 and regs >> 4 == 1:
+            fmt = "call pc{i:+}"
+        elif op == 0x95 and regs >> 4 == 1:
+            fmt = "unwind_exit"
+        elif op == 0xE5:
+            fmt = "unwind_goto {o:+}" if regs >> 4 == 1 else "may_goto {o:+}"
         out.append(fmt.format(d=regs & 0xF, s=regs >> 4, o=off, i=imm))
     return out
 

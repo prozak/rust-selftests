@@ -942,6 +942,7 @@ verifier_stack_arg	c53bdce5d20a9b8b0239e11c093eccaf	82e48bc796551f5e2089bef8c716
 verifier_stack_arg_order	feea1bfc269a391f835ac98cf551b0b4	857582910caec27df297943c0cbbe67e	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/8 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_stack_ptr	d31254369cf07da3cfe2cfd392eddf8f	c5dc2e7c70c2c95d079ca3804a31f083	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/52 PASSED, 6 SKIPPED, 0/0 FAILED
 verifier_store_release	d1b404a2092bf3b2757e3324e816fb8d	e6ba93213b4c583c953a2be32abf0a8c	754eb6c03ebfbb528416b8ef2c5821fa	PASS	5	Summary: 1/27 PASSED, 0 SKIPPED, 0/0 FAILED
+verifier_subprog_callers	ed0a18676cf2dc076edcd2d04e19f571	fb684b3a1edcad0b58d9a46590f9fc7f	754eb6c03ebfbb528416b8ef2c5821fa	PASS	11	Summary: 1/13 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_subprog_insn_stats	b89ae9b92894fc4bd01a6acbc1c804c2	1375673200ab4901ddc88d889b9422cc	754eb6c03ebfbb528416b8ef2c5821fa	PASS	5	Summary: 1/6 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_subprog_precision	37ff74755d2bdd8ca3858dd937c09d67	8fc355a2f673c22f1e440534afd5560b	754eb6c03ebfbb528416b8ef2c5821fa	PASS	5	Summary: 1/17 PASSED, 0 SKIPPED, 0/0 FAILED
 verifier_subprog_topo	ee78f566895de8e8f8286caacebed010	96fa02cb66251c52b561e0826b77131c	754eb6c03ebfbb528416b8ef2c5821fa	PASS	6	Summary: 1/8 PASSED, 0 SKIPPED, 0/0 FAILED

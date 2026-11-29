@@ -156,7 +156,9 @@ EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
 in the checker on some runs (#61) and times out on others, as in this one.
 The moves of 2026-11-27/28 (rustc 1.99.1 to 1.100.1, rust-bpf d01782f to
 master, LLVM 23 to main on both sides) changed no verdict; 224 Rust objects
-and 306 C objects changed in their instructions. No object has an unwind
+and 306 C objects changed in their instructions. Nor did the refresh of
+2026-11-29 (virtme-ng 1.42, pahole master, the next kernel pin, the
+known-bad list cut from seven entries to three). No object has an unwind
 instruction: the translations never reach a panic (#81).
 
 **The verifier sweep** (#25, #27; 2026-10-17) added 140 of

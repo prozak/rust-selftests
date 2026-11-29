@@ -256,7 +256,11 @@ $(BLDDIR)/%-opt.bc: $(BLDDIR)/%-reloc.bc $(BLDDIR)/%.keep
 # these translations are not such programs (see the script).
 # agg_ret_fix.py: add_ksyms.py misreads an aggregate return type (rustc 1.100
 # returns 16 bytes as [2 x i64]).
-$(BLDDIR)/%-ksyms.bc: $(BLDDIR)/%-opt.bc $(RUSTBPF)/btf_tags.py scripts/arena_flat_undo.py scripts/agg_ret_fix.py
+# $(BLDDIR)/vmlinux.btf: add_ksyms.py copies the kfunc prototypes from the
+# kernel's BTF, so a rebuilt kernel (a new pin, another pahole) must redo this
+# stage. Without the prerequisite a plain `make` after a kernel bump rebuilt
+# only the translations whose sources changed (2026-11-28).
+$(BLDDIR)/%-ksyms.bc: $(BLDDIR)/%-opt.bc $(RUSTBPF)/btf_tags.py scripts/arena_flat_undo.py scripts/agg_ret_fix.py $(BLDDIR)/vmlinux.btf
 	$(LLVM_DIS) $< -o $@.ll
 	KSYM_BTF_FILES="$(KSYM_BTF_FILES)" BPFTOOL="$(BPFTOOL_BIN)" \
 		python3 $(RUSTBPF)/add_ksyms.py $@.ll $@.ll

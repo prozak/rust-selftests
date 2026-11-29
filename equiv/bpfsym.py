@@ -2188,6 +2188,10 @@ class Executor:
                     # r11: the stack-argument area of LLVM 23's >5-argument
                     # calls (caller stores at r11-8k, callee loads at
                     # r11+8k); not a register this executor models yet.
+                    if 12 in (dst, src):
+                        # r12: the arena stack pointer (raw insns in the
+                        # kernel's arena_stack tests; compilers don't emit it)
+                        raise Bail(f"arena-stack register r12 in {what}")
                     raise Bail(f"stack-argument register r11 in {what}")
 
                 if op == 0x18:  # ld_imm64

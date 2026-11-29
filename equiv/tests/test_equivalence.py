@@ -335,6 +335,13 @@ def test_reserved_src_reg_of_exit_and_jcond_bails():
         verdict(p, p)
 
 
+def test_arena_stack_register_bails_by_its_name():
+    p = asm.prog(asm.raw(0x07, dst=12, imm=16),    # r12 += 16
+                 asm.mov64_imm(R0, 0), asm.exit_())
+    with pytest.raises(Bail, match="register r12"):
+        verdict(p, p)
+
+
 # ------------------------------------------- generic (prototype-driven) helpers
 
 # check.helper_sigs()'s shape: id -> (name, [(is_ptr, pointee size,

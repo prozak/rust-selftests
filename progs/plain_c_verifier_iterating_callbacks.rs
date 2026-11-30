@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #![no_std]
 #![no_main]
+#![allow(function_casts_as_integer)]
 
 // Translation of tools/testing/selftests/bpf/progs/plain_c_verifier_iterating_callbacks.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the

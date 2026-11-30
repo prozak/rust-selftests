@@ -1680,7 +1680,9 @@ class Generator:
         # a hand file's `#[path = "../common/arena.rs"] mod` is inline asm too
         shared = "".join(open(os.path.join(REPO, "progs", "common", m)).read()
                          for m in re.findall(r'#\[path = "\.\./common/(\w+\.rs)"\]', hand_text))
-        if any(f.naked for f in self.funcs) or "asm!" in hand_text or "asm!" in shared:
+        # a `__hidden` global is a `global_asm!(".hidden x")`
+        if any(f.naked for f in self.funcs) or "asm!" in hand_text or "asm!" in shared \
+                or any("global_asm!" in g for g in globs):
             out += ["#![feature(asm_experimental_arch)]", "#![allow(named_asm_labels)]"]
         if any("as usize" in b for f in self.funcs for _o, b in f.operands) \
                 or any(s[0] == "ref" for f in self.funcs if f.root for s in f.root) \
@@ -1746,7 +1748,7 @@ class Generator:
                     "// BTF_C_VOID: c_void", ""]
         # the Makefile reads marker lines from progs/<name>.rs only: carry
         # the hand file's over
-        markers = re.findall(r"^// (?:(?:BTF_TYPE_ID|BTF_KSYM|BTF_WEAK_KFUNC|BTF_C_CHAR|RUSTC_OPT_LEVEL|BPF_NAKED): .*"
+        markers = re.findall(r"^// (?:(?:BTF_TYPE_ID|BTF_KSYM|BTF_WEAK_KFUNC|BTF_C_CHAR|RUSTC_OPT_LEVEL|BPF_NAKED|C_LAYOUT): .*"
                              r"|translint: allow\(.*\))$", hand_text, re.M)
         markers = list(dict.fromkeys(markers))
         if markers:

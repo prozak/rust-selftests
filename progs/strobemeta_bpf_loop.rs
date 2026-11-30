@@ -261,15 +261,14 @@ fn read_str_var(
     let loc_base = unsafe { core::ptr::addr_of!((*cfg).str_locs) as *const StrobeValueLoc };
     let loc = unsafe { &*loc_base.add(idx) };
     let location = calc_location(loc, tls_base);
-    if location.is_null() {
-        return 0;
-    }
-
-    bpf_probe_read_user(
+    if bpf_probe_read_user(
         value as *mut c_void,
         core::mem::size_of::<StrobeValueGeneric>() as u32,
         location as *const c_void,
-    );
+    ) != 0
+    {
+        return off;
+    }
 
     let payload_base = unsafe { core::ptr::addr_of_mut!((*data).payload) as *mut u8 };
     let ptr = unsafe { (*value).u.ptr };
@@ -280,7 +279,7 @@ fn read_str_var(
     ) as u64;
 
     if len > STROBE_MAX_STR_LEN as u64 {
-        return 0;
+        return off;
     }
 
     unsafe { *str_lens_base.add(idx) = len as u16 };
@@ -306,15 +305,14 @@ fn read_map_var(
     let loc_base = unsafe { core::ptr::addr_of!((*cfg).map_locs) as *const StrobeValueLoc };
     let loc = unsafe { &*loc_base.add(idx) };
     let location = calc_location(loc, tls_base);
-    if location.is_null() {
-        return off;
-    }
-
-    bpf_probe_read_user(
+    if bpf_probe_read_user(
         value as *mut c_void,
         core::mem::size_of::<StrobeValueGeneric>() as u32,
         location as *const c_void,
-    );
+    ) != 0
+    {
+        return off;
+    }
 
     let mut map = StrobeMapRaw {
         id: 0,
@@ -441,7 +439,16 @@ struct ReadVarCtx {
     ty: u32,
 }
 
-extern "C" fn read_var_callback(index: u64, ctx: *mut ReadVarCtx) -> i64 {
+// The C callback is `int (__u64 index, struct read_var_ctx *)`; bpf_loop()'s
+// binding takes the kernel's `long (u64, void *)`.
+#[inline(always)]
+fn loop_cb(
+    f: extern "C" fn(u64, *mut ReadVarCtx) -> i32,
+) -> extern "C" fn(u64, *mut ReadVarCtx) -> i64 {
+    unsafe { core::mem::transmute(f) }
+}
+
+extern "C" fn read_var_callback(index: u64, ctx: *mut ReadVarCtx) -> i32 {
     let idx = index as usize;
 
     unsafe {
@@ -450,49 +457,53 @@ extern "C" fn read_var_callback(index: u64, ctx: *mut ReadVarCtx) -> i64 {
         (*ctx).payload_off ^= idx;
     }
 
-    let ty = unsafe { (*ctx).ty };
-
-    if ty == READ_INT_VAR {
-        if idx >= STROBE_MAX_INTS {
-            return 1;
+    // A `switch` without a default in the C: any other type does nothing.
+    match unsafe { (*ctx).ty } {
+        READ_INT_VAR => {
+            if idx >= STROBE_MAX_INTS {
+                return 1;
+            }
+            unsafe {
+                read_int_var((*ctx).cfg, idx, (*ctx).tls_base, (*ctx).value, (*ctx).data);
+            }
         }
-        unsafe {
-            read_int_var((*ctx).cfg, idx, (*ctx).tls_base, (*ctx).value, (*ctx).data);
+        READ_MAP_VAR => {
+            if idx >= STROBE_MAX_MAPS {
+                return 1;
+            }
+            if unsafe { (*ctx).payload_off } > STROBE_MAX_PAYLOAD - READ_MAP_VAR_PAYLOAD_CAP {
+                return 1;
+            }
+            unsafe {
+                (*ctx).payload_off = read_map_var(
+                    (*ctx).cfg,
+                    idx,
+                    (*ctx).tls_base,
+                    (*ctx).value,
+                    (*ctx).data,
+                    (*ctx).payload_off,
+                );
+            }
         }
-    } else if ty == READ_MAP_VAR {
-        if idx >= STROBE_MAX_MAPS {
-            return 1;
+        READ_STR_VAR => {
+            if idx >= STROBE_MAX_STRS {
+                return 1;
+            }
+            if unsafe { (*ctx).payload_off } > STROBE_MAX_PAYLOAD - STROBE_MAX_STR_LEN {
+                return 1;
+            }
+            unsafe {
+                (*ctx).payload_off = read_str_var(
+                    (*ctx).cfg,
+                    idx,
+                    (*ctx).tls_base,
+                    (*ctx).value,
+                    (*ctx).data,
+                    (*ctx).payload_off,
+                );
+            }
         }
-        if unsafe { (*ctx).payload_off } > STROBE_MAX_PAYLOAD - READ_MAP_VAR_PAYLOAD_CAP {
-            return 1;
-        }
-        unsafe {
-            (*ctx).payload_off = read_map_var(
-                (*ctx).cfg,
-                idx,
-                (*ctx).tls_base,
-                (*ctx).value,
-                (*ctx).data,
-                (*ctx).payload_off,
-            );
-        }
-    } else {
-        if idx >= STROBE_MAX_STRS {
-            return 1;
-        }
-        if unsafe { (*ctx).payload_off } > STROBE_MAX_PAYLOAD - STROBE_MAX_STR_LEN {
-            return 1;
-        }
-        unsafe {
-            (*ctx).payload_off = read_str_var(
-                (*ctx).cfg,
-                idx,
-                (*ctx).tls_base,
-                (*ctx).value,
-                (*ctx).data,
-                (*ctx).payload_off,
-            );
-        }
+        _ => {}
     }
 
     0
@@ -530,20 +541,20 @@ fn read_strobe_meta(task: *mut c_void, data: *mut StrobemetaPayload) -> *mut u8 
         ty: READ_INT_VAR,
     };
 
-    let err = bpf_loop(STROBE_MAX_INTS as u32, read_var_callback, &mut ctx, 0);
-    if err != STROBE_MAX_INTS as i64 {
+    let err = bpf_loop(STROBE_MAX_INTS as u32, loop_cb(read_var_callback), &mut ctx, 0) as i32;
+    if err != STROBE_MAX_INTS as i32 {
         return core::ptr::null_mut();
     }
 
     ctx.ty = READ_STR_VAR;
-    let err = bpf_loop(STROBE_MAX_STRS as u32, read_var_callback, &mut ctx, 0);
-    if err != STROBE_MAX_STRS as i64 {
+    let err = bpf_loop(STROBE_MAX_STRS as u32, loop_cb(read_var_callback), &mut ctx, 0) as i32;
+    if err != STROBE_MAX_STRS as i32 {
         return core::ptr::null_mut();
     }
 
     ctx.ty = READ_MAP_VAR;
-    let err = bpf_loop(STROBE_MAX_MAPS as u32, read_var_callback, &mut ctx, 0);
-    if err != STROBE_MAX_MAPS as i64 {
+    let err = bpf_loop(STROBE_MAX_MAPS as u32, loop_cb(read_var_callback), &mut ctx, 0) as i32;
+    if err != STROBE_MAX_MAPS as i32 {
         return core::ptr::null_mut();
     }
 

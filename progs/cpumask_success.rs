@@ -721,6 +721,9 @@ extern "C" fn test_copy_any_anyand(_ctx: *const u64) -> i32 {
 #[link_section = "tp_btf/task_newtask"]
 #[no_mangle]
 extern "C" fn test_insert_leave(_ctx: *const u64) -> i32 {
+    if !is_test_task() {
+        return 0;
+    }
     let mask = create_cpumask();
     if mask.is_null() {
         return 0;
@@ -736,6 +739,9 @@ extern "C" fn test_insert_leave(_ctx: *const u64) -> i32 {
 #[link_section = "tp_btf/task_newtask"]
 #[no_mangle]
 extern "C" fn test_insert_remove_release(_ctx: *const u64) -> i32 {
+    if !is_test_task() {
+        return 0;
+    }
     let mut mask = create_cpumask();
     if mask.is_null() {
         return 0;

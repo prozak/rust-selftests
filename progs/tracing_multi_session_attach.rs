@@ -26,7 +26,7 @@ use bpf_rs_core::bpf_object;
 // BTF_EXTERN: tracing_multi_arg_check
 extern "C" {
     fn tracing_multi_arg_check(ctx: *mut u64, test_result: *mut u64, is_return: bool) -> i32;
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
     fn bpf_session_cookie(ctx: *mut c_void) -> *mut u64;
 }
 core::arch::global_asm!(".hidden tracing_multi_arg_check");
@@ -40,7 +40,7 @@ static mut test_result_fexit: u64 = 0;
 unsafe fn session(ctx: *mut u64) -> i32 {
     let cookie = bpf_session_cookie(ctx as *mut c_void);
 
-    if bpf_session_is_return(ctx as *mut c_void) {
+    if bpf_session_is_return(ctx as *mut c_void) & 1 != 0 {
         if tracing_multi_arg_check(ctx, addr_of_mut!(test_result_fexit), true) != 0 {
             return 0;
         }

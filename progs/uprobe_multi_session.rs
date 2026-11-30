@@ -10,7 +10,7 @@ use bpf_rs_core::helpers::{bpf_copy_from_user, bpf_get_current_pid_tgid, bpf_get
 use core::ffi::c_void;
 
 extern "C" {
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
 }
 
 #[no_mangle]
@@ -84,7 +84,7 @@ unsafe fn verify_sleepable_user_copy() -> bool {
 #[no_mangle]
 extern "C" fn uprobe(ctx: *mut c_void) -> i32 {
     unsafe {
-        let is_return = bpf_session_is_return(ctx);
+        let is_return = bpf_session_is_return(ctx) != 0;
         uprobe_multi_check(ctx, is_return)
     }
 }
@@ -96,7 +96,7 @@ extern "C" fn uprobe_sleepable(ctx: *mut c_void) -> i32 {
         if verify_sleepable_user_copy() {
             uprobe_multi_sleep_result += 1;
         }
-        let is_return = bpf_session_is_return(ctx);
+        let is_return = bpf_session_is_return(ctx) != 0;
         uprobe_multi_check(ctx, is_return)
     }
 }

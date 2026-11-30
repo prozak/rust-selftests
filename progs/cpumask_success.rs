@@ -10,8 +10,6 @@
 // BTF_KIND_TYPE_TAG from the btf_type_tags! declaration at the bottom, which
 // scripts/btf_type_tags.py applies to the built object.
 //
-// One thing still differs from the C, noted where it occurs:
-// bpf_cpumask_equal/bpf_cpumask_intersects are not called directly.
 // CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS is the C's weak `__kconfig` bool
 // (`// BTF_KCONFIG:` below, scripts/ksym_vars.py mirrors the C object's
 // declaration); clang tests it as `w != 0`, so the Rust compares `!= 0`.
@@ -44,17 +42,19 @@ extern "C" {
     fn bpf_cpumask_first_and(src1: *const cpumask, src2: *const cpumask) -> u32;
     fn bpf_cpumask_set_cpu(cpu: u32, cpumask: *mut bpf_cpumask);
     fn bpf_cpumask_clear_cpu(cpu: u32, cpumask: *mut bpf_cpumask);
-    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> bool;
-    fn bpf_cpumask_test_and_set_cpu(cpu: u32, cpumask: *mut bpf_cpumask) -> bool;
-    fn bpf_cpumask_test_and_clear_cpu(cpu: u32, cpumask: *mut bpf_cpumask) -> bool;
+    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> u8;
+    fn bpf_cpumask_test_and_set_cpu(cpu: u32, cpumask: *mut bpf_cpumask) -> u8;
+    fn bpf_cpumask_test_and_clear_cpu(cpu: u32, cpumask: *mut bpf_cpumask) -> u8;
     fn bpf_cpumask_setall(cpumask: *mut bpf_cpumask);
     fn bpf_cpumask_clear(cpumask: *mut bpf_cpumask);
-    fn bpf_cpumask_and(dst: *mut bpf_cpumask, src1: *const cpumask, src2: *const cpumask) -> bool;
+    fn bpf_cpumask_and(dst: *mut bpf_cpumask, src1: *const cpumask, src2: *const cpumask) -> u8;
     fn bpf_cpumask_or(dst: *mut bpf_cpumask, src1: *const cpumask, src2: *const cpumask);
     fn bpf_cpumask_xor(dst: *mut bpf_cpumask, src1: *const cpumask, src2: *const cpumask);
-    fn bpf_cpumask_subset(src1: *const cpumask, src2: *const cpumask) -> bool;
-    fn bpf_cpumask_empty(cpumask: *const cpumask) -> bool;
-    fn bpf_cpumask_full(cpumask: *const cpumask) -> bool;
+    fn bpf_cpumask_equal(src1: *const cpumask, src2: *const cpumask) -> u8;
+    fn bpf_cpumask_intersects(src1: *const cpumask, src2: *const cpumask) -> u8;
+    fn bpf_cpumask_subset(src1: *const cpumask, src2: *const cpumask) -> u8;
+    fn bpf_cpumask_empty(cpumask: *const cpumask) -> u8;
+    fn bpf_cpumask_full(cpumask: *const cpumask) -> u8;
     fn bpf_cpumask_copy(dst: *mut bpf_cpumask, src: *const cpumask);
     fn bpf_cpumask_any_distribute(src: *const cpumask) -> u32;
     fn bpf_cpumask_any_and_distribute(src1: *const cpumask, src2: *const cpumask) -> u32;
@@ -198,21 +198,6 @@ fn cast(m: *mut bpf_cpumask) -> *const cpumask {
     m as *const cpumask
 }
 
-/// The C calls bpf_cpumask_equal() and bpf_cpumask_intersects(). Both return
-/// `bool` and, on x86-64, leave the upper bits of the return register
-/// undefined. clang masks the result (`w0 &= 1`); rustc marks a `bool`
-/// return `zeroext`, so llc tests the whole register and both calls read as
-/// true. Until the pipeline masks kfunc returns, the two are expressed with
-/// kfuncs whose results are not affected.
-fn cpumask_equal(a: *mut bpf_cpumask, b: *mut bpf_cpumask) -> bool {
-    unsafe { bpf_cpumask_subset(cast(a), cast(b)) && bpf_cpumask_subset(cast(b), cast(a)) }
-}
-
-fn cpumask_intersects(a: *mut bpf_cpumask, b: *mut bpf_cpumask) -> bool {
-    let nc = unsafe { nr_cpus } as u32;
-    (unsafe { bpf_cpumask_first_and(cast(a), cast(b)) }) < nc
-}
-
 fn is_test_task() -> bool {
     let cur_pid = (bpf_get_current_pid_tgid() >> 32) as i32;
     unsafe { pid == cur_pid }
@@ -226,7 +211,7 @@ fn create_cpumask() -> *mut bpf_cpumask {
         }
         return core::ptr::null_mut();
     }
-    if !unsafe { bpf_cpumask_empty(cast(mask)) } {
+    if unsafe { bpf_cpumask_empty(cast(mask)) } & 1 == 0 {
         unsafe {
             err = 2;
             bpf_cpumask_release(mask);
@@ -404,7 +389,7 @@ extern "C" fn test_set_clear_cpu(_ctx: *const u64) -> i32 {
     unsafe {
         bpf_cpumask_set_cpu(0, mask);
     }
-    if !unsafe { bpf_cpumask_test_cpu(0, cast(mask)) } {
+    if unsafe { bpf_cpumask_test_cpu(0, cast(mask)) } & 1 == 0 {
         unsafe {
             err = 3;
         }
@@ -412,7 +397,7 @@ extern "C" fn test_set_clear_cpu(_ctx: *const u64) -> i32 {
         unsafe {
             bpf_cpumask_clear_cpu(0, mask);
         }
-        if unsafe { bpf_cpumask_test_cpu(0, cast(mask)) } {
+        if unsafe { bpf_cpumask_test_cpu(0, cast(mask)) } & 1 != 0 {
             unsafe {
                 err = 4;
             }
@@ -437,7 +422,7 @@ extern "C" fn test_setall_clear_cpu(_ctx: *const u64) -> i32 {
     unsafe {
         bpf_cpumask_setall(mask);
     }
-    if !unsafe { bpf_cpumask_full(cast(mask)) } {
+    if unsafe { bpf_cpumask_full(cast(mask)) } & 1 == 0 {
         unsafe {
             err = 3;
         }
@@ -445,7 +430,7 @@ extern "C" fn test_setall_clear_cpu(_ctx: *const u64) -> i32 {
         unsafe {
             bpf_cpumask_clear(mask);
         }
-        if !unsafe { bpf_cpumask_empty(cast(mask)) } {
+        if unsafe { bpf_cpumask_empty(cast(mask)) } & 1 == 0 {
             unsafe {
                 err = 4;
             }
@@ -552,15 +537,15 @@ extern "C" fn test_test_and_set_clear(_ctx: *const u64) -> i32 {
     if mask.is_null() {
         return 0;
     }
-    if unsafe { bpf_cpumask_test_and_set_cpu(0, mask) } {
+    if unsafe { bpf_cpumask_test_and_set_cpu(0, mask) } & 1 != 0 {
         unsafe {
             err = 3;
         }
-    } else if !unsafe { bpf_cpumask_test_and_set_cpu(0, mask) } {
+    } else if unsafe { bpf_cpumask_test_and_set_cpu(0, mask) } & 1 == 0 {
         unsafe {
             err = 4;
         }
-    } else if !unsafe { bpf_cpumask_test_and_clear_cpu(0, mask) } {
+    } else if unsafe { bpf_cpumask_test_and_clear_cpu(0, mask) } & 1 == 0 {
         unsafe {
             err = 5;
         }
@@ -585,11 +570,11 @@ extern "C" fn test_and_or_xor(_ctx: *const u64) -> i32 {
         bpf_cpumask_set_cpu(0, mask1);
         bpf_cpumask_set_cpu(1, mask2);
     }
-    if unsafe { bpf_cpumask_and(dst1, cast(mask1), cast(mask2)) } {
+    if unsafe { bpf_cpumask_and(dst1, cast(mask1), cast(mask2)) } & 1 != 0 {
         unsafe {
             err = 6;
         }
-    } else if !unsafe { bpf_cpumask_empty(cast(dst1)) } {
+    } else if unsafe { bpf_cpumask_empty(cast(dst1)) } & 1 == 0 {
         unsafe {
             err = 7;
         }
@@ -597,11 +582,11 @@ extern "C" fn test_and_or_xor(_ctx: *const u64) -> i32 {
         unsafe {
             bpf_cpumask_or(dst1, cast(mask1), cast(mask2));
         }
-        if !unsafe { bpf_cpumask_test_cpu(0, cast(dst1)) } {
+        if unsafe { bpf_cpumask_test_cpu(0, cast(dst1)) } & 1 == 0 {
             unsafe {
                 err = 8;
             }
-        } else if !unsafe { bpf_cpumask_test_cpu(1, cast(dst1)) } {
+        } else if unsafe { bpf_cpumask_test_cpu(1, cast(dst1)) } & 1 == 0 {
             unsafe {
                 err = 9;
             }
@@ -609,7 +594,7 @@ extern "C" fn test_and_or_xor(_ctx: *const u64) -> i32 {
             unsafe {
                 bpf_cpumask_xor(dst2, cast(mask1), cast(mask2));
             }
-            if !cpumask_equal(dst1, dst2) {
+            if unsafe { bpf_cpumask_equal(cast(dst1), cast(dst2)) } & 1 == 0 {
                 unsafe {
                     err = 10;
                 }
@@ -639,7 +624,7 @@ extern "C" fn test_intersects_subset(_ctx: *const u64) -> i32 {
         bpf_cpumask_set_cpu(0, mask1);
         bpf_cpumask_set_cpu(1, mask2);
     }
-    if cpumask_intersects(mask1, mask2) {
+    if unsafe { bpf_cpumask_intersects(cast(mask1), cast(mask2)) } & 1 != 0 {
         unsafe {
             err = 6;
         }
@@ -647,15 +632,15 @@ extern "C" fn test_intersects_subset(_ctx: *const u64) -> i32 {
         unsafe {
             bpf_cpumask_or(dst1, cast(mask1), cast(mask2));
         }
-        if !unsafe { bpf_cpumask_subset(cast(mask1), cast(dst1)) } {
+        if unsafe { bpf_cpumask_subset(cast(mask1), cast(dst1)) } & 1 == 0 {
             unsafe {
                 err = 7;
             }
-        } else if !unsafe { bpf_cpumask_subset(cast(mask2), cast(dst1)) } {
+        } else if unsafe { bpf_cpumask_subset(cast(mask2), cast(dst1)) } & 1 == 0 {
             unsafe {
                 err = 8;
             }
-        } else if unsafe { bpf_cpumask_subset(cast(dst1), cast(mask1)) } {
+        } else if unsafe { bpf_cpumask_subset(cast(dst1), cast(mask1)) } & 1 != 0 {
             unsafe {
                 err = 9;
             }
@@ -702,7 +687,7 @@ extern "C" fn test_copy_any_anyand(_ctx: *const u64) -> i32 {
             unsafe {
                 bpf_cpumask_copy(dst2, cast(dst1));
             }
-            if !cpumask_equal(dst1, dst2) {
+            if unsafe { bpf_cpumask_equal(cast(dst1), cast(dst2)) } & 1 == 0 {
                 unsafe {
                     err = 8;
                 }
@@ -958,7 +943,7 @@ extern "C" fn test_cpumask_weight(_ctx: *const u64) -> i32 {
             unsafe {
                 bpf_cpumask_set_cpu(1, local);
             }
-            if unsafe { bpf_cpumask_test_cpu(1, cast(local)) }
+            if unsafe { bpf_cpumask_test_cpu(1, cast(local)) } & 1 != 0
                 && unsafe { bpf_cpumask_weight(cast(local)) } != 2
             {
                 unsafe {
@@ -1124,7 +1109,7 @@ extern "C" fn test_populate(_ctx: *const u64) -> i32 {
                         break;
                     }
                     // Odd-numbered bits should be set, even ones unset.
-                    let bit = bpf_cpumask_test_cpu(i as u32, cast(mask));
+                    let bit = bpf_cpumask_test_cpu(i as u32, cast(mask)) & 1 != 0;
                     if bit == (i % 2 != 0) {
                         continue;
                     }

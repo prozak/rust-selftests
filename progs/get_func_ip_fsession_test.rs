@@ -12,7 +12,7 @@ use core::ffi::c_void;
 
 extern "C" {
     fn bpf_fentry_test1(a: i32) -> i32;
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
 }
 
 #[no_mangle]
@@ -27,7 +27,7 @@ extern "C" fn test1(ctx: *const u64) -> i32 {
     let target = bpf_fentry_test1 as usize as u64;
     let matched = (addr == target) as u64;
 
-    if unsafe { bpf_session_is_return(ctx as *mut c_void) } {
+    if unsafe { bpf_session_is_return(ctx as *mut c_void) } & 1 != 0 {
         unsafe { test1_exit_result = matched };
     } else {
         unsafe { test1_entry_result = matched };

@@ -47,8 +47,8 @@ extern "C" {
     fn bpf_cpumask_release(cpumask: *mut bpf_cpumask);
     fn bpf_cpumask_acquire(cpumask: *mut bpf_cpumask) -> *mut bpf_cpumask;
     fn bpf_cpumask_set_cpu(cpu: u32, cpumask: *mut bpf_cpumask);
-    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> bool;
-    fn bpf_cpumask_empty(cpumask: *const cpumask) -> bool;
+    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> u8;
+    fn bpf_cpumask_empty(cpumask: *const cpumask) -> u8;
     fn bpf_cpumask_populate(cpumask: *mut bpf_cpumask, src: *mut c_void, src_sz: usize) -> i32;
     fn bpf_rcu_read_lock();
     fn bpf_rcu_read_unlock();
@@ -119,7 +119,7 @@ fn create_cpumask() -> *mut bpf_cpumask {
         unsafe { err = 1 };
         return null_mut();
     }
-    if !unsafe { bpf_cpumask_empty(cast(mask)) } {
+    if unsafe { bpf_cpumask_empty(cast(mask)) } & 1 == 0 {
         unsafe {
             err = 2;
             bpf_cpumask_release(mask);

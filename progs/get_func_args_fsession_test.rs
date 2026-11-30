@@ -10,7 +10,7 @@ use bpf_rs_core::helpers::{bpf_get_func_arg, bpf_get_func_arg_cnt, bpf_get_func_
 use core::ffi::c_void;
 
 extern "C" {
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
 }
 
 #[no_mangle]
@@ -36,7 +36,7 @@ extern "C" fn test1(ctx: *const u64) -> i32 {
     let err = bpf_get_func_arg(ctx as *const c_void, 1, &mut z);
     result &= (err == EINVAL) as u64;
 
-    if unsafe { bpf_session_is_return(ctx as *mut c_void) } {
+    if unsafe { bpf_session_is_return(ctx as *mut c_void) } & 1 != 0 {
         let err = bpf_get_func_ret(ctx as *const c_void, &mut ret);
         result &= (err == 0 && ret == 2) as u64;
     } else {

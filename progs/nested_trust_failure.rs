@@ -32,7 +32,7 @@ struct sk_buff {
 }
 
 extern "C" {
-    fn bpf_cpumask_test_cpu(cpu: u32, mask: *const cpumask) -> bool;
+    fn bpf_cpumask_test_cpu(cpu: u32, mask: *const cpumask) -> u8;
 }
 
 bpf_map! {

@@ -31,7 +31,7 @@ struct cpumask;
 extern "C" {
     fn bpf_cpumask_create() -> *mut bpf_cpumask;
     fn bpf_cpumask_release(cpumask: *mut bpf_cpumask);
-    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> bool;
+    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> u8;
     fn bpf_cpumask_populate(cpumask: *mut bpf_cpumask, src: *mut c_void, src_sz: usize) -> i32;
 }
 
@@ -119,7 +119,7 @@ extern "C" fn test_populate(_ctx: *const u64) -> i32 {
             let mut i: i32 = 0;
             while i < nr_cpus {
                 /* Odd-numbered bits should be set, even ones unset. */
-                let bit = bpf_cpumask_test_cpu(i as u32, cast(mask));
+                let bit = bpf_cpumask_test_cpu(i as u32, cast(mask)) & 1 != 0;
                 if bit != (i % 2 != 0) {
                     err = 4;
                     break;

@@ -13,7 +13,7 @@ use bpf_rs_core::helpers::bpf_get_current_pid_tgid;
 use core::ffi::c_void;
 
 extern "C" {
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
     fn bpf_session_cookie(ctx: *mut c_void) -> *mut u64;
 }
 
@@ -45,7 +45,7 @@ fn check_cookie(ctx: *mut c_void, val: u64, result: *mut u64) -> i32 {
 
     let cookie = unsafe { bpf_session_cookie(ctx) };
 
-    if unsafe { bpf_session_is_return(ctx) } {
+    if unsafe { bpf_session_is_return(ctx) } & 1 != 0 {
         let v = unsafe { *cookie };
         unsafe { *result = if v == val { val } else { 0 } };
     } else {

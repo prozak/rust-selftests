@@ -40,7 +40,7 @@ extern "C" {
     fn bpf_cpumask_acquire(cpumask: *mut bpf_cpumask) -> *mut bpf_cpumask;
     fn bpf_cpumask_release(cpumask: *mut bpf_cpumask);
     fn bpf_cpumask_set_cpu(cpu: u32, cpumask: *mut bpf_cpumask);
-    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> bool;
+    fn bpf_cpumask_test_cpu(cpu: u32, cpumask: *const cpumask) -> u8;
 }
 
 #[inline(never)]

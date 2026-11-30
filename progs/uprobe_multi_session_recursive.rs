@@ -12,7 +12,7 @@ use core::ffi::c_void;
 
 extern "C" {
     fn bpf_session_cookie(ctx: *mut c_void) -> *mut u64;
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
 }
 
 #[no_mangle]
@@ -32,7 +32,7 @@ static mut test_uprobe_cookie_return: [u64; 3] = [0; 3];
 fn check_cookie(ctx: *mut c_void) -> i32 {
     let cookie = unsafe { bpf_session_cookie(ctx) };
 
-    if unsafe { bpf_session_is_return(ctx) } {
+    if unsafe { bpf_session_is_return(ctx) } & 1 != 0 {
         let idx = unsafe { idx_return };
         if idx as usize >= 3 {
             return 1;

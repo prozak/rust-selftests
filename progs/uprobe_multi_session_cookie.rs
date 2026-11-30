@@ -11,7 +11,7 @@ use core::ffi::c_void;
 
 extern "C" {
     fn bpf_session_cookie(ctx: *mut c_void) -> *mut u64;
-    fn bpf_session_is_return(ctx: *mut c_void) -> bool;
+    fn bpf_session_is_return(ctx: *mut c_void) -> u8;
 }
 
 #[no_mangle]
@@ -31,7 +31,7 @@ unsafe fn check_cookie(ctx: *mut c_void, val: u64, result: *mut u64) -> i32 {
 
     let cookie = bpf_session_cookie(ctx);
 
-    if bpf_session_is_return(ctx) {
+    if bpf_session_is_return(ctx) & 1 != 0 {
         *result = if *cookie == val { val } else { 0 };
     } else {
         *cookie = val;

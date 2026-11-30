@@ -120,7 +120,7 @@ extern "C" {
     ) -> *mut c_void;
     fn bpf_dynptr_adjust(ptr: *mut bpf_dynptr, start: u64, end: u64) -> i32;
     fn bpf_dynptr_size(ptr: *const bpf_dynptr) -> u64;
-    fn bpf_dynptr_is_rdonly(ptr: *const bpf_dynptr) -> bool;
+    fn bpf_dynptr_is_rdonly(ptr: *const bpf_dynptr) -> u8;
 
     fn bpf_stream_vprintk(stream_id: i32, fmt: *const u8, args: *const c_void, len: u32) -> i32;
 }
@@ -690,7 +690,7 @@ extern "C" fn clone_meta_dynptr_rw_before_data_dynptr_write(ctx: *const __sk_buf
     unsafe {
         bpf_dynptr_from_skb_meta(ctx, 0, &mut meta);
     }
-    if unsafe { bpf_dynptr_is_rdonly(&meta) } {
+    if unsafe { bpf_dynptr_is_rdonly(&meta) } & 1 != 0 {
         return TC_ACT_SHOT;
     }
 
@@ -747,7 +747,7 @@ extern "C" fn clone_meta_dynptr_rw_before_meta_dynptr_write(ctx: *const __sk_buf
     unsafe {
         bpf_dynptr_from_skb_meta(ctx, 0, &mut meta);
     }
-    if unsafe { bpf_dynptr_is_rdonly(&meta) } {
+    if unsafe { bpf_dynptr_is_rdonly(&meta) } & 1 != 0 {
         return TC_ACT_SHOT;
     }
 

@@ -21,6 +21,9 @@
 // a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
 // BTF_C_VOID: c_void
 
+// (from the hand file)
+// BTF_TYPE_ID: tid_wakeup_source struct wakeup_source
+
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
 

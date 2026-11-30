@@ -5,22 +5,25 @@
 //
 // The body is the twin's (progs/test_wakeup_source.rs) with the plain C's
 // loop: `for (i = 0; i < MAX_LOOP_ITER; i++)` in place of bpf_for(), so no
-// bpf_iter_num. Everything else is as the twin has it, which is not what the
-// C does field by field: the C casts `pos - offsetof(entry)` with
-// bpf_core_cast() (bpf_rdonly_cast) and loads `ws->field` directly, with
-// BPF_CORE_READ_BITFIELD for `active`/`autosleep_enabled`; the twin (and this
-// file) never makes `ws` a BTF pointer: a `#[btf] struct wakeup_source` gives
-// the CO-RE-relocated byte offsets and every field is read with
-// bpf_probe_read_kernel, the two bitfields from the byte after `dev` (see the
-// twin's file comment for the reasons, #42 for the bitfield relocations).
-// The generated file's `bpf_rdonly_cast` declaration is therefore unused.
+// bpf_iter_num. As the C: the list walk reads `pos->next` with
+// bpf_probe_read_kernel at the CO-RE offset of list_head::next, bpf_core_cast()
+// is one bpf_rdonly_cast() with the kernel type id of `struct wakeup_source`,
+// and every `ws->field` after it is a direct load through the `#[btf]` view.
+// The one difference is the two bitfields: the C reads `active` and
+// `autosleep_enabled` with BPF_CORE_READ_BITFIELD, this file loads the byte
+// that holds both, right after `dev` (see the twin's file comment for the
+// reasons, #42 for the bitfield relocations).
+// BTF_TYPE_ID: tid_wakeup_source struct wakeup_source
 
 use bpf_rs_core::helpers::{
     bpf_ktime_get_ns, bpf_probe_read_kernel, bpf_probe_read_kernel_str, bpf_ringbuf_reserve,
     bpf_ringbuf_submit,
 };
-use btf::{BtfType, Field};
 use btf_macros::btf;
+
+extern "C" {
+    fn tid_wakeup_source() -> u64;
+}
 
 const MAX_LOOP_ITER: i32 = 1000;
 const WAKEUP_NAME_LEN: usize = 128;
@@ -40,40 +43,21 @@ struct WakeupEventT {
     name: [u8; WAKEUP_NAME_LEN],
 }
 
-// Opaque stand-in for `struct list_head entry`: only its address (i.e. its
-// CO-RE byte offset within `wakeup_source`) is needed, never its contents.
-// Same manual-BtfType shortcut as test_d_path's `path_opaque`.
-#[repr(C)]
-struct list_head_opaque {
-    _priv: [u8; 0],
+// `entry` has to be a STRUCT in the local BTF for its byte_off relocation to
+// match the kernel's `struct list_head entry` (mptcp_subflow.rs), and the
+// list walk reads `next` at its CO-RE offset.
+#[btf]
+struct list_head {
+    next: *mut list_head,
 }
 
-impl BtfType for list_head_opaque {
-    type Carrier = Self;
-    type View<'a, Root, Path, Mode>
-        = Field<'a, Root, Self, Path, Mode>
-    where
-        Self: 'a,
-        Root: BtfType + 'a;
-
-    #[inline(always)]
-    fn __btf_view<'a, Root, Path, Mode>(
-        field: Field<'a, Root, Self, Path, Mode>,
-    ) -> Self::View<'a, Root, Path, Mode>
-    where
-        Self: 'a,
-        Root: BtfType + 'a,
-    {
-        field
-    }
-}
-
-// Minimal local BTF view of `struct wakeup_source` (kernel/power/wakeup.c):
-// only the fields this program reads. CO-RE field-byte-offset relocation
-// matches these by name against the target kernel's real struct.
+// Minimal local BTF view of `struct wakeup_source` (include/linux/pm_wakeup.h):
+// only the fields this program reads, and `dev` as the anchor of the two
+// bitfields. CO-RE field-byte-offset relocation matches these by name
+// against the target kernel's real struct.
 #[btf]
 struct wakeup_source {
-    entry: list_head_opaque,
+    entry: list_head,
     name: *const u8,
     dev: *const u8,
     total_time: i64,
@@ -85,20 +69,6 @@ struct wakeup_source {
     active_count: u64,
     expire_count: u64,
     wakeup_count: u64,
-}
-
-#[inline(always)]
-fn read_i64(addr: usize) -> i64 {
-    let mut v: i64 = 0;
-    bpf_probe_read_kernel(&mut v, 8, addr as *const c_void);
-    v
-}
-
-#[inline(always)]
-fn read_u64(addr: usize) -> u64 {
-    let mut v: u64 = 0;
-    bpf_probe_read_kernel(&mut v, 8, addr as *const c_void);
-    v
 }
 
 // HAND: iterate_wakeupsources -- translate the C below (see the file comment)
@@ -172,7 +142,7 @@ fn read_u64(addr: usize) -> u64 {
 #[link_section = "syscall"]
 #[no_mangle]
 extern "C" fn iterate_wakeupsources(_ctx: *mut c_void) -> i32 {
-    let head = unsafe { bpf_wakeup_sources_get_head() } as usize;
+    let head = unsafe { bpf_wakeup_sources_get_head() } as *const list_head;
     let mut pos = head;
 
     let lock = unsafe { bpf_wakeup_sources_read_lock() };
@@ -183,24 +153,14 @@ extern "C" fn iterate_wakeupsources(_ctx: *mut c_void) -> i32 {
     // C: for (i = 0; i < MAX_LOOP_ITER; i++)
     let mut i: i32 = 0;
     while i < MAX_LOOP_ITER {
-        let mut next: usize = 0;
-        let ret = bpf_probe_read_kernel(&mut next, 8, pos as *const c_void);
-        if ret != 0 || next == 0 || next == head {
+        // bpf_core_read(&pos, sizeof(pos), &pos->next)
+        let next = unsafe { &*pos }.next().as_ptr();
+        if bpf_probe_read_kernel(&mut pos, 8, next as *const c_void) != 0
+            || pos.is_null()
+            || pos == head
+        {
             break;
         }
-        pos = next;
-
-        // ws = pos - offsetof(wakeup_source, entry); isolate the pure
-        // relocated offset by using `pos` itself as the CO-RE base (its
-        // relocated `entry` address minus `pos` leaves only the offset),
-        // matching `bpf_core_field_offset`'s null-pointer trick without a
-        // null reference. `wakeup_source` is a macro-generated ZST, so
-        // reinterpreting any non-null address as `&wakeup_source` never
-        // touches memory by itself.
-        let ws_ref: &wakeup_source = unsafe { &*(pos as *const wakeup_source) };
-        let entry_offset = ws_ref.entry().as_ptr() as usize - pos;
-        let ws_addr = pos - entry_offset;
-        let ws_ref: &wakeup_source = unsafe { &*(ws_addr as *const wakeup_source) };
 
         let e = bpf_ringbuf_reserve(
             &rb,
@@ -211,23 +171,34 @@ extern "C" fn iterate_wakeupsources(_ctx: *mut c_void) -> i32 {
             break;
         }
 
-        let dev_addr = ws_ref.dev().as_ptr() as usize;
-        // `active`/`autosleep_enabled` immediately follow `dev` (a pointer
-        // field) with no padding on this ABI — see module doc comment.
-        let mut bitfield_byte: u8 = 0;
-        bpf_probe_read_kernel(&mut bitfield_byte, 1, (dev_addr + 8) as *const c_void);
+        // bpf_core_cast(pos - bpf_core_field_offset(struct wakeup_source,
+        // entry), struct wakeup_source): the offset is the CO-RE address of
+        // `entry` in a view based at `pos`, less `pos` (the view is a
+        // zero-sized type, so nothing is read through it).
+        let view = unsafe { &*(pos as *const wakeup_source) };
+        let entry_offset = view.entry().field.as_ptr() as usize - pos as usize;
+        let ws = unsafe {
+            &*(bpf_rdonly_cast(
+                (pos as *const u8).wrapping_sub(entry_offset) as *mut c_void,
+                tid_wakeup_source() as u32,
+            ) as *const wakeup_source)
+        };
+
+        let mut active_time: i64 = 0;
+        // C: BPF_CORE_READ_BITFIELD(ws, active) and (ws, autosleep_enabled).
+        // No bitfield relocations here, so one direct load of the byte that
+        // holds both, right after `dev` (see the twin's file comment).
+        let bitfield_byte = unsafe { *(ws.dev().as_ptr() as *const u8).add(8) };
         let active = bitfield_byte & 0x1 != 0;
         let autosleep_enable = bitfield_byte & 0x2 != 0;
-
-        let last_time = read_i64(ws_ref.last_time().as_ptr() as usize);
-        let mut max_time = read_i64(ws_ref.max_time().as_ptr() as usize);
-        let mut prevent_sleep_time = read_i64(ws_ref.prevent_sleep_time().as_ptr() as usize);
-        let mut total_time = read_i64(ws_ref.total_time().as_ptr() as usize);
-        let mut active_time: i64 = 0;
+        let last_time = unsafe { *ws.last_time().as_ptr() };
+        let mut max_time = unsafe { *ws.max_time().as_ptr() };
+        let mut prevent_sleep_time = unsafe { *ws.prevent_sleep_time().as_ptr() };
+        let mut total_time = unsafe { *ws.total_time().as_ptr() };
 
         if active {
             let curr_time = bpf_ktime_get_ns() as i64;
-            let prevent_time = read_i64(ws_ref.start_prevent_time().as_ptr() as usize);
+            let prevent_time = unsafe { *ws.start_prevent_time().as_ptr() };
 
             if curr_time > last_time {
                 active_time = curr_time - last_time;
@@ -243,23 +214,20 @@ extern "C" fn iterate_wakeupsources(_ctx: *mut c_void) -> i32 {
         }
 
         unsafe {
-            (*e).active_count = read_u64(ws_ref.active_count().as_ptr() as usize);
+            (*e).active_count = *ws.active_count().as_ptr();
             (*e).active_time_ns = active_time;
-            (*e).event_count = read_u64(ws_ref.event_count().as_ptr() as usize);
-            (*e).expire_count = read_u64(ws_ref.expire_count().as_ptr() as usize);
+            (*e).event_count = *ws.event_count().as_ptr();
+            (*e).expire_count = *ws.expire_count().as_ptr();
             (*e).last_time_ns = last_time;
             (*e).max_time_ns = max_time;
             (*e).prevent_sleep_time_ns = prevent_sleep_time;
             (*e).total_time_ns = total_time;
-            (*e).wakeup_count = read_u64(ws_ref.wakeup_count().as_ptr() as usize);
+            (*e).wakeup_count = *ws.wakeup_count().as_ptr();
 
-            let name_ptr = ws_ref.name().as_ptr() as usize;
-            let mut namep: usize = 0;
-            bpf_probe_read_kernel(&mut namep, 8, name_ptr as *const c_void);
             if bpf_probe_read_kernel_str(
                 (*e).name.as_mut_ptr() as *mut c_void,
                 WAKEUP_NAME_LEN as u32,
-                namep as *const c_void,
+                *ws.name().as_ptr() as *const c_void,
             ) < 0
             {
                 (*e).name[0] = 0;

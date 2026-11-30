@@ -70,7 +70,7 @@ extern "C" {
         root: *mut bpf_rb_root,
         node: *mut bpf_rb_node,
         less: extern "C" fn(*mut bpf_rb_node, *const bpf_rb_node) -> bool,
-    ) -> bool;
+    ) -> i32;
 }
 
 extern "C" fn less2(a: *mut bpf_rb_node, b: *const bpf_rb_node) -> bool {

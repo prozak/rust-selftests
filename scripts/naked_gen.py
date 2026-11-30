@@ -1573,6 +1573,10 @@ class Generator:
             params = ", ".join(f"{ident(n) if n else f'a{i}'}: {self.param_type(p)}"
                                for i, (n, p) in enumerate(proto.extra))
             ret = "" if btf.strip(proto.size) == 0 else " -> " + self.param_type(proto.size)
+            if ret == " -> bool":
+                # clang tests the low bit of a `bool` kfunc result (`w0 &= 1`),
+                # rustc would trust the whole register (translint: bool-kfunc)
+                ret = " -> u8"
             out.append(f"    fn {name}({params}){ret};")
             self.extern_names.append((name, proto))
             self.count("kfuncs")

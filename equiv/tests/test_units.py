@@ -117,6 +117,18 @@ def test_lint_ignores_write_only_bool_global():
     assert "ERROR" not in out
 
 
+def test_lint_flags_a_kfunc_declared_to_return_bool():
+    """clang masks a bool kfunc result (`w0 &= 1`), rustc does not: the
+    declaration must be `-> u8`. A Rust function returning bool is fine."""
+    out = _lint('extern "C" {\n'
+                '    fn bpf_cpumask_empty(m: *const u8) -> bool;\n'
+                '    fn bpf_dynptr_is_null(p: *const u8) -> u8;\n'
+                '}\n'
+                'fn local(x: u32) -> bool { x != 0 }\n')
+    assert "bool-kfunc" in out and "bpf_cpumask_empty" in out
+    assert "bpf_dynptr_is_null" not in out and "local" not in out
+
+
 def test_lint_ignores_bool_mentioned_only_in_a_comment():
     """Comments must not count as uses (they did, and produced false
     positives on already-proved files)."""

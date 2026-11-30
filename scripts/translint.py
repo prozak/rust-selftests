@@ -57,6 +57,11 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  as `jne 0` at some sites and `jne 1` at others, even
                  within one file. Store u8 and mirror each site's compare
                  (disassemble the C object to pick it).
+  bool-kfunc     [ERROR] `extern "C" { fn kfunc(..) -> bool; }`: rustc
+                 trusts the whole register (`if w0 == 0`), clang tests the
+                 low bit (`w0 &= 1`) wherever it branches on a `bool`
+                 kfunc result. Declare it `-> u8` and mirror each site:
+                 `& 1` where the C object masks, `!= 0` where it does not.
   big-hex        [WARN]  hex literal that doesn't fit in i32: in C it types
                  as UNSIGNED int and arithmetic wraps at 32 bits before
                  widening (0xabcd1234 + cnt class). Mirror with u32
@@ -593,6 +598,15 @@ def lint(name):
         elif writes_only:
             emit("NOTE", "bool-global",
                  f"`static mut {nm}: bool` is write-only (benign)")
+
+    # bool-kfunc: a foreign function declared to return `bool` (a
+    # declaration ends in `;`, a Rust function returning bool has a body)
+    for blk in re.finditer(r'extern\s+"C"\s*\{(.*?)\n\}', rs, re.DOTALL):
+        for m in re.finditer(r"\bfn\s+(\w+)\s*\([^;{]*\)\s*->\s*bool\s*;",
+                             blk.group(1)):
+            emit("ERROR", "bool-kfunc",
+                 f"{m.group(1)}: extern declared `-> bool` — declare `-> u8` "
+                 f"and test `& 1` where the C object has `w0 &= 1`")
 
     # big-hex (skip u32/u64-suffixed or _u32-typed const lines; flag bare)
     for m in re.finditer(r"0x[89a-fA-F][0-9a-fA-F]{7}\b(?!_?u)", rs):

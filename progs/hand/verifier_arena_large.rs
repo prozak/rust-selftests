@@ -631,8 +631,9 @@ extern "C" fn big_alloc2(_ctx: *mut c_void) -> i32 {
         return 8;
     }
     // The first PAGE_CNT pages are occupied. The new page
-    // must be above.
-    if (pg as u64).wrapping_sub(unsafe { base } as u64) / PAGE_SIZE < PAGE_CNT as u64 {
+    // must be above. (`pg - base` is a ptrdiff_t and PAGE_SIZE an int enum
+    // value: a signed division and a signed compare in the C.)
+    if (pg as i64).wrapping_sub(unsafe { base } as i64) / (PAGE_SIZE as i64) < PAGE_CNT as i64 {
         return 9;
     }
     0

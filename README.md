@@ -123,11 +123,11 @@ for the Rust objects, clang for the C objects. The per-object tables are
 [`qemu/gate/baseline.tsv`](qemu/gate/baseline.tsv) and
 [`equiv/results/baseline.tsv`](equiv/results/baseline.tsv).
 
-**Runtime gate** (1005 objects, eight 4-CPU KVM guests at a time):
+**Runtime gate** (1033 objects, eight 4-CPU KVM guests at a time):
 
 | | objects |
 |---|---:|
-| PASS | 990 |
+| PASS | 1018 |
 | FAIL | 0 |
 | NO-ORACLE | 15 |
 
@@ -138,21 +138,21 @@ the pristine C objects too, or that skip themselves in this guest
 which skips). Every entry was re-checked on 2026-11-28. The list also
 reaches test_progs as its `-d` denylist.
 
-**Proof sweep** (same 1005 objects, 180 s each, about half an hour at eight
-jobs; the 41 objects added after the sweep were proved one by one with the
+**Proof sweep** (same 1033 objects, 180 s each, about half an hour at eight
+jobs; the 69 objects added after the sweep were proved one by one with the
 same checker):
 
 | | objects |
 |---|---:|
-| EQUIV — every program proved equivalent to its C original | 613 |
-| BAIL — some program met something the checker does not model | 285 |
-| TIMEOUT | 68 |
+| EQUIV — every program proved equivalent to its C original | 617 |
+| BAIL — some program met something the checker does not model | 301 |
+| TIMEOUT | 76 |
 | UNKNOWN | 20 |
 | NOPROGS — the object has no programs | 16 |
 | INEQUIV | 3 |
 | ERROR | 0 |
 
-Counted by program rather than by object, 4046 of the 5371 programs in the
+Counted by program rather than by object, 4058 of the 5405 programs in the
 EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
 in the checker on some runs (#61) and times out on others, as in this one.
 The moves of 2026-11-27/28 (rustc 1.99.1 to 1.100.1, rust-bpf d01782f to
@@ -188,9 +188,24 @@ tests skip themselves here, the guest's `bpf_testmod` BTF has no type tags,
 #85); `patch_list`, `verifier_loop_need`, `compute_live_registers`,
 `arena_data_ptrs`, `uptr_map_failure` and `many_progs` (the generator does
 not handle them yet, #86); `test_log_fixup` (deliberately broken CO-RE
-relocations). The 28 `plain_c_*` objects, the large hand files
-(`verifier_passes`, `timed_may_goto`, `exceptions`, ...) and the type-only
-`btf__*` objects are the rest of the pool (`scripts/survey.sh`).
+relocations). The large hand files (`verifier_passes`, `timed_may_goto`,
+`exceptions`, ...) and the type-only `btf__*` objects are the rest of the
+pool (`scripts/survey.sh`).
+
+**Plain loops** (#31; 2026-11-29). `prog_tests/plain_c.c` runs, for 28
+objects, the programs of `progs/X.c` that needed `bpf_for()`, `can_loop`,
+`cond_break` or `barrier_var()` to pass the verifier, rewritten as plain C
+loops in `progs/plain_c_X.c`. All 28 are translated and PASS. Each loop is
+a counted `while` with the C's counter type, bound and step, with no
+iterator, no `may_goto` and no barrier; the code comes from the twin
+`progs/X.rs`. 22 are scaffolded by `scripts/naked_gen.py --with-c-bodies`,
+six are single files, five of them because the generator does not handle
+the object (#86).
+Where the plain C keeps an unroll pragma (`plain_c_strobemeta_bpf_loop`,
+20 copies of the map-entry body) the Rust stamps the body out the same
+number of times. 4 are EQUIV, 16 BAIL and 8 TIMEOUT: a loop that is not
+unrolled is "path too long" for the checker. The gate runs the whole file,
+28 tests, for each of these objects (#88).
 
 **The verifier sweep** (#25, #27; 2026-10-17) added 140 of
 the 143 `verifier_*.c` files (numbers in this paragraph are that run's,

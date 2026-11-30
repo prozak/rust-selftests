@@ -144,15 +144,15 @@ same checker):
 
 | | objects |
 |---|---:|
-| EQUIV — every program proved equivalent to its C original | 617 |
+| EQUIV — every program proved equivalent to its C original | 618 |
 | BAIL — some program met something the checker does not model | 301 |
-| TIMEOUT | 76 |
+| TIMEOUT | 77 |
 | UNKNOWN | 20 |
 | NOPROGS — the object has no programs | 16 |
-| INEQUIV | 3 |
+| INEQUIV | 1 |
 | ERROR | 0 |
 
-Counted by program rather than by object, 4058 of the 5405 programs in the
+Counted by program rather than by object, 4071 of the 5418 programs in the
 EQUIV and BAIL rows are proved. `test_urandom_usdt` hits a recursion limit
 in the checker on some runs (#61) and times out on others, as in this one.
 The moves of 2026-11-27/28 (rustc 1.99.1 to 1.100.1, rust-bpf d01782f to
@@ -231,18 +231,18 @@ The run before it, `nightly/20261017-llvm23`, was the first on LLVM 23;
 [docs/history/llvm23-move-2026-10-17.md](docs/history/llvm23-move-2026-10-17.md)
 has what the move broke and how each piece was fixed.
 
-Two of the INEQUIV are `cpumask_success` and `cpumask_failure` (#36), the
-third is `dynptr_success` (`test_dynptr_memset_readonly`), which predates
-this pin and is not explained yet. The cpumask kfuncs return `bool`, and on x86-64
-only the low byte of that return is defined. clang masks the result to one
-bit; rustc marks the return as already zero-extended, so the Rust object
-tests the whole register. That is a defect in how the object is built, not
-in the checker. Its runtime test passes: most of the kfuncs involved
-return clean values on the test machine, and the two that were seen not to
-are not called directly (the source says where). The kernel's
-`bpf_list_empty()` does not return a clean value, so `refcounted_kptr.rs`
-masks its three list predicates by hand (its header explains). Until the
-build masks these returns, `make ci-local` fails on these objects.
+The INEQUIV is `dynptr_success` (`test_dynptr_memset_readonly`), which
+predates this pin and is not explained yet. `cpumask_success` and
+`cpumask_failure` were the other two until 2026-11-30 (#36): the cpumask
+kfuncs return `bool`, and on x86-64 only the low byte of that return is
+defined. clang masks the result to one bit; rustc marks a `bool` return as
+already zero-extended and tests the whole register. Every kfunc that
+returns `bool` is declared `-> u8` now and tested on its low bit where the
+C object masks it (`translint` rejects a `bool` return on an extern, and
+TRANSLATING.md has the rule). `cpumask_failure` is EQUIV since;
+`cpumask_success` is a TIMEOUT as an object (`test_populate`, a loop over
+the CPUs, does not finish), with 20 of its 23 programs proved one by one
+and none different.
 
 ## Reproducing it
 

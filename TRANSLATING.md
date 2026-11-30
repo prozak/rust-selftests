@@ -456,6 +456,18 @@ struct task_struct { pid: i32 }
 let pid = *unsafe { &*tsk }.pid().get().unwrap();
 ```
 
+Several fields off one `#[btf]` root in one function are direct loads and
+stores with their relocations, as in the C object; a field chain may sit in
+an `#[inline(always)]` accessor, never an `#[inline(never)]` one (that is a
+bpf-to-bpf call the C does not have; the `opt` crash that once forced it
+is fixed, #49). The one case that still has to stay out of line: two
+identical queries on the same base in two branches of one function, which
+LLVM merges, and `bpf-postproc` then stops with "polyfill helper has no
+path parameter type" (`sch_drops_ptr` in `bpf_qdisc_fq.rs`). For C's
+`bpf_core_cast()` see the type-ID section above; a bitfield
+(`BPF_CORE_READ_BITFIELD`) has no relocation here and is read from the
+byte next to a plain anchor field (`test_wakeup_source.rs`).
+
 ## Volatile / ctx field access
 
 Where C uses `volatile` (narrow ctx loads, cb[] stepping), use the crate's
@@ -500,7 +512,9 @@ a register, keeps dead-arg-elim from dropping a function argument).
   (`dynptr_success.rs` has the macro).
 - A kfunc returning `bool` (`bpf_dynptr_is_null`, `bpf_dynptr_is_rdonly`)
   is tested on the low bit of its result, as clang does (`w0 &= 1`):
-  declare it `-> u8` and compare `& 1`, not a Rust `bool`.
+  declare it `-> u8` and compare `& 1`, not a Rust `bool` [lint:
+  bool-kfunc]. Mirror each site: `!= 0` where the C object has no mask
+  (the result is passed on or stored), nothing where the C ignores it.
 
 ## Build & validate
 

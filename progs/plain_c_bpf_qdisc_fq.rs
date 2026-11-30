@@ -34,10 +34,11 @@
 // 3*CONFIG_HZ jiffies, read at every use. bpf_list_empty() returns the
 // kernel's bool, declared u8 and tested `& 1` as clang does.
 //
-// Qdisc, sk_buff, sock and net_device are #[btf] CO-RE views; every field
-// chain lives in its own #[inline(never)] accessor (kfree_skb.rs explains
-// the opt crash a second chain off the same root in one function
-// provokes). skb->tstamp is the C's ktime_t (s64) in sk_buff's anonymous
+// Qdisc, sk_buff, sock and net_device are #[btf] CO-RE views; each field
+// chain is written once, in an #[inline(always)] accessor, so every access
+// is a load or store with a CO-RE relocation in the program itself, as in
+// the C object. sch_drops_ptr alone stays a subprogram (reason at its
+// definition). skb->tstamp is the C's ktime_t (s64) in sk_buff's anonymous
 // union, which the view flattens like sock_common's skc_hash.
 
 // BTF_TYPE_ID: skb_node_id local struct skb_node
@@ -337,93 +338,96 @@ bpf_rs_core::test_tags! {
     bpf_fq_destroy: __auxiliary;
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_qlen(sch: *mut Qdisc) -> u32 {
     *unsafe { &*sch }.q().qlen().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_qlen_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.q().qlen().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_limit(sch: *mut Qdisc) -> u32 {
     *unsafe { &*sch }.limit().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_limit_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.limit().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_backlog_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.qstats().backlog().as_mut_ptr()
 }
 
+// Not inlined: in bpf_fq_enqueue LLVM merges an inlined `sch->qstats.drops++`
+// with `sch->q.qlen++` (two #[btf] queries that differ in their debug
+// location only) and bpf-postproc stops the build.
 #[inline(never)]
 fn sch_drops_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.qstats().drops().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_dev_queue(sch: *mut Qdisc) -> *mut netdev_queue {
     unsafe { *(&*sch).dev_queue().as_ptr() }
 }
 
-#[inline(never)]
+#[inline(always)]
 fn dq_dev(dq: *mut netdev_queue) -> *mut net_device {
     unsafe { *(&*dq).dev().as_ptr() }
 }
 
-#[inline(never)]
+#[inline(always)]
 fn dev_mtu(dev: *mut net_device) -> u32 {
     *unsafe { &*dev }.mtu().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn dev_hard_header_len(dev: *mut net_device) -> u16 {
     *unsafe { &*dev }.hard_header_len().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_sk(skb: *mut sk_buff) -> *mut sock {
     unsafe { *(&*skb).sk().as_ptr() }
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_tstamp(skb: *mut sk_buff) -> i64 {
     *unsafe { &*skb }.tstamp().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_tstamp_ptr(skb: *mut sk_buff) -> *mut i64 {
     unsafe { &*skb }.tstamp().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_priority(skb: *mut sk_buff) -> u32 {
     *unsafe { &*skb }.priority().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sk_state(sk: *mut sock) -> u8 {
     *unsafe { &*sk }.__sk_common().skc_state().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sk_hash(sk: *mut sock) -> u32 {
     *unsafe { &*sk }.__sk_common().skc_hash().get().unwrap()
 }
 
 // bpf_qdisc_common.h: qdisc_skb_cb(skb) = (struct qdisc_skb_cb *)skb->cb
-#[inline(never)]
+#[inline(always)]
 fn skb_qdisc_cb(skb: *const sk_buff) -> *const qdisc_skb_cb {
     unsafe { &*skb }.cb().as_ptr() as *const qdisc_skb_cb
 }
 
-#[inline(never)]
+#[inline(always)]
 fn cb_pkt_len(cb: *const qdisc_skb_cb) -> u32 {
     *unsafe { &*cb }.pkt_len().get().unwrap()
 }

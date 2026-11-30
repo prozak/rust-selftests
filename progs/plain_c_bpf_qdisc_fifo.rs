@@ -18,9 +18,9 @@
 // bpf_obj_new() takes skb_node's local type id like C's
 // bpf_obj_new(typeof(*skbn)).
 //
-// Qdisc and sk_buff are #[btf] CO-RE views; every field chain lives in its
-// own #[inline(never)] accessor (kfree_skb.rs explains the opt crash a
-// second chain off the same root in one function provokes).
+// Qdisc and sk_buff are #[btf] CO-RE views; each field chain is written
+// once, in an #[inline(always)] accessor, so every access is a load or
+// store with a CO-RE relocation in the program itself, as in the C object.
 
 // BTF_TYPE_ID: skb_node_id local struct skb_node
 
@@ -126,38 +126,38 @@ bpf_rs_core::test_tags! {
     bpf_fifo_destroy: __auxiliary;
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_qlen(sch: *mut Qdisc) -> u32 {
     *unsafe { &*sch }.q().qlen().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_qlen_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.q().qlen().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_limit(sch: *mut Qdisc) -> u32 {
     *unsafe { &*sch }.limit().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_limit_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.limit().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_backlog_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.qstats().backlog().as_mut_ptr()
 }
 
 // bpf_qdisc_common.h: qdisc_skb_cb(skb) = (struct qdisc_skb_cb *)skb->cb
-#[inline(never)]
+#[inline(always)]
 fn skb_qdisc_cb(skb: *const sk_buff) -> *const qdisc_skb_cb {
     unsafe { &*skb }.cb().as_ptr() as *const qdisc_skb_cb
 }
 
-#[inline(never)]
+#[inline(always)]
 fn cb_pkt_len(cb: *const qdisc_skb_cb) -> u32 {
     *unsafe { &*cb }.pkt_len().get().unwrap()
 }

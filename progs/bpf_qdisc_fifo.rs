@@ -14,9 +14,9 @@
 // bpf_obj_new() takes skb_node's local type id like C's
 // bpf_obj_new(typeof(*skbn)).
 //
-// Qdisc and sk_buff are #[btf] CO-RE views; every field chain lives in its
-// own #[inline(never)] accessor (kfree_skb.rs explains the opt crash a
-// second chain off the same root in one function provokes).
+// Qdisc and sk_buff are #[btf] CO-RE views; each field chain is written
+// once, in an #[inline(always)] accessor, so every access is a load or
+// store with a CO-RE relocation in the program itself, as in the C object.
 
 // BTF_TYPE_ID: skb_node_id local struct skb_node
 
@@ -26,6 +26,7 @@ use bpf_rs_core::helpers::{bpf_kptr_xchg, bpf_spin_lock, bpf_spin_unlock};
 use bpf_rs_core::progs::fentry_arg;
 use btf_macros::{btf, btf_tag};
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 
 const NET_XMIT_SUCCESS: i32 = 0x00;
 const NET_XMIT_DROP: i32 = 0x01;
@@ -122,38 +123,38 @@ extern "C" {
     fn bpf_iter_num_destroy(it: *mut bpf_iter_num);
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_qlen(sch: *mut Qdisc) -> u32 {
     *unsafe { &*sch }.q().qlen().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_qlen_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.q().qlen().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_limit(sch: *mut Qdisc) -> u32 {
     *unsafe { &*sch }.limit().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_limit_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.limit().as_mut_ptr()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn sch_backlog_ptr(sch: *mut Qdisc) -> *mut u32 {
     unsafe { &*sch }.qstats().backlog().as_mut_ptr()
 }
 
 // bpf_qdisc_common.h: qdisc_skb_cb(skb) = (struct qdisc_skb_cb *)skb->cb
-#[inline(never)]
+#[inline(always)]
 fn skb_qdisc_cb(skb: *const sk_buff) -> *const qdisc_skb_cb {
     unsafe { &*skb }.cb().as_ptr() as *const qdisc_skb_cb
 }
 
-#[inline(never)]
+#[inline(always)]
 fn cb_pkt_len(cb: *const qdisc_skb_cb) -> u32 {
     *unsafe { &*cb }.pkt_len().get().unwrap()
 }
@@ -258,11 +259,18 @@ extern "C" fn bpf_fifo_reset(ctx: *const u64) {
     let sch = fentry_arg(ctx, 0) as *mut Qdisc;
 
     unsafe {
-        // bpf_for(i, 0, sch->q.qlen)
-        let mut it = bpf_iter_num { __opaque: [0; 1] };
-        bpf_iter_num_new(&mut it, 0, sch_qlen(sch) as i32);
+        // bpf_for(i, 0, sch->q.qlen): every pass range-checks the value the
+        // iterator returned, `int i` against the u32 qlen is an unsigned
+        // compare, and qlen is read again for it
+        let mut it = MaybeUninit::<bpf_iter_num>::uninit();
+        bpf_iter_num_new(it.as_mut_ptr(), 0, sch_qlen(sch) as i32);
         loop {
-            if bpf_iter_num_next(&mut it).is_null() {
+            let t = bpf_iter_num_next(it.as_mut_ptr());
+            if t.is_null() {
+                break;
+            }
+            let i = *t;
+            if !(i >= 0 && (i as u32) < sch_qlen(sch)) {
                 break;
             }
 
@@ -285,7 +293,7 @@ extern "C" fn bpf_fifo_reset(ctx: *const u64) {
             }
             bpf_obj_drop(skbn.cast());
         }
-        bpf_iter_num_destroy(&mut it);
+        bpf_iter_num_destroy(it.as_mut_ptr());
         *sch_qlen_ptr(sch) = 0;
     }
 }

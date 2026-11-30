@@ -20,7 +20,7 @@
 // two tag lines, and with `arena_sum` an `isize` (C's `long`), as
 // progs/arena_list.rs has it.
 //
-// progs/arena_list.rs takes the C's `#else` branch (skip = true). The plain C
+// As progs/arena_list.rs, not the C's `#else` branch (skip = true): the plain C
 // object is built with __BPF_FEATURE_ADDR_SPACE_CAST and prog_tests/plain_c.c
 // compares the sums, so this is the real branch, with the allocator and list
 // code of progs/arena_htab_asm.rs (the BPF_ARENA_FORCE_ASM form of

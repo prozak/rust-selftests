@@ -68,7 +68,7 @@ use core::ffi::c_void;
 
 const PAGE_SIZE: i32 = 4096;
 const NUMA_NO_NODE: i32 = -1;
-const NR_CPUS: usize = 64;
+const NR_CPUS: usize = 128; // sizeof(struct cpumask) * 8, as the C object's BTF has it
 const ENOMEM: i32 = 12;
 const LIST_POISON1: usize = 0x100;
 const LIST_POISON2: usize = 0x122;

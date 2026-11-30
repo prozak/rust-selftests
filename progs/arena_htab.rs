@@ -96,7 +96,9 @@ use bpf_rs_core::helpers::{bpf_get_smp_processor_id, bpf_loop};
 use bpf_rs_core::{bpf_map, bpf_object};
 
 const PAGE_SIZE: u32 = 4096;
-const NR_CPUS: usize = 64; // sizeof(struct cpumask) * 8 in this environment (confirmed via the reference object's .addr_space.1 section size).
+// sizeof(struct cpumask) * 8 with this pin's kernel config (the C object's
+// BTF has `nr_elems=128` for both page_frag arrays).
+const NR_CPUS: usize = 128;
 const NUMA_NO_NODE: i32 = -1;
 const ENOMEM: i32 = 12;
 const MAX_BUCKET_WALK: usize = 256; // ~100000 keys hashed by identity over 1024 buckets average ~98/bucket; a larger bound (e.g. 4096) trips the verifier's "sequence of jumps is too complex" limit.

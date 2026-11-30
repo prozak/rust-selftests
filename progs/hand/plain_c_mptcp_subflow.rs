@@ -113,17 +113,22 @@ struct tcp_congestion_ops {
 //     return subflow->tcp_sock;
 // }
 //
-// As in the twin, the walks below keep the node pointer (`pos`, the C's
-// `&subflow->node`) as the loop variable: the loop runs while it is not the
-// list head and steps to `node.next`; subflow_from_node() is list_entry()
-// followed by the C's bpf_core_cast(subflow, struct mptcp_subflow_context).
+// As in the twin, list_entry() is container_of(ptr, struct
+// mptcp_subflow_context, node), with the CO-RE offset of `node` taken without
+// dereferencing the temporary view. The result is the C's un-cast `subflow`:
+// the walks read `subflow->node.next` through it, not through a bpf_core_cast
+// result.
 #[inline(always)]
-unsafe fn subflow_from_node(node: *const list_head) -> *const mptcp_subflow_context {
-    // container_of: calculate the CO-RE node offset without dereferencing
-    // this temporary view, then restore the type with bpf_core_cast.
+unsafe fn list_entry(node: *const list_head) -> *const mptcp_subflow_context {
     let view = &*(node as *const mptcp_subflow_context);
     let offset = view.node().field.as_ptr() as usize - node as usize;
-    bpf_rdonly_cast((node as *const u8).wrapping_sub(offset) as *mut c_void, tid_subflow() as u32).cast()
+    (node as *const u8).wrapping_sub(offset).cast()
+}
+
+// bpf_core_cast(subflow, struct mptcp_subflow_context)
+#[inline(always)]
+unsafe fn core_cast_subflow(subflow: *const mptcp_subflow_context) -> *const mptcp_subflow_context {
+    bpf_rdonly_cast(subflow as *mut c_void, tid_subflow() as u32).cast()
 }
 
 // static int _check_getsockopt_subflow_mark(struct mptcp_sock *msk, struct bpf_sockopt *ctx)
@@ -145,22 +150,21 @@ unsafe fn subflow_from_node(node: *const list_head) -> *const mptcp_subflow_cont
 //
 //     return 1;
 // }
-// Keep the two checks separate until field-polyfill lowering: rustc can
-// otherwise merge their initial field queries and discard path debug types.
-#[inline(never)]
+#[inline(always)]
 fn check_getsockopt_subflow_mark(msk: &mptcp_sock, ctx: &mut bpf_sockopt) -> i32 {
     let head = msk.conn_list().field.as_ptr();
-    let mut pos = unsafe { *(*head).next().as_ptr() };
+    // mptcp_for_each_subflow(): list_first_entry(), then while
+    // !list_entry_is_head(), list_next_entry().
+    let mut subflow = unsafe { &*list_entry(*(*head).next().as_ptr()) };
     let mut i: i32 = 0;
-    while pos as *const list_head != head {
-        let subflow = unsafe { &*subflow_from_node(pos) };
-        let ssk = unsafe { &**subflow.tcp_sock().as_ptr() };
+    while subflow.node().field.as_ptr() != head {
+        let ssk = unsafe { &**(*core_cast_subflow(subflow)).tcp_sock().as_ptr() };
         i = i.wrapping_add(1);
         if unsafe { *ssk.sk_mark().as_ptr() } != i as u32 {
             ctx.retval = -2;
             break;
         }
-        pos = unsafe { *subflow.node().next().as_ptr() };
+        subflow = unsafe { &*list_entry(*subflow.node().next().as_ptr()) };
     }
     1
 }
@@ -186,13 +190,12 @@ fn check_getsockopt_subflow_mark(msk: &mptcp_sock, ctx: &mut bpf_sockopt) -> i32
 //
 //     return 1;
 // }
-#[inline(never)]
+#[inline(always)]
 fn check_getsockopt_subflow_cc(msk: &mptcp_sock, ctx: &mut bpf_sockopt) -> i32 {
     let head = msk.conn_list().field.as_ptr();
-    let mut pos = unsafe { *(*head).next().as_ptr() };
-    while pos as *const list_head != head {
-        let subflow = unsafe { &*subflow_from_node(pos) };
-        let ssk = unsafe { &**subflow.tcp_sock().as_ptr() };
+    let mut subflow = unsafe { &*list_entry(*(*head).next().as_ptr()) };
+    while subflow.node().field.as_ptr() != head {
+        let ssk = unsafe { &**(*core_cast_subflow(subflow)).tcp_sock().as_ptr() };
         let icsk = unsafe { &*(bpf_rdonly_cast(ssk as *const sock as *mut c_void,
                                             tid_icsk() as u32) as *const inet_connection_sock) };
         if unsafe { *ssk.sk_mark().as_ptr() } == 2 {
@@ -208,7 +211,7 @@ fn check_getsockopt_subflow_cc(msk: &mptcp_sock, ctx: &mut bpf_sockopt) -> i32 {
                 j += 1;
             }
         }
-        pos = unsafe { *subflow.node().next().as_ptr() };
+        subflow = unsafe { &*list_entry(*subflow.node().next().as_ptr()) };
     }
     1
 }
@@ -260,12 +263,11 @@ extern "C" fn _getsockopt_subflow(ctx: *mut bpf_sockopt) -> i32 {
         return 1;
     }
 
-    let msk_ptr =
-        unsafe { bpf_rdonly_cast(c.__anon0.sk, tid_mptcp_sock() as u32) } as *const mptcp_sock;
-    if msk_ptr.is_null() {
-        return 1;
-    }
-    let msk = unsafe { &*msk_ptr };
+    // msk = bpf_core_cast(sk, struct mptcp_sock), dereferenced unchecked as
+    // in the C.
+    let msk = unsafe {
+        &*(bpf_rdonly_cast(c.__anon0.sk, tid_mptcp_sock() as u32) as *const mptcp_sock)
+    };
 
     let extra_subflows = *msk.pm().extra_subflows().get().unwrap();
     if extra_subflows != 1 {

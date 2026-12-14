@@ -162,7 +162,7 @@ def main():
                     help="subset to guard (default: everything in bld/)")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--timeout", type=int, default=180,
-                    help="wall seconds per program")
+                    help="wall seconds per object (the whole check.py process)")
     ap.add_argument("--solver-ms", type=int, default=30_000)
     ap.add_argument("--all", action="store_true",
                     help="re-prove everything even on toolchain change")

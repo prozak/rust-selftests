@@ -7,14 +7,16 @@ actually seen in real translations is DETECTED.
 """
 import os
 import sys
+import time
 
 import pytest
+import z3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from bpfsym import Bail  # noqa: E402
-from testkit import asm, compare  # noqa: E402
+from bpfsym import Bail, Executor, Ptr, bv64, lo32, zext64  # noqa: E402
+from testkit import SEC_NAME, FakeElf, asm, compare  # noqa: E402
 
 R0, R1, R2, R3, R4, R5, R6, R10 = 0, 1, 2, 3, 4, 5, 6, 10
 MAP = {"m": {"key_size": 4, "value_size": 8, "map_type": 1,
@@ -693,3 +695,248 @@ def test_narrowed_pointer_store_is_not_a_spill():
                  asm.ldx(4, R0, R2, 4),      # return a[1]
                  asm.exit_())
     assert verdict(p, p, globals_=g, relocs={0: "a"}) == "EQUIV"
+
+
+# ------------------------------------------- constant folding (#101)
+#
+# Constants in, constants out: an ALU op or a load whose inputs are all
+# literal yields the literal it denotes; anything with a non-literal input
+# is built exactly as before (structural `.eq`, not just equivalent).
+
+ALU_CODES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12]
+STK = "stack:A"
+
+
+def _executor(code=None):
+    elf = FakeElf(code or asm.prog(asm.mov64_imm(R0, 0), asm.exit_()))
+    shared = {"ctx": z3.Array("ctx", z3.BitVecSort(64), z3.BitVecSort(8))}
+    return Executor(elf, elf.section_by_name(SEC_NAME), shared, "A")
+
+
+def _same_value(a, b):
+    s = z3.Solver()
+    s.add(a != b)
+    return s.check() == z3.unsat
+
+
+def _sp(off):
+    """r10 + off, built the way the LDX/STX site builds it."""
+    return Ptr(STK, bv64(512) + bv64(off))
+
+
+def _select_form(mem, ptr, size):
+    """What _load built before the cache: the Select chain."""
+    arr = mem[ptr.region]
+    byts = [z3.Select(arr, ptr.off + bv64(k)) for k in range(size)]
+    val = z3.Concat(*reversed(byts)) if size > 1 else byts[0]
+    return z3.ZeroExt(64 - size * 8, val) if size < 8 else val
+
+
+@pytest.mark.parametrize("soff", [0, 1])
+@pytest.mark.parametrize("is64", [True, False])
+@pytest.mark.parametrize("code", ALU_CODES)
+def test_alu_on_two_literals_is_the_literal(code, is64, soff):
+    ex = _executor()
+    for a, b in [(0xFFFFFFFF_FFFFFFF0, 3), (7, 0), (0x80000000, 0x21),
+                 (0x1_00000005, 0xFFFFFFFF_FFFFFFFF)]:
+        dst, srcv = bv64(a), bv64(b)
+        got = ex._alu(code, is64, dst, srcv, soff, "t")
+        assert z3.is_bv_value(got) and got.size() == 64
+        # division / modulo by zero keep the meaning of the If they had
+        assert _same_value(got, ex._alu_expr(code, is64, dst, srcv, soff, "t"))
+
+
+def test_unary_alu_folds_on_the_operand_it_reads():
+    ex = _executor()
+    x = z3.BitVec("x", 64)
+    mov32 = ex._alu(11, False, x, bv64(0x1_80000001), 0, "t")
+    assert z3.is_bv_value(mov32) and mov32.as_long() == 0x80000001
+    movsx = ex._alu(11, True, x, bv64(0x80), 8, "t")
+    assert movsx.as_long() == 0xFFFFFFFF_FFFFFF80
+    movsx32 = ex._alu(11, False, x, bv64(0x8000), 16, "t")
+    assert movsx32.as_long() == 0xFFFF8000
+    neg = ex._alu(8, False, bv64(5), bv64(0), 0, "t")
+    assert neg.as_long() == 0xFFFFFFFB
+    # the operand MOV reads is symbolic: as before
+    assert ex._alu(11, False, bv64(1), x, 0, "t").eq(zext64(lo32(x)))
+
+
+@pytest.mark.parametrize("is64", [True, False])
+@pytest.mark.parametrize("code", ALU_CODES + [11])
+def test_alu_with_a_symbolic_operand_is_built_as_before(code, is64):
+    ex = _executor()
+    x, y = z3.BitVec("x", 64), z3.BitVec("y", 64)
+    imm = bv64(5) if is64 else zext64(z3.BitVecVal(5, 32))
+    for dst, srcv in [(x, imm), (bv64(5), x), (x, y)]:
+        if code == 8 and z3.is_bv_value(dst):
+            continue  # NEG reads dst only: a literal dst folds
+        if code == 11 and z3.is_bv_value(srcv):
+            continue  # MOV reads src only
+        got = ex._alu(code, is64, dst, srcv, 0, "t")
+        assert got.eq(ex._alu_expr(code, is64, dst, srcv, 0, "t"))
+
+
+def test_alu32_immediate_against_a_symbolic_register_keeps_its_shape():
+    """`w0 += 5` on a loaded value: the immediate is still the ZeroExt of a
+    32-bit value inside the expression, as it always was."""
+    p = asm.prog(asm.ldx(4, R0, R1, 0), asm.raw(0x04, R0, imm=5),
+                 asm.exit_())
+    ex = _executor(p)
+    (path,) = ex.run(0)
+    loaded = ex._load({}, Ptr("ctx", bv64(0) + bv64(0)), 4)
+    imm = zext64(z3.BitVecVal(5, 32))
+    assert path.ret.eq(zext64(lo32(loaded) + lo32(imm)))
+
+
+def test_alu32_immediate_against_a_literal_folds():
+    p = asm.prog(asm.mov32_imm(R0, -1), asm.raw(0x04, R0, imm=2),
+                 asm.exit_())
+    (path,) = _executor(p).run(0)
+    assert z3.is_bv_value(path.ret) and path.ret.as_long() == 1
+
+
+def test_pointer_offset_folds_only_when_both_are_literal():
+    ex = _executor()
+    base = Ptr(STK, bv64(512))
+    p = ex._alu(0, True, base, bv64(-8), 0, "t")
+    assert p.region == STK and z3.is_bv_value(p.off) and p.off.as_long() == 504
+    q = ex._alu(1, True, base, bv64(8), 0, "t")
+    assert q.off.as_long() == 504
+    d = ex._alu(1, True, base, Ptr(STK, bv64(500)), 0, "t")
+    assert z3.is_bv_value(d) and d.as_long() == 12
+    x = z3.BitVec("x", 64)
+    assert ex._alu(0, True, base, x, 0, "t").off.eq(bv64(512) + x)
+    assert ex._alu(0, True, x, base, 0, "t").off.eq(bv64(512) + x)
+    sym = Ptr(STK, x)
+    assert ex._alu(0, True, sym, bv64(8), 0, "t").off.eq(x + bv64(8))
+
+
+def test_endian_op_folds_a_literal_and_keeps_a_symbolic_shape():
+    ex = _executor()
+    be16 = ex._endian_op(0xDC, False, bv64(0xAB1234), 16, "t")
+    assert z3.is_bv_value(be16) and be16.as_long() == 0x3412
+    x = z3.BitVec("x", 64)
+    low = z3.Extract(15, 0, x)
+    want = z3.ZeroExt(48, z3.Concat(z3.Extract(7, 0, low),
+                                    z3.Extract(15, 8, low)))
+    assert ex._endian_op(0xDC, False, x, 16, "t").eq(want)
+
+
+@pytest.mark.parametrize("size", [1, 2, 4, 8])
+def test_literal_store_then_load_is_the_literal(size):
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), size, bv64(0x11223344_55667788))
+    got = ex._load(mem, _sp(-8), size)
+    assert z3.is_bv_value(got) and got.size() == 64
+    assert got.as_long() == 0x11223344_55667788 & ((1 << 8 * size) - 1)
+    assert _same_value(got, _select_form(mem, _sp(-8), size))
+
+
+def test_partial_overwrite_is_seen_by_every_width():
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), 8, bv64(0x11223344_55667788))
+    ex._store(mem, _sp(-7), 1, bv64(0xAA))
+    ex._store(mem, _sp(-4), 2, bv64(0xBBCC))
+    now = bytes([0x88, 0xAA, 0x66, 0x55, 0xCC, 0xBB, 0x22, 0x11])
+    for off in range(8):
+        for size in (1, 2, 4, 8):
+            if off + size > 8:
+                continue
+            got = ex._load(mem, _sp(-8 + off), size)
+            want = int.from_bytes(now[off:off + size], "little")
+            assert z3.is_bv_value(got) and got.as_long() == want
+            assert _same_value(got, _select_form(mem, _sp(-8 + off), size))
+
+
+def test_symbolic_value_store_falls_back_for_those_bytes_only():
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), 8, bv64(0x11223344_55667788))
+    ex._store(mem, _sp(-6), 1, z3.BitVec("x", 64))
+    assert ex._load(mem, _sp(-8), 8).eq(_select_form(mem, _sp(-8), 8))
+    assert ex._load(mem, _sp(-4), 4).as_long() == 0x11223344
+    assert ex._load(mem, _sp(-8), 2).as_long() == 0x7788
+
+
+def test_symbolic_address_store_drops_the_cache():
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), 8, bv64(0x11223344_55667788))
+    ex._store(mem, Ptr(STK, z3.BitVec("i", 64)), 1, bv64(1))
+    assert ("const", STK) not in mem
+    assert ex._load(mem, _sp(-8), 8).eq(_select_form(mem, _sp(-8), 8))
+
+
+def test_array_replaced_behind_the_cache_misses():
+    """A helper model writing mem[region] knows nothing of the cache."""
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), 8, bv64(0x11223344_55667788))
+    mem[STK] = z3.Store(mem[STK], bv64(0), z3.BitVecVal(0, 8))
+    assert ex._load(mem, _sp(-8), 8).eq(_select_form(mem, _sp(-8), 8))
+    # the next literal store starts over: only its own bytes are known
+    ex._store(mem, _sp(-8), 1, bv64(0x42))
+    assert ex._load(mem, _sp(-8), 1).as_long() == 0x42
+    assert ex._load(mem, _sp(-8), 2).eq(_select_form(mem, _sp(-8), 2))
+
+
+def test_forked_paths_do_not_share_the_cache():
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), 8, bv64(1))
+    fork = dict(mem)          # what a branch does
+    ex._store(fork, _sp(-8), 8, bv64(2))
+    assert ex._load(mem, _sp(-8), 8).as_long() == 1
+    assert ex._load(fork, _sp(-8), 8).as_long() == 2
+
+
+def test_stack_pointer_spill_still_wins_over_the_cache():
+    ex = _executor()
+    mem = {}
+    ex._store(mem, _sp(-8), 8, bv64(7))
+    ctx = Ptr("ctx", bv64(0))
+    ex._store(mem, _sp(-8), 8, ctx)
+    assert ex._load(mem, _sp(-8), 8) is ctx
+    with pytest.raises(Bail, match="partial read of spilled pointer"):
+        ex._load(mem, _sp(-8), 4)
+    ex._store(mem, _sp(-8), 8, bv64(9))
+    assert ex._load(mem, _sp(-8), 8).as_long() == 9
+
+
+def _bails_on_the_step_cap_quickly(p):
+    t = time.monotonic()
+    with pytest.raises(Bail, match=r"path too long \(loop\?\)"):
+        compare(p, p)
+    took = time.monotonic() - t
+    assert took < 20, f"{took:.1f} s to reach the step cap"
+
+
+def test_long_counted_loop_in_a_register_bails_quickly():
+    """Before folding the counter grew a node a round and each branch
+    simplify walked it: quadratic, 83 s for the real object."""
+    p = asm.prog(asm.mov64_imm(R1, 0),
+                 asm.add64_imm(R1, 1),                 # 1
+                 asm.jne_imm(R1, 1_000_000, -2),       # -> 1
+                 asm.mov64_imm(R0, 0), asm.exit_())
+    _bails_on_the_step_cap_quickly(p)
+
+
+def test_long_counted_loop_in_a_32bit_register_bails_quickly():
+    p = asm.prog(asm.mov32_imm(R1, 0),
+                 asm.raw(0x04, R1, imm=1),             # w1 += 1
+                 asm.raw(0x56, R1, off=-2, imm=1_000_000),  # if w1 != N
+                 asm.mov64_imm(R0, 0), asm.exit_())
+    _bails_on_the_step_cap_quickly(p)
+
+
+def test_long_counted_loop_on_the_stack_bails_quickly():
+    p = asm.prog(asm.mov64_imm(R1, 0),
+                 asm.stx(8, R10, R1, -8),
+                 asm.ldx(8, R1, R10, -8),              # 2
+                 asm.add64_imm(R1, 1),
+                 asm.stx(8, R10, R1, -8),
+                 asm.jne_imm(R1, 1_000_000, -4),       # -> 2
+                 asm.mov64_imm(R0, 0), asm.exit_())
+    _bails_on_the_step_cap_quickly(p)

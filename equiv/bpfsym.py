@@ -404,6 +404,9 @@ class Executor:
             if any(o < a + size and a < o + 8 for o in sh):
                 raise Bail(f"partial read of spilled pointer in {region}")
         arr = self._region_array(mem, region)
+        known = self._const_load(mem, region, arr, addr, size)
+        if known is not None:
+            return bv64(known)
         byts = [z3.Select(arr, addr + bv64(k)) for k in range(size)]
         val = z3.Concat(*reversed(byts)) if size > 1 else byts[0]
         return z3.ZeroExt(64 - size * 8, val) if size < 8 else val
@@ -467,11 +470,67 @@ class Executor:
                 for o in hit:
                     del sh[o]
                 mem[("shadow", region)] = sh
-        arr = self._region_array(mem, region)
+        before = arr = self._region_array(mem, region)
         for k in range(size):
             arr = z3.Store(arr, addr + bv64(k), z3.Extract(8 * k + 7, 8 * k, val))
         mem[region] = arr
+        self._const_store(mem, region, before, arr, addr, size, val)
         self._note_write(mem, region, addr, size)
+
+    # Constant byte cache (#101). Per region, mem[("const", region)] =
+    # (array, {address: byte}): bytes that `array` holds as literals at
+    # literal addresses, recorded as _store wrote them. Valid only while
+    # `array` is the very expression in mem[region] (`.eq`: z3 hash-conses,
+    # so this is a pointer compare). Every other writer of mem[region]
+    # (helper and kfunc models, copies, havoc, the pointer spill's canon
+    # bytes) replaces the array, which retires the entry without that
+    # writer knowing of it. A load it answers returns the literal the
+    # Select chain denotes without walking a Store chain that grows by one
+    # link a loop round; everything else takes the Select path. The byte
+    # map is shared by a path fork's `dict(mem)`, so it is copied, never
+    # changed in place.
+
+    @staticmethod
+    def _lit_addr(addr):
+        if z3.is_bv_value(addr):
+            return addr.as_long()
+        a = z3.simplify(addr)
+        return a.as_long() if z3.is_bv_value(a) else None
+
+    def _const_load(self, mem, region, arr, addr, size):
+        ent = mem.get(("const", region))
+        if ent is None or not ent[0].eq(arr):
+            return None
+        a = self._lit_addr(addr)
+        if a is None:
+            return None
+        known, val = ent[1], 0
+        for k in range(size):
+            b = known.get((a + k) & 0xFFFFFFFFFFFFFFFF)  # wraps like addr + k
+            if b is None:
+                return None
+            val |= b << (8 * k)
+        return val
+
+    def _const_store(self, mem, region, before, after, addr, size, val):
+        key = ("const", region)
+        ent = mem.get(key)
+        if ent is not None and not ent[0].eq(before):
+            ent = None  # mem[region] was replaced behind the cache
+        lit = z3.is_bv_value(val)
+        a = self._lit_addr(addr) if ent is not None or lit else None
+        if a is None:  # symbolic address (or nothing to record): drop
+            mem.pop(key, None)
+            return
+        known = dict(ent[1]) if ent is not None else {}
+        v = val.as_long() if lit else None
+        for k in range(size):
+            o = (a + k) & 0xFFFFFFFFFFFFFFFF
+            if lit:
+                known[o] = (v >> (8 * k)) & 0xFF
+            else:
+                known.pop(o, None)
+        mem[key] = (after, known)
 
     def _note_write(self, mem, region, addr, size):
         """Record which bytes of a private region the program has stored to.
@@ -563,7 +622,36 @@ class Executor:
 
     # ---------- ALU ----------
 
+    @staticmethod
+    def _lit_operand(v):
+        """A literal operand: a bit-vector value, or a pointer whose offset
+        is one."""
+        return z3.is_bv_value(v.off if is_ptr(v) else v)
+
     def _alu(self, code, is64, dst, src_val, soff, what):
+        """Constants in, constants out (#101): when every operand the op
+        reads is literal, the result is the literal value of what
+        _alu_expr builds (z3.simplify, so division by zero and the rest
+        mean exactly what the expression says); with any non-literal
+        operand, that expression exactly as built. Without the fold a
+        counted loop's counter grows a node per round and every branch
+        simplify walks the whole chain."""
+        res = self._alu_expr(code, is64, dst, src_val, soff, what)
+        reads = (src_val,) if code == 11 else (dst,) if code == 8 \
+            else (dst, src_val)
+        if not all(self._lit_operand(v) for v in reads):
+            return res
+        if is_ptr(res):  # ptr +/- literal
+            if z3.is_bv_value(res.off):
+                return res
+            off = z3.simplify(res.off)
+            return Ptr(res.region, off) if z3.is_bv_value(off) else res
+        if z3.is_bv_value(res):
+            return res
+        val = z3.simplify(res)
+        return val if z3.is_bv_value(val) and val.size() == 64 else res
+
+    def _alu_expr(self, code, is64, dst, src_val, soff, what):
         if code == 11:  # MOV
             if is64 and soff == 1:
                 # addr_space_cast (arena <-> kernel view of the same
@@ -626,7 +714,8 @@ class Executor:
 
     def _endian_op(self, op, is64_cls, v, width, what):
         """BPF_END: to_le/to_be (ALU class) or unconditional bswap (ALU64
-        class). Target is little-endian; result is zero-extended."""
+        class). Target is little-endian; result is zero-extended. A
+        literal operand gives the literal result (see _alu)."""
         if width not in (16, 32, 64):
             raise Bail(f"bswap width {width} in {what}")
         low = z3.Extract(width - 1, 0, v)
@@ -636,7 +725,12 @@ class Executor:
             res = swapped
         else:                    # to_le on a LE target: just truncate
             res = low
-        return z3.ZeroExt(64 - width, res) if width < 64 else res
+        res = z3.ZeroExt(64 - width, res) if width < 64 else res
+        if z3.is_bv_value(v):
+            val = z3.simplify(res)
+            if z3.is_bv_value(val):
+                return val
+        return res
 
     # ---------- atomics ----------
 
@@ -2213,8 +2307,16 @@ class Executor:
 
                 if cls in (4, 7):  # ALU32 / ALU64
                     is64 = cls == 7
-                    srcv = regs[src] if op & 8 else bv64(ins["imm"]) if is64 \
-                        else zext64(z3.BitVecVal(ins["imm"] & 0xFFFFFFFF, 32))
+                    if op & 8:
+                        srcv = regs[src]
+                    elif is64 or (op >> 4) == 11 or \
+                            self._lit_operand(regs[dst]):
+                        # a literal immediate where _alu folds (a 32-bit
+                        # one zero-extended, as below)
+                        srcv = bv64(ins["imm"] if is64
+                                    else ins["imm"] & 0xFFFFFFFF)
+                    else:  # against a non-literal: today's shape
+                        srcv = zext64(z3.BitVecVal(ins["imm"] & 0xFFFFFFFF, 32))
                     if (op >> 4) == 8:  # NEG has no source operand
                         srcv = bv64(0)
                     regs = regs[:]
@@ -2494,9 +2596,14 @@ class Executor:
                         # assumption, documented in the README)
                         pc += 1
                         continue
-                    srcv = regs[src] if op & 8 else \
-                        (bv64(ins["imm"]) if cls == 5
-                         else zext64(z3.BitVecVal(ins["imm"] & 0xFFFFFFFF, 32)))
+                    if op & 8:
+                        srcv = regs[src]
+                    elif cls == 5 or self._lit_operand(regs[dst]):
+                        # literal immediate (see the ALU case)
+                        srcv = bv64(ins["imm"] if cls == 5
+                                    else ins["imm"] & 0xFFFFFFFF)
+                    else:  # JMP32 against a non-literal: today's shape
+                        srcv = zext64(z3.BitVecVal(ins["imm"] & 0xFFFFFFFF, 32))
                     c = z3.simplify(self._cond(code, cls == 6, regs[dst], srcv, what))
                     taken = pc + 1 + ins["off"]
                     if z3.is_true(c):

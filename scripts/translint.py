@@ -14,6 +14,18 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  prog_test does not even compile; an extra one changes what
                  the loader loads. Global subprograms in .text are not
                  compared (the translation may inline them).
+  global-set     [WARN]  the compiled objects must define the same global
+                 data symbols (GLOBAL or WEAK OBJECT, defined, not hidden:
+                 a C `__hidden` global is a private static in Rust). A C
+                 global the translation lacks is to become an ERROR (issue
+                 #70; WARN until the corpus hits listed there are fixed,
+                 GLOBAL_SET_MISSING_LEVEL): the internalize pass keeps only
+                 the C object's global names, so a license spelled
+                 `_license` where the C says `LICENSE` is dropped and the
+                 object loads as non-GPL. An extra Rust global is a WARN
+                 (the skeleton gets a member the C object has not). Where
+                 a shared name sits is not compared (private-layout,
+                 maps-sections).
   test-tags      [ERROR] the C object's test_loader decl tags (__failure /
                  __msg / ...) must be mirrored by a test_tags! declaration,
                  which scripts/btf_test_tags.py appends to the built object.
@@ -301,6 +313,96 @@ def check_program_set(name):
     if extra:
         yield ("ERROR", f"translation defines program(s) the C object "
                         f"does not: {', '.join(extra)}")
+
+
+# The level of a global-set "C global is missing" finding (an extra Rust
+# global is always a WARN). The intended level is ERROR (issue
+# #70); it is WARN until the corpus hits listed on #70 are fixed, because
+# the nightly needs a whole-corpus run with no ERROR. Flipping this constant
+# is the whole promotion.
+GLOBAL_SET_MISSING_LEVEL = "WARN"
+
+
+def symbol_visibility(elf):
+    """Symbol table index -> st_other & 3 (STV_DEFAULT 0, INTERNAL 1,
+    HIDDEN 2, PROTECTED 3) of a parsed object, read from its SHT_SYMTAB
+    section (BpfElf's Symbol does not carry st_other)."""
+    symtab = next((s for s in elf.sections if s.type == 2), None)
+    if symtab is None:
+        return {}
+    return {i: symtab.data[i * 24 + 5] & 3
+            for i in range(len(symtab.data) // 24)}
+
+
+def global_objects(elf):
+    """Global data symbol name -> name of the section it sits in, for a
+    parsed object: GLOBAL or WEAK OBJECT symbols that are defined (any
+    section index but SHN_UNDEF; an index past the section table, ABS or
+    COMMON, is shown as the number) and not HIDDEN or INTERNAL. A C
+    `__hidden` global is a private static in the translation (see
+    TRANSLATING.md); private-layout compares those."""
+    vis = symbol_visibility(elf)
+    out = {}
+    for s in elf.symbols:
+        if s.type != 1 or s.bind not in (1, 2) or s.shndx == 0 or not s.name:
+            continue
+        if vis.get(s.idx, 0) in (1, 2):
+            continue
+        out[s.name] = (elf.sections[s.shndx].name if s.shndx < len(elf.sections)
+                       else f"shndx {s.shndx:#x}")
+    return out
+
+
+def global_set(obj_path):
+    """(global_objects(), set of section names) of a compiled object; None
+    when it can't be read."""
+    if not os.path.exists(obj_path):
+        return None
+    try:
+        elf = BpfElf(obj_path)
+        return global_objects(elf), {s.name for s in elf.sections}
+    except Exception:
+        return None
+
+
+def compare_global_sets(want, got, got_sections):
+    """[(level, text)] for the C object's global data symbols `want` against
+    the Rust object's `got` (both name -> section), `got_sections` being the
+    Rust object's section names. A name in both is not compared further:
+    where it sits is the layout classes' business."""
+    level = GLOBAL_SET_MISSING_LEVEL
+    out = []
+    for n in sorted(set(want) - set(got)):
+        sec = want[n]
+        if sec != "license":
+            out.append((level, f"C global '{n}' ({sec}) is missing from the "
+                               f"Rust object"))
+            continue
+        instead = sorted(m for m, s in got.items() if s == "license")
+        if instead:
+            why = (f"the Rust object names its license "
+                   f"{', '.join(repr(m) for m in instead)} instead")
+        elif "license" in got_sections:
+            why = "the Rust object's license section has no global symbol"
+        else:
+            why = "the Rust object has no license and loads as non-GPL"
+        out.append((level, f"C global '{n}' (license section) is missing: "
+                           f"{why}"))
+    for n in sorted(set(got) - set(want)):
+        out.append(("WARN", f"extra global '{n}' ({got[n]}): the skeleton "
+                            f"gets a member the C object has not"))
+    return out
+
+
+def check_global_set(name):
+    c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    if os.path.exists(c_obj + ".corig"):
+        c_obj = c_obj + ".corig"
+    want = global_set(c_obj)
+    got = global_set(os.path.join(REPO, "bld", f"{name}.bpf.o"))
+    if want is None or got is None:
+        return
+    yield from compare_global_sets(want[0], got[0], got[1])
 
 
 def check_test_tags(name, rs_raw):
@@ -689,6 +791,8 @@ def lint(name):
         emit(level, "variant-pair", text)
     for level, text in check_program_set(name):
         emit(level, "program-set", text)
+    for level, text in check_global_set(name):
+        emit(level, "global-set", text)
     for level, text in check_test_tags(name, rs_raw):
         emit(level, "test-tags", text)
     for level, text in check_decl_tags(name):

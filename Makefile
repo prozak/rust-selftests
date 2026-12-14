@@ -20,6 +20,9 @@
 #                        affected test(s) in the guest
 #   make restore-<name>  put the original C object back and rebuild harness
 #   make status          translation coverage vs the kernel progs/ directory
+#   make verus-<name>    Verus proof of the copy verus/<name>.rs, whose BPF
+#                        build must have bld/<name>.bpf.o's instructions
+#                        (VERUS in config.mk; docs/verus-feasibility.md)
 #
 # Configuration (override via environment or command line):
 #   BUILD_DIR         root of the QEMU build tree (default .build/); the
@@ -118,6 +121,13 @@ PROGS := $(patsubst progs/%.rs,%,$(wildcard progs/*.rs))
 # translation of the C program <n>, built to bld/idiomatic/<n>.bpf.o. The
 # rules below take the stem idiomatic/<n>: $(notdir $*) is the C side's name.
 VARIANTS := $(patsubst progs/idiomatic/%.rs,%,$(wildcard progs/idiomatic/*.rs))
+# Verus copies (docs/verus-feasibility.md): verus/<n>.rs is an annotated copy
+# of progs/<n>.rs, built by the same rules to bld/verus/<n>.bpf.o (stem
+# verus/<n>, C side $(notdir $*)) only by `make verus-<n>`: not in `all`, not
+# gated, in no baseline. verus/specs.rs is the shared trusted part they include.
+VERUS_PROGS := $(filter-out specs,$(patsubst verus/%.rs,%,$(wildcard verus/*.rs)))
+# The source of the stem being made: progs/<stem>.rs, but verus/<n>.rs as is.
+SRC_RS = $(if $(filter verus/%,$*),$*.rs,progs/$*.rs)
 
 # RUSTBPF too: the drivers (ci_nightly.py, gate.py) run make again.
 export KERNEL_SRC SELFTESTS_SRC SELFTESTS_OUTPUT LLVM_PREFIX RUSTBPF
@@ -167,7 +177,9 @@ KEEPS := $(addprefix $(BLDDIR)/,$(addsuffix .keep,$(PROGS)))
 VARIANT_KEEPS := $(addprefix $(BLDDIR)/idiomatic/,$(addsuffix .keep,$(VARIANTS)))
 $(KEEPS): $(BLDDIR)/%.keep: $(SELFTESTS_OUTPUT)/%.bpf.o
 $(VARIANT_KEEPS): $(BLDDIR)/idiomatic/%.keep: $(SELFTESTS_OUTPUT)/%.bpf.o
-$(KEEPS) $(VARIANT_KEEPS):
+VERUS_KEEPS := $(addprefix $(BLDDIR)/verus/,$(addsuffix .keep,$(VERUS_PROGS)))
+$(VERUS_KEEPS): $(BLDDIR)/verus/%.keep: $(SELFTESTS_OUTPUT)/%.bpf.o
+$(KEEPS) $(VARIANT_KEEPS) $(VERUS_KEEPS):
 	@mkdir -p $(@D)
 	@src=$<; [ -f $<.corig ] && src=$<.corig; \
 	$(LLVM_READELF) -s $$src | \
@@ -196,16 +208,19 @@ $(foreach h,$(wildcard progs/hand/*.rs),$(eval $(BLDDIR)/$(notdir $(h:.rs=)).bc:
 # `// RUSTC_OPT_LEVEL: <0-3|s|z>` in a translation overrides OPT_LEVEL for
 # that one object (the later -C opt-level wins): for a loop whose verifier
 # cost depends on the exact code shape (pyperf600_nounroll).
-$(BLDDIR)/%.bc: progs/%.rs $(BLDDIR)/libbpf_rs_core.rlib
+# The source is $(SRC_RS) (second expansion: it needs the stem), so the stem
+# verus/<n> finds verus/<n>.rs and keeps that stem for every later stage.
+.SECONDEXPANSION:
+$(BLDDIR)/%.bc: $$(SRC_RS) $(BLDDIR)/libbpf_rs_core.rlib
 	@mkdir -p $(@D)
 	$(RUSTFLAGS_ENV) $(RUSTC) --edition 2021 --crate-type rlib $(RUSTC_COMMON) \
-		$$(sed -n 's|^// RUSTC_OPT_LEVEL: \([0-3sz]\)\s*$$|-C opt-level=\1|p' progs/$*.rs) \
+		$$(sed -n 's|^// RUSTC_OPT_LEVEL: \([0-3sz]\)\s*$$|-C opt-level=\1|p' $(SRC_RS)) \
 		--sysroot=/dev/null -L$(DEPDIR) \
 		--extern btf=$(DEPDIR)/libbtf.rlib \
 		--extern btf_macros=$(BTF_MACROS) \
 		--extern bpf_rs_core=$(BLDDIR)/libbpf_rs_core.rlib \
 		-Zcrate-attr='feature(alloc_error_handler)' \
-		--crate-name $(subst /,__,$*) \
+		--crate-name $(subst /,_,$*) \
 		--emit=llvm-bc -o $@ $<
 
 # --- Link with libcore/liballoc/intrinsics ---
@@ -223,10 +238,14 @@ $(BLDDIR)/%-reloc.bc: $(BLDDIR)/%-linked.bc
 	$(BPF_POSTPROC) $< $@
 
 # --- Internalize (keep = C object ABI) + optimize ---
-KSYM_VAR_SRCS := $(shell grep -l '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
-$(patsubst progs/%.rs,$(BLDDIR)/%-opt.bc,$(KSYM_VAR_SRCS)): scripts/ksym_vars.py
-TYPE_ID_SRCS := $(shell grep -l '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
-$(patsubst progs/%.rs,$(BLDDIR)/%-opt.bc,$(TYPE_ID_SRCS)): scripts/type_id.py
+# MARKER_SRCS: the sources a marker grep looks at; $(call stems,...) turns
+# progs/<n>.rs, progs/idiomatic/<n>.rs, verus/<n>.rs into their stems.
+MARKER_SRCS := progs/*.rs $(wildcard progs/idiomatic/*.rs) $(wildcard verus/*.rs)
+stems = $(patsubst progs/%,%,$(1:.rs=))
+KSYM_VAR_SRCS := $(shell grep -l '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' $(MARKER_SRCS))
+$(patsubst %,$(BLDDIR)/%-opt.bc,$(call stems,$(KSYM_VAR_SRCS))): scripts/ksym_vars.py
+TYPE_ID_SRCS := $(shell grep -l '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' $(MARKER_SRCS))
+$(patsubst %,$(BLDDIR)/%-opt.bc,$(call stems,$(TYPE_ID_SRCS))): scripts/type_id.py
 # `// BTF_WEAK_KFUNC: name` marks a kfunc the C declares `__ksym __weak` (one
 # that may not exist in the running kernel, like test_ksyms_weak.c's
 # invalid_kfunc): rustc ignores #[linkage = "extern_weak"] on a foreign
@@ -240,15 +259,15 @@ $(BLDDIR)/uprobe_multi_usdt-opt.bc: PUBLIC_API_EXTRA = --internalize-public-api-
 
 $(BLDDIR)/%-opt.bc: $(BLDDIR)/%-reloc.bc $(BLDDIR)/%.keep
 	@set -e; src=$<; \
-	if grep -q '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' progs/$*.rs; then \
+	if grep -q '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' $(SRC_RS); then \
 		$(LLVM_DIS) $$src -o $@.ksyms.ll; \
-		python3 scripts/ksym_vars.py $@.ksyms.ll progs/$*.rs $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; \
+		python3 scripts/ksym_vars.py $@.ksyms.ll $(SRC_RS) $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; \
 		src=$@.ksyms.ll; \
 	fi; \
-	if grep -q '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' progs/$*.rs; then \
+	if grep -q '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' $(SRC_RS); then \
 		if [ "$$src" = "$<" ]; then $(LLVM_DIS) $$src -o $@.types.ll; \
 		else cp $$src $@.types.ll; fi; \
-		python3 scripts/type_id.py $@.types.ll progs/$*.rs $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; \
+		python3 scripts/type_id.py $@.types.ll $(SRC_RS) $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; \
 		src=$@.types.ll; \
 	fi; \
 	$(OPT) $(PUBLIC_API_EXTRA) $$(sed 's/^/--internalize-public-api-list=/' $(BLDDIR)/$*.keep | tr '\n' ' ') \
@@ -298,8 +317,8 @@ $(RUSTBPF)/btf_tags.py:
 # PIC default a read-only table of function pointers (verifier_callx_rodata)
 # is "read-only with relocations", a writable .data.rel.ro section, where
 # the C object has it in .rodata.
-ORDER_SRCS := $(shell grep -l '^// BPF_PROGRAM_ORDER:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
-$(patsubst progs/%.rs,$(BLDDIR)/%.bpf.o,$(ORDER_SRCS)): scripts/program_order.py
+ORDER_SRCS := $(shell grep -l '^// BPF_PROGRAM_ORDER:' $(MARKER_SRCS))
+$(patsubst %,$(BLDDIR)/%.bpf.o,$(call stems,$(ORDER_SRCS))): scripts/program_order.py
 # The objects the selftests link into multi-object skeletons (Makefile.skel's
 # `<skel>.skel.h-deps`) get the C object's ELF section flags, which libbpf's
 # static linker requires to be equal across the objects it merges.
@@ -307,34 +326,35 @@ LINKED_OBJS := $(shell [ -f $(SELFTESTS_SRC)/Makefile.skel ] && \
 	sed -n 's/^.*\.skel\.h-deps := //p' $(SELFTESTS_SRC)/Makefile.skel | tr ' ' '\n' | sed 's/\.bpf\.o$$//' | sort -u)
 $(patsubst %,$(BLDDIR)/%.bpf.o,$(LINKED_OBJS)): scripts/section_flags.py
 $(patsubst %,$(BLDDIR)/idiomatic/%.bpf.o,$(filter $(LINKED_OBJS),$(VARIANTS))): scripts/section_flags.py
-C_MEMBERS_SRCS := $(shell grep -l '^// BTF_C_MEMBERS:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
-$(patsubst progs/%.rs,$(BLDDIR)/%.bpf.o,$(C_MEMBERS_SRCS)): scripts/btf_c_members.py
+$(patsubst %,$(BLDDIR)/verus/%.bpf.o,$(filter $(LINKED_OBJS),$(VERUS_PROGS))): scripts/section_flags.py
+C_MEMBERS_SRCS := $(shell grep -l '^// BTF_C_MEMBERS:' $(MARKER_SRCS))
+$(patsubst %,$(BLDDIR)/%.bpf.o,$(call stems,$(C_MEMBERS_SRCS))): scripts/btf_c_members.py
 $(BLDDIR)/%.bpf.o: $(BLDDIR)/%-ksyms.bc scripts/naked_abi.py scripts/btf_graph_types.py scripts/private_sections.py \
 		scripts/maps_section.py scripts/btf_rename.py scripts/btf_map_slots.py scripts/btf_fn_ptrs.py scripts/btf_test_tags.py scripts/btf_type_tags.py scripts/btf_anon.py \
 		scripts/stack_args.py
 	$(LLVM_DIS) $< -o $@.abi.ll
-	python3 scripts/naked_abi.py $@.abi.ll progs/$*.rs
+	python3 scripts/naked_abi.py $@.abi.ll $(SRC_RS)
 	python3 scripts/stack_args.py $@.abi.ll
 	python3 scripts/btf_graph_types.py $@.abi.ll
 	python3 scripts/private_sections.py $@.abi.ll $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o \
-		$$(sed -n 's|^// C_LAYOUT: ||p' progs/$*.rs | tr ' ' '\n' | sed 's|^|--layout=|')
-	@if grep -q '^// BPF_PROGRAM_ORDER:' progs/$*.rs; then python3 scripts/program_order.py $@.abi.ll progs/$*.rs; fi
+		$$(sed -n 's|^// C_LAYOUT: ||p' $(SRC_RS) | tr ' ' '\n' | sed 's|^|--layout=|')
+	@if grep -q '^// BPF_PROGRAM_ORDER:' $(SRC_RS); then python3 scripts/program_order.py $@.abi.ll $(SRC_RS); fi
 	python3 scripts/maps_section.py $@.abi.ll
 	$(LLC) -march=bpfel -mcpu=v4 -relocation-model=static -filetype=obj -o $@.tmp $@.abi.ll
 	$(LLVM_OBJCOPY) \
 		--remove-section=.eh_frame --remove-section=.rel.eh_frame \
 		--remove-section=.gcc_except_table \
 		--strip-symbol=rust_eh_personality \
-		$$(sed -n 's|^// BTF_WEAK_KFUNC: \([A-Za-z_][A-Za-z_0-9]*\)\s*$$|--weaken-symbol=\1|p' progs/$*.rs) \
+		$$(sed -n 's|^// BTF_WEAK_KFUNC: \([A-Za-z_][A-Za-z_0-9]*\)\s*$$|--weaken-symbol=\1|p' $(SRC_RS)) \
 		$@.tmp $@
 	@rm -f $@.tmp $@.abi.ll
-	python3 scripts/btf_rename.py $@ progs/$*.rs
+	python3 scripts/btf_rename.py $@ $(SRC_RS)
 	python3 scripts/btf_map_slots.py $@
-	@if grep -q '^// BTF_FN_PTR:' progs/$*.rs; then python3 scripts/btf_fn_ptrs.py $@ progs/$*.rs; fi
-	@if grep -q '^// BTF_ANON$$' progs/$*.rs; then python3 scripts/btf_anon.py $@; fi
-	python3 scripts/btf_test_tags.py $@ progs/$*.rs
-	python3 scripts/btf_type_tags.py $@ progs/$*.rs
-	@if grep -q '^// BTF_C_MEMBERS:' progs/$*.rs; then python3 scripts/btf_c_members.py $@ $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o progs/$*.rs; fi
+	@if grep -q '^// BTF_FN_PTR:' $(SRC_RS); then python3 scripts/btf_fn_ptrs.py $@ $(SRC_RS); fi
+	@if grep -q '^// BTF_ANON$$' $(SRC_RS); then python3 scripts/btf_anon.py $@; fi
+	python3 scripts/btf_test_tags.py $@ $(SRC_RS)
+	python3 scripts/btf_type_tags.py $@ $(SRC_RS)
+	@if grep -q '^// BTF_C_MEMBERS:' $(SRC_RS); then python3 scripts/btf_c_members.py $@ $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o $(SRC_RS); fi
 	@if echo " $(LINKED_OBJS) " | grep -q " $(notdir $*) "; then python3 scripts/section_flags.py $@ $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; fi
 
 # --- Kernel verifier gate (all built objects), UML flavor only ---
@@ -364,6 +384,46 @@ test-idiomatic/%: $(BLDDIR)/idiomatic/%.bpf.o
 
 restore-idiomatic/%:
 	scripts/swap-and-test.sh $* c
+
+# --- Verus proofs over annotated copies (docs/verus-feasibility.md) ---
+# VERUS: the verus binary of a release on the project's rustc (config.mk).
+# make verus-<n>: the trusted-marker lint on verus/<n>.rs, Verus on it, then
+# the instructions of its BPF build bld/verus/<n>.bpf.o against those of the
+# gated bld/<n>.bpf.o: a proof counts only for code identical to the gated
+# translation. Not part of all, ci-fast, the nightly or accept. Verus runs
+# without MAKEFLAGS: under -j its rustc cannot reach make's jobserver and
+# Verus reports the warning as an internal error.
+VERUS ?=
+ifneq ($(filter verus verus-%,$(MAKECMDGOALS)),)
+ifeq ($(VERUS),)
+$(error VERUS is not set: put VERUS := <path to the verus binary> in config.mk or pass VERUS=... (docs/verus-feasibility.md))
+endif
+ifeq ($(shell [ -f '$(VERUS)' ] && [ -x '$(VERUS)' ] && echo ok),)
+$(error VERUS=$(VERUS) is not an executable file (docs/verus-feasibility.md))
+endif
+endif
+
+# Verus type-checks for the host: the bindings as a host rlib (the BPF asm!
+# templates are only checked at codegen), never linked into an object.
+$(BLDDIR)/verus/libbpf_rs_core.rlib: $(wildcard bpf-rs-core/src/*.rs)
+	@mkdir -p $(@D)
+	$(RUSTFLAGS_ENV) $(RUSTC) --edition 2021 --crate-type rlib --crate-name bpf_rs_core \
+		-C opt-level=3 --cap-lints allow -o $@ bpf-rs-core/src/lib.rs
+
+$(addprefix verus-,$(VERUS_PROGS)): verus-%: verus/%.rs verus/specs.rs scripts/verus_same_code.py $(BLDDIR)/verus/libbpf_rs_core.rlib \
+		$(BLDDIR)/verus/%.bpf.o $(BLDDIR)/%.bpf.o
+	python3 scripts/verus_same_code.py --lint $<
+	env -u MAKEFLAGS -u MFLAGS $(VERUS) --num-threads 4 --time $< --crate-type=lib \
+		--extern bpf_rs_core=$(BLDDIR)/verus/libbpf_rs_core.rlib -L $(BLDDIR)/verus
+	python3 scripts/verus_same_code.py --objdump $(LLVM_PREFIX)/bin/llvm-objdump \
+		$(BLDDIR)/verus/$*.bpf.o $(BLDDIR)/$*.bpf.o
+
+verus-%:
+	@echo "verus/$*.rs does not exist: make verus-<n> proves the copy verus/<n>.rs (docs/verus-feasibility.md)" >&2; exit 1
+
+verus: $(addprefix verus-,$(VERUS_PROGS))
+
+.PHONY: verus $(addprefix verus-,$(VERUS_PROGS))
 
 echo-kernel-src:
 	@echo $(KERNEL_SRC)

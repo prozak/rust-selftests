@@ -551,6 +551,26 @@ structures compile to BPF, so it is judged exactly like the first one.
 - A variant that will not build, load or pass is a finding: file it with
   the smallest reproducer, do not bend the variant until it passes.
 
+## Verus copies
+
+A translation may get a Verus-annotated copy, `verus/<name>.rs`, that proves
+a safety property (array indexes, packet bounds, loop offsets) with Verus.
+`docs/verus-feasibility.md` is the long form: the annotation pattern, what
+Verus accepts, the done criterion, the per-program table.
+
+- `progs/<name>.rs` is never edited for Verus: annotating it restructures the
+  bodies and changes the object hash. The copy carries every annotation behind
+  `cfg(verus_keep_ghost)`, so its normal build sees none.
+- `make verus-<name>` (needs `VERUS` in `config.mk`) runs the trust lint, Verus,
+  and then requires the copy's BPF build `bld/verus/<name>.bpf.o` to have the
+  same instructions as `bld/<name>.bpf.o`: after repairing a translation, carry
+  the change over to its copy.
+- Trusted code is `verus/specs.rs` plus functions with a
+  `// VERUS_TRUSTED: <reason>` line directly above them; `assume(`, `admit(`
+  and `external_body` anywhere else fail the lint.
+- Copies are not part of `all`, the gate, the prover, the nightly or
+  `accept.sh`, and have no baseline rows.
+
 ## Test-loader expectations (`__failure`, `__msg`, `__retval`, ...)
 
 Many selftests carry their assertions IN THE OBJECT, as BTF decl tags the

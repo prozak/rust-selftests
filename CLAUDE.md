@@ -77,6 +77,7 @@ that was already running when the links were made does not see them).
 | helper / map / ctx / prog-type bindings (NOT in rust-bpf) | `bpf-rs-core/src/{helpers,maps,ctx,progs}.rs`; `command grep -n 'fn bpf_<name>' bpf-rs-core/src/helpers.rs` |
 | built Rust objects | `bld/<name>.bpf.o` |
 | idiomatic variants (TRANSLATING.md "Idiomatic variants") | `progs/idiomatic/<name>.rs` -> `bld/idiomatic/<name>.bpf.o`; name `idiomatic/<name>` for every tool and baseline row, C side = `<name>` |
+| Verus copies (TRANSLATING.md "Verus copies", docs/verus-feasibility.md) | `verus/<name>.rs` + shared trusted `verus/specs.rs`; `make verus-<name>` (`VERUS` in `config.mk`): lint, Verus proof, `bld/verus/<name>.bpf.o` instructions = `bld/<name>.bpf.o`; not gated, no baseline |
 | gate baseline / logs | `qemu/gate/baseline.tsv` (name, rust_md5, c_md5, env_md5, verdict PASS/FAIL/NO-ORACLE, seconds, test_progs summary), `qemu/gate/logs/<name>.log` (Rust) and `<name>.c.log` (C re-check) |
 | prover baseline / waivers | `equiv/results/baseline.tsv`, `equiv/waivers.tsv` (in the toolchain hash: adding a waiver = full re-sweep) |
 | gate denylist / extra consumers | `scripts/known-bad-tests`, `scripts/extra-consumers` |

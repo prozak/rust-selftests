@@ -112,6 +112,59 @@ def test_header_drift_follows_quoted_includes_transitively():
     assert "| direct | unchanged | `progs/shared.h` |" in text
 
 
+def test_header_drift_counts_an_included_object_source():
+    progs = gap.BPF + "/progs/"
+    tree = {
+        progs + "test_cls_redirect.c": b'#include "test_cls_redirect.h"\nint r;\n',
+        progs + "test_cls_redirect.h": b"int h;\n",
+        progs + "test_cls_redirect_subprogs.c": b'#define SUBPROGS\n#include "test_cls_redirect.c"\n',
+        progs + "self.c": b'#include "self.c"\n',
+    }
+    after = dict(tree)
+    after[progs + "test_cls_redirect.c"] = b'#include "test_cls_redirect.h"\nint r = 1;\n'
+    after[progs + "self.c"] = b'#include "self.c"\nint s;\n'
+    report = gap.compare(tree, after, {"test_cls_redirect", "test_cls_redirect_subprogs", "self"}, {})
+    # The changed .c itself is source_changed, not drift; a self-include
+    # does not make it its own included file.
+    assert report["header_drift"] == [
+        {"name": "test_cls_redirect_subprogs", "source_changed": False,
+         "headers": [progs + "test_cls_redirect.c"]},
+    ]
+    report.update(base_commit="b", candidate_commit="c", patches=[])
+    assert ("| test_cls_redirect_subprogs | unchanged | `progs/test_cls_redirect.c` |"
+            in gap.markdown(report))
+
+
+def test_header_drift_follows_angle_bracket_includes_in_the_tree_only():
+    progs = gap.BPF + "/progs/"
+    tree = {
+        progs + "sendmsg4_prog.c": b"#include <linux/bpf.h>\n#include <bpf_sockopt_helpers.h>\n",
+        gap.BPF + "/bpf_sockopt_helpers.h": b"int helpers;\n",
+        progs + "nested.c": b'#include "sub/outer.h"\n',
+        progs + "sub/outer.h": b"#include <beside.h>\n",
+        progs + "sub/beside.h": b"int beside;\n",
+    }
+    after = dict(tree)
+    after[gap.BPF + "/bpf_sockopt_helpers.h"] = b"int helpers = 1;\n"
+    after[progs + "sub/beside.h"] = b"int beside = 1;\n"
+    # <linux/bpf.h> is not in the tree; <beside.h> is only beside its
+    # includer, which is not an -I directory.
+    assert gap.includes(tree, progs + "sendmsg4_prog.c") == {gap.BPF + "/bpf_sockopt_helpers.h"}
+    assert gap.includes(tree, progs + "nested.c") == {progs + "sub/outer.h"}
+    report = gap.compare(tree, after, {"sendmsg4_prog", "nested"}, {})
+    assert report["header_drift"] == [
+        {"name": "sendmsg4_prog", "source_changed": False,
+         "headers": [gap.BPF + "/bpf_sockopt_helpers.h"]},
+    ]
+
+
+def test_markdown_renders_a_report_without_header_drift():
+    report = gap.compare({}, {}, set(), {})
+    del report["header_drift"]
+    report.update(base_commit="b", candidate_commit="c", patches=[])
+    assert "## Translations including a changed header (0)" in gap.markdown(report)
+
+
 def patches(repo, directory, count=2):
     directory.mkdir()
     names = []

@@ -89,22 +89,28 @@ def delta(path, before, after, tags):
     }
 
 
-INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+INCLUDE = re.compile(r'^\s*#\s*include\s+(?:"([^"]+)"|<([^>]+)>)', re.M)
 
 
 def includes(tree, path, memo=None):
-    """Tree paths reachable from path through quoted includes, followed
-    textually (conditional ones count). Each name resolves, first hit wins,
-    against the including file's directory, progs/ and the selftests root;
-    a name found nowhere in the tree (vmlinux.h, libbpf) is dropped."""
+    """Tree paths reachable from path through includes, followed textually
+    (conditional ones count). Each name resolves, first hit wins: a quoted
+    one against the including file's directory, progs/ and the selftests
+    root, an angle-bracket one against progs/ and the root only (the -I
+    paths). A name found nowhere in the tree (vmlinux.h, libbpf, system
+    headers) is dropped."""
     memo = {} if memo is None else memo
     seen, todo = set(), [path]
     while todo:
         current = todo.pop()
         if current not in memo:
             found = []
-            for name in INCLUDE.findall(tree[current].decode(errors="replace")):
-                for directory in (posixpath.dirname(current), BPF + "/progs", BPF):
+            for quoted, angled in INCLUDE.findall(tree[current].decode(errors="replace")):
+                name = quoted or angled
+                directories = (BPF + "/progs", BPF)
+                if quoted:
+                    directories = (posixpath.dirname(current),) + directories
+                for directory in directories:
                     candidate = posixpath.normpath(posixpath.join(directory, name))
                     if candidate in tree:
                         found.append(candidate)
@@ -143,10 +149,11 @@ def compare(before, after, translations, exclusions):
             loaders.append(row)
         if path.startswith(BPF + "/prog_tests/") and path.endswith(".c"):
             consumers.append(row)
-    # A translation whose own .c is unchanged still drifts when a header it
-    # reaches changed (issue #91: the strobemeta.h twins).
-    changed_headers = {p for p in before.keys() | after.keys()
-                       if p.endswith(".h") and before.get(p) != after.get(p)}
+    # A translation whose own .c is unchanged still drifts when a file it
+    # includes changed: a header (issue #91: the strobemeta.h twins) or
+    # another object's .c (test_cls_redirect_subprogs).
+    changed_files = {p for p in before.keys() | after.keys()
+                       if before.get(p) != after.get(p)}
     drift, memo_before, memo_after = [], {}, {}
     for name in sorted((old | new) & translations):
         source = prefix + name + ".c"
@@ -155,10 +162,12 @@ def compare(before, after, translations, exclusions):
             reached |= includes(before, source, memo_before)
         if source in after:
             reached |= includes(after, source, memo_after)
-        if reached & changed_headers:
+        # The own .c is source_changed, even if an include cycle reaches it.
+        reached.discard(source)
+        if reached & changed_files:
             drift.append({"name": name,
                           "source_changed": before.get(source) != after.get(source),
-                          "headers": sorted(reached & changed_headers)})
+                          "headers": sorted(reached & changed_files)})
     return {
         "coverage": {
             "base_objects": len(old), "candidate_objects": len(new),
@@ -227,11 +236,12 @@ def markdown(report):
             ", ".join(coverage["translations_absent_at_candidate"]) or "None.", "",
             "## Candidate non-targets", ""]
     out += [f"- {name}: {reason}" for name, reason in coverage["candidate_non_targets"].items()] or ["None."]
-    drift = report["header_drift"]
+    drift = report.get("header_drift", [])
     out += ["", f"## Translations including a changed header ({len(drift)})", "",
+            "Any included file counts, also another object's .c.",
             "Rows whose own .c is unchanged are twins the changed-object lists above do not show.", ""]
     if drift:
-        out += ["| Translation | Own .c | Changed headers |", "|---|---|---|"]
+        out += ["| Translation | Own .c | Changed headers (or other included files) |", "|---|---|---|"]
         for row in drift:
             shown = ", ".join(f"`{posixpath.relpath(h, BPF)}`" for h in row["headers"])
             out.append(f"| {row['name']} | {'changed' if row['source_changed'] else 'unchanged'} | {shown} |")

@@ -54,6 +54,24 @@ ENV_FILES = ["scripts/swap-and-test.sh", "scripts/affected_tests.py",
              "scripts/gate-bench-run"]
 
 
+def split_name(name, repo=None):
+    """(row key, C name, Rust object) of a name on the command line: an
+    idiomatic variant `idiomatic/<n>` (TRANSLATING.md) keeps its own rows
+    and logs and runs bld/idiomatic/<n>.bpf.o in the slot of the C object
+    <n>; the swap scripts, consumers, known-bad-tests and gate-serial only
+    ever see <n>. Any other name is all three of itself."""
+    key, c_name, rust_obj = guard.split_name(name, str(repo or REPO))
+    return key, c_name, Path(rust_obj)
+
+
+def corpus_names(repo=None):
+    """Every translation in progs/, then every variant in progs/idiomatic/."""
+    progs = Path(repo or REPO) / "progs"
+    return (sorted(p.stem for p in progs.glob("*.rs"))
+            + sorted(f"{guard.VARIANT_DIR}/{p.stem}"
+                     for p in (progs / guard.VARIANT_DIR).glob("*.rs")))
+
+
 def stop_children():
     with CHILD_LOCK:
         for child in CHILDREN:
@@ -258,7 +276,7 @@ def make_env(repo, kernel, c_dir, error):
         if (given if key == "FLAVOR" else os.path.realpath(given)) != value:
             error(f"requires {key}={value}")
     env.update(expected)
-    for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "SWAP_ONLY"):
+    for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "SWAP_ONLY", "RUST_OBJ"):
         env.pop(key, None)
     env.setdefault("LLVM_PREFIX", paths.LLVM_PREFIX)
     env.setdefault("QEMU_CPUS", "4")
@@ -401,13 +419,16 @@ class Gate:
     object otherwise, and as the rerun of anything but a PASS); the shared
     environment (the one given to the constructor) runs through
     swap-and-test.sh in the shared tree. on_row(name, result) is called
-    for every finished object, under the gate's lock.
+    for every finished object, under the gate's lock. Names are row keys
+    (split_name): an idiomatic variant runs in its C object's slot, with
+    its own object as RUST_OBJ, and logs under its own name.
     """
 
     SLOTS = 2  # layers per worker: one the guest runs, one the host builds
 
-    def __init__(self, *, run, env, log_dir, timeout, base, on_row, spawn=None):
+    def __init__(self, *, run, env, log_dir, timeout, base, on_row, spawn=None, repo=None):
         self.run = run
+        self.repo = Path(repo or REPO)
         self.spawn = spawn
         self.guests = {}       # GATE_DIR -> Guest
         self.boots = {}        # GATE_DIR -> guests booted, for the log names
@@ -421,13 +442,22 @@ class Gate:
         self.workers = []
         self.active_by_worker = {}
 
+    def swap(self, name, env, which):
+        """The C name the swap scripts take for `name`, and their
+        environment: a variant's Rust object goes in as RUST_OBJ."""
+        _key, c_name, rust_obj = split_name(name, self.repo)
+        if c_name != name and which == "rust":
+            env = dict(env, RUST_OBJ=str(rust_obj))
+        return c_name, env
+
     def classic(self, name, wenv, which, log):
         """One object alone in a fresh guest: gate-overlay.sh over
         <worker>/upper (never a slot, which may hold the next object)."""
-        rc = self.run(["scripts/gate-overlay.sh", wenv["GATE_DIR"], name, which],
-                      log, wenv, self.timeout)
+        c_name, senv = self.swap(name, wenv, which)
+        rc = self.run(["scripts/gate-overlay.sh", wenv["GATE_DIR"], c_name, which],
+                      log, senv, self.timeout)
         under_kvm(log, self.allow_tcg, self.base)
-        return rc, *runtime_result(name, rc, log.read_text(errors="replace"))
+        return rc, *runtime_result(c_name, rc, log.read_text(errors="replace"))
 
     def gate_overlay(self, name, wenv):
         """The classic way, one guest per object (a worker without spawn)."""
@@ -449,8 +479,9 @@ class Gate:
         log = self.log_dir / f"{name}.log"
         slot_dir = Path(wenv["GATE_DIR"]) / f"s{slot}"
         start = time.monotonic()
-        rc = self.run(["scripts/gate-overlay.sh", str(slot_dir), name, "rust"],
-                      log, dict(wenv, GATE_PREPARE="1"), self.timeout)
+        c_name, senv = self.swap(name, wenv, "rust")
+        rc = self.run(["scripts/gate-overlay.sh", str(slot_dir), c_name, "rust"],
+                      log, dict(senv, GATE_PREPARE="1"), self.timeout)
         seconds = time.monotonic() - start
         with log.open("ab") as out:
             out.write(f"[gate] step 1 took {seconds:.2f} s (rc {rc})\n".encode())
@@ -485,8 +516,9 @@ class Gate:
         object. A step-1 failure (no consumer, a build error) is judged as
         it is: the classic path would fail the same step."""
         name, log, rc = prepared["name"], prepared["log"], prepared["rc"]
+        c_name = split_name(name, self.repo)[1]
         if rc:
-            verdict, note = runtime_result(name, rc, log.read_text(errors="replace"))
+            verdict, note = runtime_result(c_name, rc, log.read_text(errors="replace"))
             return dict(verdict=verdict, exit=rc, summary=note,
                         c_exit=0, c_verdict="NOT-RUN", c_summary="")
         guest = self.guest_for(wenv)
@@ -504,7 +536,7 @@ class Gate:
         if not guest.checked:
             under_kvm(guest.log, self.allow_tcg, self.base, booted=True)
             guest.checked = True
-        verdict, note = runtime_result(name, rc, log.read_text(errors="replace"))
+        verdict, note = runtime_result(c_name, rc, log.read_text(errors="replace"))
         if verdict == "FAIL":
             guest.stop()
             self.guests.pop(wenv["GATE_DIR"], None)
@@ -533,14 +565,15 @@ class Gate:
         if "GATE_DIR" in wenv:
             return self.gate_overlay(name, wenv)
         log = self.log_dir / f"{name}.log"
-        rc = self.run(["scripts/swap-and-test.sh", name, "rust"], log, wenv, self.timeout)
+        c_name, senv = self.swap(name, wenv, "rust")
+        rc = self.run(["scripts/swap-and-test.sh", c_name, "rust"], log, senv, self.timeout)
         under_kvm(log, self.allow_tcg, self.base)
-        verdict, note = runtime_result(name, rc, log.read_text(errors="replace"))
+        verdict, note = runtime_result(c_name, rc, log.read_text(errors="replace"))
         c_env = wenv if verdict == "FAIL" else dict(wenv, SWAP_ONLY="1")
         c_log = self.log_dir / f"{name}.c.log"
-        c_rc = self.run(["scripts/swap-and-test.sh", name, "c"], c_log, c_env, self.timeout)
+        c_rc = self.run(["scripts/swap-and-test.sh", c_name, "c"], c_log, c_env, self.timeout)
         under_kvm(c_log, self.allow_tcg, self.base)
-        c_verdict, c_note = runtime_result(name, c_rc, c_log.read_text(errors="replace"))
+        c_verdict, c_note = runtime_result(c_name, c_rc, c_log.read_text(errors="replace"))
         # No consumer is an explicit limitation, not an infrastructure failure.
         if c_rc and c_verdict != "NO-ORACLE":
             if verdict != "FAIL" or c_verdict != "FAIL" or not c_note.startswith("Summary:"):
@@ -611,13 +644,15 @@ class Gate:
         tree for everything. `seconds` (name -> the last recorded run time)
         orders the parallel queue longest first, the standard greedy
         against a long object landing last; names without a record (new
-        translations) go first."""
+        translations) go first. gate-serial lists C names: a variant of a
+        serial object runs alone too."""
         self.workers = list(workers)
         if len(self.workers) == 1:
             self.worker_loop(0, list(names))
             return
         with ThreadPoolExecutor(max_workers=len(self.workers)) as pool:
-            queue = longest_first([n for n in names if n not in serial], seconds or {})
+            queue = longest_first([n for n in names if not self.is_serial(n, serial)],
+                                  seconds or {})
             try:
                 for future in [pool.submit(self.worker_loop, k, queue)
                                for k in range(len(self.workers))]:
@@ -627,10 +662,14 @@ class Gate:
         # The classic way, alone in the shared tree: stress tests another
         # VM's load would perturb (see scripts/gate-serial).
         self.workers.append(self.shared_env)
-        self.worker_loop(len(self.workers) - 1, [n for n in names if n in serial])
+        self.worker_loop(len(self.workers) - 1, [n for n in names if self.is_serial(n, serial)])
+
+    def is_serial(self, name, serial):
+        return split_name(name, self.repo)[1] in serial
 
     def active_in_shared_tree(self):
-        """Objects a worker had swapped into the shared tree when it stopped;
+        """The C names of the objects a worker had swapped into the shared
+        tree when it stopped (what `swap-and-test.sh <name> c` restores);
         overlay workers never touch it."""
-        return [name for k, name in list(self.active_by_worker.items())
+        return [split_name(name, self.repo)[1] for k, name in list(self.active_by_worker.items())
                 if self.workers[k] is self.shared_env]

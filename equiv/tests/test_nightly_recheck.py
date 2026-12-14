@@ -55,6 +55,26 @@ def test_prove_runs_check_like_the_nightly(tmp_path, monkeypatch):
     assert rc.prove("slow", log, {}, 180)[0] == "TIMEOUT"
 
 
+def test_prove_names_both_objects_of_an_idiomatic_variant(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(argv, log, env, timeout=None):
+        seen.append(argv)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(PROVED)
+        return 1
+    monkeypatch.setattr(rc.qemu_gate, "run", fake_run)
+    monkeypatch.setattr(rc.guard, "REPO", str(tmp_path / "repo"))
+    monkeypatch.setattr(rc.guard, "DEFAULT_C_DIR", str(tmp_path / "c"))
+    rc.prove("slow", tmp_path / "recheck/slow.1.log", {}, 180)
+    rc.prove("idiomatic/slow", tmp_path / "recheck/idiomatic/slow.1.log", {}, 180)
+    assert seen == [
+        [sys.executable, "-u", "equiv/check.py", "slow", "--timeout", "30000"],
+        [sys.executable, "-u", "equiv/check.py", "idiomatic/slow",
+         "--rust-obj", str(tmp_path / "repo/bld/idiomatic/slow.bpf.o"),
+         "--c-obj", str(tmp_path / "c/slow.bpf.o"), "--timeout", "30000"]]
+
+
 @pytest.fixture
 def run(tmp_path, monkeypatch):
     """A run directory; the prover, pgrep, the lock and the environment faked."""

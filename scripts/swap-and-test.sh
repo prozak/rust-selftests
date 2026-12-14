@@ -47,7 +47,8 @@ ORIG="${OUT}/${NAME}.bpf.o.corig"
 [ -f "${ORIG}" ] || cp "${OUT}/${NAME}.bpf.o" "${ORIG}"
 
 case "${WHICH}" in
-    rust) SRC="${HERE}/bld/${NAME}.bpf.o" ;;
+    # RUST_OBJ: another object for the slot (an idiomatic variant's)
+    rust) SRC="${RUST_OBJ:-${HERE}/bld/${NAME}.bpf.o}" ;;
     c)    SRC="${ORIG}" ;;
     *)    echo "usage: $0 <prog-name> <rust|c>" >&2; exit 1 ;;
 esac

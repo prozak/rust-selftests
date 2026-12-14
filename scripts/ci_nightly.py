@@ -131,7 +131,7 @@ def main(argv=None):
     locks = qemu_gate.take_locks([nightly / ".lock", C_DIR / ".ci-nightly.lock"], ap.error)  # noqa: F841
     out = (args.out or nightly / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")).resolve()
     out.mkdir(parents=True, exist_ok=False)
-    names = sorted(p.stem for p in (REPO / "progs").glob("*.rs"))
+    names = qemu_gate.corpus_names(REPO)
     if not names:
         ap.error("empty translation corpus")
     report = dict(status="RUNNING", commit=git("rev-parse", "HEAD").decode().strip(),
@@ -192,7 +192,7 @@ def main(argv=None):
 
     gate = qemu_gate.Gate(run=run, env=env, log_dir=out / "runtime",
                           timeout=args.runtime_timeout, base=out, on_row=record,
-                          spawn=qemu_gate.spawn)
+                          spawn=qemu_gate.spawn, repo=REPO)
     handlers = {sig: signal.signal(sig, interrupted)
                 for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
@@ -203,13 +203,17 @@ def main(argv=None):
         require("rebuild", make + ["-B", f"-j{args.build_jobs}", "all"])
         require("translint", [sys.executable, "scripts/translint.py"])
         pristine()
-        missing = [n for n in names if not (C_DIR / f"{n}.bpf.o").is_file()
-                   or not (REPO / "bld" / f"{n}.bpf.o").is_file()]
+        objects = {}     # name -> (C object, Rust object); a variant: idiomatic/<n>
+        for n in names:
+            _key, c_name, rust_obj = qemu_gate.split_name(n, REPO)
+            objects[n] = (C_DIR / f"{c_name}.bpf.o", rust_obj)
+        missing = [n for n in names if not objects[n][0].is_file()
+                   or not objects[n][1].is_file()]
         if missing:
             raise RuntimeError("missing objects: " + ", ".join(missing))
         thash = guard.tool_hash()
-        hashes = {n: dict(c=guard.md5(C_DIR / f"{n}.bpf.o"),
-                          r=guard.md5(REPO / "bld" / f"{n}.bpf.o"), t=thash) for n in names}
+        hashes = {n: dict(c=guard.md5(objects[n][0]), r=guard.md5(objects[n][1]), t=thash)
+                  for n in names}
         (out / "object-hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
         # Preserve tool versions and kernel/module identities with the reports.
         require("toolchain", ["bash", "-ec", 'rustc --version; "$LLVM_PREFIX/bin/llc" --version; git -C "$KERNEL_SRC" rev-parse HEAD'])
@@ -221,7 +225,8 @@ def main(argv=None):
 
         def prove(name):
             log = out / "proof" / f"{name}.log"
-            rc = run([sys.executable, "-u", "equiv/check.py", name, "--timeout", "30000"],
+            rc = run([sys.executable, "-u", "equiv/check.py",
+                      *guard.check_args(name, str(C_DIR), str(REPO)), "--timeout", "30000"],
                      log, env, args.proof_timeout)
             verdict, detail = guard.classify(log.read_text(errors="replace"), rc)
             if rc == 124 and verdict != "INEQUIV":
@@ -282,8 +287,8 @@ def main(argv=None):
             for n, r in report["runtime"].items()})
         require("restore-before-codegen", make + ["restore-all"])
         pristine()
-        if any(guard.md5(C_DIR / f"{n}.bpf.o") != h["c"]
-               or guard.md5(REPO / "bld" / f"{n}.bpf.o") != h["r"] for n, h in hashes.items()):
+        if any(guard.md5(objects[n][0]) != h["c"]
+               or guard.md5(objects[n][1]) != h["r"] for n, h in hashes.items()):
             raise RuntimeError("objects changed after proof; codegen evidence would be stale")
         failed |= bool(stage("codegen", [sys.executable, "codegen/compare.py",
                                        "--baseline", str(out / "baseline-after.tsv"),

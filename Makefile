@@ -114,11 +114,16 @@ RUSTC_COMMON := --target $(TARGET) -C opt-level=$(OPT_LEVEL) -C panic=unwind -C 
 	-Z unstable-options -Z threads=64 --remap-path-prefix=$(CURDIR)=/rust-selftests
 
 PROGS := $(patsubst progs/%.rs,%,$(wildcard progs/*.rs))
+# Idiomatic variants (TRANSLATING.md): progs/idiomatic/<n>.rs is a second
+# translation of the C program <n>, built to bld/idiomatic/<n>.bpf.o. The
+# rules below take the stem idiomatic/<n>: $(notdir $*) is the C side's name.
+VARIANTS := $(patsubst progs/idiomatic/%.rs,%,$(wildcard progs/idiomatic/*.rs))
 
 # RUSTBPF too: the drivers (ci_nightly.py, gate.py) run make again.
 export KERNEL_SRC SELFTESTS_SRC SELFTESTS_OUTPUT LLVM_PREFIX RUSTBPF
 
-all: $(addprefix $(BLDDIR)/,$(addsuffix .bpf.o,$(PROGS))) $(BLDDIR)/vmlinux.btf
+all: $(addprefix $(BLDDIR)/,$(addsuffix .bpf.o,$(PROGS))) $(BLDDIR)/vmlinux.btf \
+	$(addprefix $(BLDDIR)/idiomatic/,$(addsuffix .bpf.o,$(VARIANTS)))
 
 # What the objects take from rust-bpf, built with this LLVM and this rustc.
 # Not its default goal: that builds the sched_ext ports and the corpus,
@@ -158,8 +163,12 @@ $(BLDDIR)/vmlinux.btf: $(VMLINUX_BTF)
 # intermediate file, and make does not recreate a missing intermediate
 # unless its prerequisite is newer than the final object.
 KEEPS := $(addprefix $(BLDDIR)/,$(addsuffix .keep,$(PROGS)))
+# A variant's keep is its C object's (the same recipe, stem <n>).
+VARIANT_KEEPS := $(addprefix $(BLDDIR)/idiomatic/,$(addsuffix .keep,$(VARIANTS)))
 $(KEEPS): $(BLDDIR)/%.keep: $(SELFTESTS_OUTPUT)/%.bpf.o
-	@mkdir -p $(BLDDIR)
+$(VARIANT_KEEPS): $(BLDDIR)/idiomatic/%.keep: $(SELFTESTS_OUTPUT)/%.bpf.o
+$(KEEPS) $(VARIANT_KEEPS):
+	@mkdir -p $(@D)
 	@src=$<; [ -f $<.corig ] && src=$<.corig; \
 	$(LLVM_READELF) -s $$src | \
 		awk '$$4 ~ /FUNC|OBJECT/ && $$5 ~ /GLOBAL|WEAK/ && $$7 != "UND" {print $$8}' | \
@@ -188,7 +197,7 @@ $(foreach h,$(wildcard progs/hand/*.rs),$(eval $(BLDDIR)/$(notdir $(h:.rs=)).bc:
 # that one object (the later -C opt-level wins): for a loop whose verifier
 # cost depends on the exact code shape (pyperf600_nounroll).
 $(BLDDIR)/%.bc: progs/%.rs $(BLDDIR)/libbpf_rs_core.rlib
-	@mkdir -p $(BLDDIR)
+	@mkdir -p $(@D)
 	$(RUSTFLAGS_ENV) $(RUSTC) --edition 2021 --crate-type rlib $(RUSTC_COMMON) \
 		$$(sed -n 's|^// RUSTC_OPT_LEVEL: \([0-3sz]\)\s*$$|-C opt-level=\1|p' progs/$*.rs) \
 		--sysroot=/dev/null -L$(DEPDIR) \
@@ -196,7 +205,7 @@ $(BLDDIR)/%.bc: progs/%.rs $(BLDDIR)/libbpf_rs_core.rlib
 		--extern btf_macros=$(BTF_MACROS) \
 		--extern bpf_rs_core=$(BLDDIR)/libbpf_rs_core.rlib \
 		-Zcrate-attr='feature(alloc_error_handler)' \
-		--crate-name $* \
+		--crate-name $(subst /,__,$*) \
 		--emit=llvm-bc -o $@ $<
 
 # --- Link with libcore/liballoc/intrinsics ---
@@ -214,9 +223,9 @@ $(BLDDIR)/%-reloc.bc: $(BLDDIR)/%-linked.bc
 	$(BPF_POSTPROC) $< $@
 
 # --- Internalize (keep = C object ABI) + optimize ---
-KSYM_VAR_SRCS := $(shell grep -l '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' progs/*.rs)
+KSYM_VAR_SRCS := $(shell grep -l '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
 $(patsubst progs/%.rs,$(BLDDIR)/%-opt.bc,$(KSYM_VAR_SRCS)): scripts/ksym_vars.py
-TYPE_ID_SRCS := $(shell grep -l '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' progs/*.rs)
+TYPE_ID_SRCS := $(shell grep -l '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
 $(patsubst progs/%.rs,$(BLDDIR)/%-opt.bc,$(TYPE_ID_SRCS)): scripts/type_id.py
 # `// BTF_WEAK_KFUNC: name` marks a kfunc the C declares `__ksym __weak` (one
 # that may not exist in the running kernel, like test_ksyms_weak.c's
@@ -233,13 +242,13 @@ $(BLDDIR)/%-opt.bc: $(BLDDIR)/%-reloc.bc $(BLDDIR)/%.keep
 	@set -e; src=$<; \
 	if grep -q '^// BTF_KSYM:\|^// BTF_KCONFIG:\|^// BTF_EXTERN:' progs/$*.rs; then \
 		$(LLVM_DIS) $$src -o $@.ksyms.ll; \
-		python3 scripts/ksym_vars.py $@.ksyms.ll progs/$*.rs $(SELFTESTS_OUTPUT)/$*.bpf.o; \
+		python3 scripts/ksym_vars.py $@.ksyms.ll progs/$*.rs $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; \
 		src=$@.ksyms.ll; \
 	fi; \
 	if grep -q '^// BTF_TYPE_ID:\|^// BTF_TYPE_INFO:\|^// BTF_ENUM_VALUE:' progs/$*.rs; then \
 		if [ "$$src" = "$<" ]; then $(LLVM_DIS) $$src -o $@.types.ll; \
 		else cp $$src $@.types.ll; fi; \
-		python3 scripts/type_id.py $@.types.ll progs/$*.rs $(SELFTESTS_OUTPUT)/$*.bpf.o; \
+		python3 scripts/type_id.py $@.types.ll progs/$*.rs $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; \
 		src=$@.types.ll; \
 	fi; \
 	$(OPT) $(PUBLIC_API_EXTRA) $$(sed 's/^/--internalize-public-api-list=/' $(BLDDIR)/$*.keep | tr '\n' ' ') \
@@ -289,7 +298,7 @@ $(RUSTBPF)/btf_tags.py:
 # PIC default a read-only table of function pointers (verifier_callx_rodata)
 # is "read-only with relocations", a writable .data.rel.ro section, where
 # the C object has it in .rodata.
-ORDER_SRCS := $(shell grep -l '^// BPF_PROGRAM_ORDER:' progs/*.rs)
+ORDER_SRCS := $(shell grep -l '^// BPF_PROGRAM_ORDER:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
 $(patsubst progs/%.rs,$(BLDDIR)/%.bpf.o,$(ORDER_SRCS)): scripts/program_order.py
 # The objects the selftests link into multi-object skeletons (Makefile.skel's
 # `<skel>.skel.h-deps`) get the C object's ELF section flags, which libbpf's
@@ -297,7 +306,8 @@ $(patsubst progs/%.rs,$(BLDDIR)/%.bpf.o,$(ORDER_SRCS)): scripts/program_order.py
 LINKED_OBJS := $(shell [ -f $(SELFTESTS_SRC)/Makefile.skel ] && \
 	sed -n 's/^.*\.skel\.h-deps := //p' $(SELFTESTS_SRC)/Makefile.skel | tr ' ' '\n' | sed 's/\.bpf\.o$$//' | sort -u)
 $(patsubst %,$(BLDDIR)/%.bpf.o,$(LINKED_OBJS)): scripts/section_flags.py
-C_MEMBERS_SRCS := $(shell grep -l '^// BTF_C_MEMBERS:' progs/*.rs)
+$(patsubst %,$(BLDDIR)/idiomatic/%.bpf.o,$(filter $(LINKED_OBJS),$(VARIANTS))): scripts/section_flags.py
+C_MEMBERS_SRCS := $(shell grep -l '^// BTF_C_MEMBERS:' progs/*.rs $(wildcard progs/idiomatic/*.rs))
 $(patsubst progs/%.rs,$(BLDDIR)/%.bpf.o,$(C_MEMBERS_SRCS)): scripts/btf_c_members.py
 $(BLDDIR)/%.bpf.o: $(BLDDIR)/%-ksyms.bc scripts/naked_abi.py scripts/btf_graph_types.py scripts/private_sections.py \
 		scripts/maps_section.py scripts/btf_rename.py scripts/btf_map_slots.py scripts/btf_fn_ptrs.py scripts/btf_test_tags.py scripts/btf_type_tags.py scripts/btf_anon.py \
@@ -306,7 +316,7 @@ $(BLDDIR)/%.bpf.o: $(BLDDIR)/%-ksyms.bc scripts/naked_abi.py scripts/btf_graph_t
 	python3 scripts/naked_abi.py $@.abi.ll progs/$*.rs
 	python3 scripts/stack_args.py $@.abi.ll
 	python3 scripts/btf_graph_types.py $@.abi.ll
-	python3 scripts/private_sections.py $@.abi.ll $(SELFTESTS_OUTPUT)/$*.bpf.o \
+	python3 scripts/private_sections.py $@.abi.ll $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o \
 		$$(sed -n 's|^// C_LAYOUT: ||p' progs/$*.rs | tr ' ' '\n' | sed 's|^|--layout=|')
 	@if grep -q '^// BPF_PROGRAM_ORDER:' progs/$*.rs; then python3 scripts/program_order.py $@.abi.ll progs/$*.rs; fi
 	python3 scripts/maps_section.py $@.abi.ll
@@ -324,8 +334,8 @@ $(BLDDIR)/%.bpf.o: $(BLDDIR)/%-ksyms.bc scripts/naked_abi.py scripts/btf_graph_t
 	@if grep -q '^// BTF_ANON$$' progs/$*.rs; then python3 scripts/btf_anon.py $@; fi
 	python3 scripts/btf_test_tags.py $@ progs/$*.rs
 	python3 scripts/btf_type_tags.py $@ progs/$*.rs
-	@if grep -q '^// BTF_C_MEMBERS:' progs/$*.rs; then python3 scripts/btf_c_members.py $@ $(SELFTESTS_OUTPUT)/$*.bpf.o progs/$*.rs; fi
-	@if echo " $(LINKED_OBJS) " | grep -q " $* "; then python3 scripts/section_flags.py $@ $(SELFTESTS_OUTPUT)/$*.bpf.o; fi
+	@if grep -q '^// BTF_C_MEMBERS:' progs/$*.rs; then python3 scripts/btf_c_members.py $@ $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o progs/$*.rs; fi
+	@if echo " $(LINKED_OBJS) " | grep -q " $(notdir $*) "; then python3 scripts/section_flags.py $@ $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o; fi
 
 # --- Kernel verifier gate (all built objects), UML flavor only ---
 # Objects a translation declares must FAIL to load (test_tags! __failure) are
@@ -346,6 +356,13 @@ test-%: $(BLDDIR)/%.bpf.o
 
 # --- Put the C original back and rebuild harness pieces ---
 restore-%:
+	scripts/swap-and-test.sh $* c
+
+# A variant goes into its C object's slot (make prefers the shorter stem).
+test-idiomatic/%: $(BLDDIR)/idiomatic/%.bpf.o
+	RUST_OBJ=$< scripts/swap-and-test.sh $* rust
+
+restore-idiomatic/%:
 	scripts/swap-and-test.sh $* c
 
 echo-kernel-src:

@@ -66,7 +66,8 @@ def conclusion(before, after, verdicts):
 def prove(name, log, env, timeout):
     """(verdict, wall seconds) of one check.py run, classified as ci_nightly.py does."""
     start = time.monotonic()
-    rc = qemu_gate.run([sys.executable, "-u", "equiv/check.py", name, "--timeout", SOLVER_MS],
+    rc = qemu_gate.run([sys.executable, "-u", "equiv/check.py", *guard.check_args(name),
+                        "--timeout", SOLVER_MS],
                        log, env, timeout)
     seconds = round(time.monotonic() - start, 1)
     verdict, _ = guard.classify(log.read_text(errors="replace"), rc)

@@ -21,8 +21,9 @@ re-gate: the guard says so (exit 2) instead of starting it; pass --all to
 do it, or run `make ci-nightly` and --reseed its runtime-after.tsv.
 
 Usage:
-  scripts/gate.py                     # everything in progs/
+  scripts/gate.py                     # everything in progs/ and progs/idiomatic/
   scripts/gate.py name1 name2         # a subset (after editing those)
+  scripts/gate.py idiomatic/name1     # an idiomatic variant, in name1's slot
   scripts/gate.py --all name1         # force these names
   scripts/gate.py --all               # accept an environment change
   scripts/gate.py --reseed nightly/<run>/runtime-after.tsv
@@ -122,7 +123,7 @@ def main(argv=None):
     baseline_path = REPO / BASELINE
     log_dir = REPO / LOG_DIR
     baseline = qemu_gate.load_baseline(baseline_path)
-    names = args.names or sorted(p.stem for p in (REPO / "progs").glob("*.rs"))
+    names = args.names or qemu_gate.corpus_names(REPO)
     unknown = [n for n in names if not (REPO / "progs" / f"{n}.rs").is_file()]
     if unknown:
         ap.error("no such translation: " + ", ".join(unknown))
@@ -155,7 +156,7 @@ def main(argv=None):
               flush=True)
 
     gate = qemu_gate.Gate(run=run, env=env, log_dir=log_dir, timeout=args.runtime_timeout,
-                          base=REPO, on_row=record, spawn=qemu_gate.spawn)
+                          base=REPO, on_row=record, spawn=qemu_gate.spawn, repo=REPO)
     handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
     status = 0
     try:
@@ -163,13 +164,16 @@ def main(argv=None):
         qemu_gate.pristine(C_DIR)
         stage("check-kernel-commit", make + ["check-kernel-commit"])
         stage("build", make + [f"-j{args.build_jobs}", "all"])
-        missing = [n for n in names if not (C_DIR / f"{n}.bpf.o").is_file()
-                   or not (REPO / "bld" / f"{n}.bpf.o").is_file()]
+        objects = {}     # name -> (Rust object, C object)
+        for n in names:
+            _key, c_name, rust_obj = qemu_gate.split_name(n, REPO)
+            objects[n] = (rust_obj, C_DIR / f"{c_name}.bpf.o")
+        missing = [n for n in names if not objects[n][1].is_file()
+                   or not objects[n][0].is_file()]
         if missing:
             raise RuntimeError("missing objects: " + ", ".join(missing))
         state["e"] = qemu_gate.env_hash(REPO, KERNEL, C_DIR, env)
-        hashes.update({n: (guard.md5(REPO / "bld" / f"{n}.bpf.o"), guard.md5(C_DIR / f"{n}.bpf.o"))
-                       for n in names})
+        hashes.update({n: (guard.md5(r), guard.md5(c)) for n, (r, c) in objects.items()})
 
         if args.reseed:
             rows, mismatched = reseed(args.reseed, names, hashes, state["e"])

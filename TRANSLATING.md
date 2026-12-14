@@ -526,6 +526,31 @@ make test-<name>         # swap in + kernel-Makefile skeleton regen +
 make restore-<name>      # reinstate the clang-built object
 ```
 
+## Idiomatic variants
+
+A translation that passes may get a second version,
+`progs/idiomatic/<name>.rs`, written with natural Rust data structures
+(enums, slices, iterators, `Option`, structs with methods) where the first
+version mirrors the C line by line. Its purpose is to find bugs in how such
+structures compile to BPF, so it is judged exactly like the first one.
+
+- The first version `progs/<name>.rs` is never edited for a variant
+  [lint: variant-pair: a variant needs it].
+- Same C program, same consumers, same lints: the object
+  `bld/idiomatic/<name>.bpf.o` goes into the C object's slot,
+  `scripts/translint.py`, `scripts/gate.py`, `equiv/guard.py` and
+  `scripts/accept.sh` take the name `idiomatic/<name>`, and the gate and
+  prover rows are keyed `idiomatic/<name>` (logs under
+  `qemu/gate/logs/idiomatic/`). Everything on the C side (consumers,
+  `known-bad-tests`, `gate-serial`, keep list, BTF ground truth) is the C
+  name's. The first version's waivers do not apply to the variant.
+  `make test-idiomatic/<name>` / `make restore-idiomatic/<name>` swap it by
+  hand.
+- No allocator and no `alloc` collections until the libarena-rs question
+  is answered.
+- A variant that will not build, load or pass is a finding: file it with
+  the smallest reproducer, do not bend the variant until it passes.
+
 ## Test-loader expectations (`__failure`, `__msg`, `__retval`, ...)
 
 Many selftests carry their assertions IN THE OBJECT, as BTF decl tags the

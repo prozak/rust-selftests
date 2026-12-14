@@ -569,3 +569,115 @@ def test_guest_loop_script_is_part_of_the_environment(stack):
     before = current_env_hash(repo, c_dir)
     (repo / "scripts/gate-guest-loop").write_text("# changed\n")
     assert current_env_hash(repo, c_dir) != before
+
+
+# ------------------------------------------------------ idiomatic variants
+
+def add_variant(repo, name="a"):
+    (repo / "progs/idiomatic").mkdir(exist_ok=True)
+    (repo / f"progs/idiomatic/{name}.rs").write_text("idiomatic rust source")
+    (repo / "bld/idiomatic").mkdir(exist_ok=True)
+    (repo / f"bld/idiomatic/{name}.bpf.o").write_text("idiomatic Rust")
+
+
+def swap_calls(calls):
+    """(script, name, which, RUST_OBJ) of every swap script call."""
+    return [(argv[0], argv[-2], argv[-1], env.get("RUST_OBJ")) for argv, env in calls
+            if argv[0] in ("scripts/swap-and-test.sh", "scripts/gate-overlay.sh")]
+
+
+def test_split_name_keeps_plain_names_and_maps_a_variant(tmp_path):
+    assert qemu_gate.split_name("a", tmp_path) == ("a", "a", tmp_path / "bld/a.bpf.o")
+    assert qemu_gate.split_name("idiomatic/a", tmp_path) == (
+        "idiomatic/a", "a", tmp_path / "bld/idiomatic/a.bpf.o")
+    # only one level under idiomatic/ is a variant
+    assert qemu_gate.split_name("other/a", tmp_path)[1] == "other/a"
+    assert qemu_gate.split_name("idiomatic/x/a", tmp_path)[1] == "idiomatic/x/a"
+
+
+def test_corpus_names_list_the_variants_after_the_translations(tmp_path):
+    (tmp_path / "progs/idiomatic").mkdir(parents=True)
+    for rel in ("b.rs", "a.rs", "idiomatic/b.rs", "idiomatic/notes.txt"):
+        (tmp_path / "progs" / rel).write_text("")
+    assert qemu_gate.corpus_names(tmp_path) == ["a", "b", "idiomatic/b"]
+
+
+def test_a_variant_runs_in_its_c_objects_slot_under_its_own_row(stack):
+    repo, c_dir, calls, _ = stack
+    add_variant(repo)
+    assert gate.main([]) == 0
+    variant_obj = str(repo / "bld/idiomatic/a.bpf.o")
+    assert sorted(swap_calls(calls), key=str) == sorted([
+        ("scripts/gate-overlay.sh", "a", "rust", None),
+        ("scripts/gate-overlay.sh", "a", "rust", variant_obj)], key=str)
+    rows = baseline(repo)
+    assert set(rows) == {"a", "idiomatic/a"}
+    assert rows["idiomatic/a"]["r"] == md5(repo / "bld/idiomatic/a.bpf.o")
+    assert rows["idiomatic/a"]["c"] == md5(c_dir / "a.bpf.o") == rows["a"]["c"]
+    assert rows["a"]["r"] == md5(repo / "bld/a.bpf.o")
+    assert rows["idiomatic/a"]["verdict"] == "PASS"
+    assert (repo / gate.LOG_DIR / "idiomatic/a.log").is_file()
+
+
+def test_a_named_variant_alone_leaves_the_first_translations_row(stack):
+    repo, c_dir, calls, _ = stack
+    before = seed(repo, c_dir)
+    add_variant(repo)
+    assert gate.main(["idiomatic/a"]) == 0
+    assert swap_calls(calls) == [("scripts/gate-overlay.sh", "a", "rust",
+                                  str(repo / "bld/idiomatic/a.bpf.o"))]
+    assert baseline(repo)["a"] == before and "idiomatic/a" in baseline(repo)
+
+
+def test_a_failing_variant_reruns_the_c_object_without_rust_obj(stack):
+    repo, c_dir, calls, controls = stack
+    add_variant(repo)
+    controls["runtime"] = 1
+    assert gate.main(["idiomatic/a"]) == 1
+    assert swap_calls(calls) == [
+        ("scripts/gate-overlay.sh", "a", "rust", str(repo / "bld/idiomatic/a.bpf.o")),
+        ("scripts/gate-overlay.sh", "a", "c", None)]
+    row = baseline(repo)["idiomatic/a"]
+    assert row["verdict"] == "FAIL" and row["summary"].endswith("; C-PASS")
+    assert (repo / gate.LOG_DIR / "idiomatic/a.c.log").is_file()
+
+
+def test_a_variant_of_a_serial_object_runs_alone_in_the_shared_tree(stack):
+    repo, c_dir, calls, _ = stack
+    add_variant(repo)
+    (repo / "scripts/gate-serial").write_text("a\n")
+    assert gate.main(["idiomatic/a"]) == 0
+    runs = [(argv[0], argv[-2], argv[-1], env.get("RUST_OBJ"), env.get("SWAP_ONLY"))
+            for argv, env in calls
+            if argv[0] in ("scripts/swap-and-test.sh", "scripts/gate-overlay.sh")]
+    assert runs == [
+        ("scripts/swap-and-test.sh", "a", "rust", str(repo / "bld/idiomatic/a.bpf.o"), None),
+        ("scripts/swap-and-test.sh", "a", "c", None, "1")]
+
+
+def test_an_interrupted_variant_is_restored_under_its_c_name(stack):
+    repo, c_dir, calls, controls = stack
+    add_variant(repo)
+    (repo / "scripts/gate-serial").write_text("a\n")
+    controls["interrupt"] = True
+    assert gate.main(["idiomatic/a"]) == 1
+    tail = [(argv[0], argv[1:], env.get("SWAP_ONLY")) for argv, env in calls[-2:]]
+    assert tail == [("scripts/swap-and-test.sh", ["a", "c"], "1"),
+                    ("make", ["--no-print-directory", "restore-all"], None)]
+    assert (c_dir / "a.bpf.o").read_text() == "C"
+
+
+def test_a_missing_variant_object_stops_the_gate(stack, capsys):
+    repo, _, calls, _ = stack
+    add_variant(repo)
+    (repo / "bld/idiomatic/a.bpf.o").unlink()
+    assert gate.main(["idiomatic/a"]) == 1
+    assert "missing objects: idiomatic/a" in capsys.readouterr().out
+    assert swap_calls(calls) == []
+
+
+def test_rust_obj_from_the_callers_environment_never_reaches_a_plain_name(stack, monkeypatch):
+    repo, _, calls, _ = stack
+    monkeypatch.setenv("RUST_OBJ", "/some/other.bpf.o")
+    assert gate.main(["--workers", "1"]) == 0
+    assert all(env.get("RUST_OBJ") is None for _, env in calls)

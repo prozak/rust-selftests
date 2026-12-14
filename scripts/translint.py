@@ -84,6 +84,12 @@ one program's findings with `// translint: allow(<class>:<program>)`):
   narrow-cast    [NOTE]  helper-returned pointer cast to a width — check it
                  matches the C pointee type (a u32 store through C's
                  __u64* left residue in a map value).
+  variant-pair   [ERROR] an idiomatic variant progs/idiomatic/<n>.rs
+                 (TRANSLATING.md) needs the first translation progs/<n>.rs.
+
+A name `idiomatic/<n>` lints the variant progs/idiomatic/<n>.rs and its
+object bld/idiomatic/<n>.bpf.o against the C source and object of <n>, with
+every class on. Without names: every translation, then every variant.
 """
 import os
 import re
@@ -102,7 +108,49 @@ sys.path.insert(0, os.path.join(REPO, "scripts"))
 from bpfelf import BpfElf, SHF_EXECINSTR
 from bpfcore import Btf
 import btf_test_tags
+import guard
 import naked_verbatim
+
+
+# A name's files. The Rust side is progs/<name>.rs and bld/<name>.bpf.o, an
+# idiomatic variant's (`idiomatic/<n>`) included; the C side is the C name's.
+def c_name(name):
+    return guard.split_name(name, REPO)[1]
+
+
+def rust_source(name):
+    return os.path.join(REPO, "progs", f"{name}.rs")
+
+
+def rust_object(name):
+    return os.path.join(REPO, "bld", f"{name}.bpf.o")
+
+
+def c_source(name):
+    return os.path.join(C_PROGS, f"{c_name(name)}.c")
+
+
+def c_object(name):
+    return os.path.join(C_OBJ_DIR, f"{c_name(name)}.bpf.o")
+
+
+def check_variant_pair(name):
+    """A variant stands beside the first translation of its C program."""
+    first = c_name(name)
+    if first != name and not os.path.exists(rust_source(first)):
+        yield ("ERROR", f"{name} is an idiomatic variant of {first}, but "
+                        f"progs/{first}.rs does not exist: the first translation "
+                        f"comes first")
+
+
+def corpus_names():
+    """Every translation in progs/, then every variant in progs/idiomatic/."""
+    vdir = os.path.join(REPO, "progs", guard.VARIANT_DIR)
+    return (sorted(f[:-3] for f in os.listdir(os.path.join(REPO, "progs"))
+                   if f.endswith(".rs"))
+            + sorted(f"{guard.VARIANT_DIR}/{f[:-3]}"
+                     for f in (os.listdir(vdir) if os.path.isdir(vdir) else [])
+                     if f.endswith(".rs")))
 
 SIZES = {"u8": 1, "i8": 1, "u16": 2, "i16": 2, "u32": 4, "i32": 4,
          "u64": 8, "i64": 8, "usize": 8, "isize": 8, "bool": 1, "f32": 4,
@@ -239,11 +287,11 @@ def program_set(obj_path):
 
 
 def check_program_set(name):
-    c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    c_obj = c_object(name)
     if os.path.exists(c_obj + ".corig"):
         c_obj = c_obj + ".corig"
     want = program_set(c_obj)
-    got = program_set(os.path.join(REPO, "bld", f"{name}.bpf.o"))
+    got = program_set(rust_object(name))
     if want is None or got is None:
         return
     missing, extra = sorted(want - got), sorted(got - want)
@@ -258,15 +306,14 @@ def check_program_set(name):
 def check_test_tags(name, rs_raw):
     """The C object's decl tags are the ground truth for what the loader must
     assert. Yield (level, text) for any divergence."""
-    obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    obj = c_object(name)
     if os.path.exists(obj + ".corig"):
         obj = obj + ".corig"           # pristine C, even mid-swap
     c_tags = c_test_tags(obj)
     if c_tags is None:
         return
     try:
-        declared = dict(btf_test_tags.parse_source(
-            os.path.join(REPO, "progs", f"{name}.rs")))
+        declared = dict(btf_test_tags.parse_source(rust_source(name)))
     except btf_test_tags.TagError as e:
         yield "ERROR", f"test_tags! does not parse: {e}"
         return
@@ -367,11 +414,11 @@ def decl_tags(obj_path):
 
 
 def check_decl_tags(name):
-    c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    c_obj = c_object(name)
     if os.path.exists(c_obj + ".corig"):
         c_obj = c_obj + ".corig"
     want = decl_tags(c_obj)
-    got = decl_tags(os.path.join(REPO, "bld", f"{name}.bpf.o"))
+    got = decl_tags(rust_object(name))
     if want is None or got is None:
         return
 
@@ -452,11 +499,11 @@ def kconfig_externs(obj_path):
 
 
 def check_kconfig(name):
-    c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    c_obj = c_object(name)
     if os.path.exists(c_obj + ".corig"):
         c_obj = c_obj + ".corig"
     want = kconfig_externs(c_obj)
-    got = kconfig_externs(os.path.join(REPO, "bld", f"{name}.bpf.o"))
+    got = kconfig_externs(rust_object(name))
     if want is None or got is None or (not want and not got):
         return
     if want and not got:
@@ -510,14 +557,14 @@ def private_layout(obj_path, extra=()):
 
 
 def check_private_layout(name):
-    c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    c_obj = c_object(name)
     if os.path.exists(c_obj + ".corig"):
         c_obj = c_obj + ".corig"
-    with open(os.path.join(REPO, "progs", f"{name}.rs"), encoding="utf-8") as f:
+    with open(rust_source(name), encoding="utf-8") as f:
         extra = tuple(w for m in re.finditer(r"^// C_LAYOUT: (.*)$", f.read(), re.M)
                       for w in m.group(1).split())
     want = private_layout(c_obj, extra)
-    got = private_layout(os.path.join(REPO, "bld", f"{name}.bpf.o"), extra)
+    got = private_layout(rust_object(name), extra)
     if want is None or got is None:
         return
 
@@ -567,7 +614,7 @@ def duplicate_map_sections(elf):
 
 
 def check_maps_sections(name):
-    obj = os.path.join(REPO, "bld", f"{name}.bpf.o")
+    obj = rust_object(name)
     if not os.path.exists(obj):
         return []
     try:
@@ -603,10 +650,10 @@ def check_naked_verbatim(name, rs_raw):
     names = re.findall(r"^// BPF_NAKED: ([A-Za-z_][A-Za-z_0-9]*)\s*$", rs_raw, re.M)
     if not names:
         return
-    c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
+    c_obj = c_object(name)
     if os.path.exists(c_obj + ".corig"):
         c_obj = c_obj + ".corig"
-    r_obj = os.path.join(REPO, "bld", f"{name}.bpf.o")
+    r_obj = rust_object(name)
     if not os.path.exists(c_obj) or not os.path.exists(r_obj):
         return
     try:
@@ -619,8 +666,8 @@ def check_naked_verbatim(name, rs_raw):
 
 
 def lint(name):
-    rs_path = os.path.join(REPO, "progs", f"{name}.rs")
-    c_path = os.path.join(C_PROGS, f"{name}.c")
+    rs_path = rust_source(name)
+    c_path = c_source(name)
     rs_raw = open(rs_path).read()
     allowed = set(re.findall(r"//\s*translint:\s*allow\((\S+)\)", rs_raw))
     # blank out comments (preserving newlines so line numbers stay valid)
@@ -638,6 +685,8 @@ def lint(name):
             return
         msgs.append((level, cls, text))
 
+    for level, text in check_variant_pair(name):
+        emit(level, "variant-pair", text)
     for level, text in check_program_set(name):
         emit(level, "program-set", text)
     for level, text in check_test_tags(name, rs_raw):
@@ -710,9 +759,7 @@ def lint(name):
         # printk-count from the COMPILED objects (exact; source counting
         # would include #ifdef DEBUG prints absent from the build). A
         # dropped trace_printk diverges the trace observable.
-        c_obj = os.path.join(C_OBJ_DIR, f"{name}.bpf.o")
-        r_obj = os.path.join(REPO, "bld", f"{name}.bpf.o")
-        nc, nr = count_trace_printk(c_obj), count_trace_printk(r_obj)
+        nc, nr = count_trace_printk(c_object(name)), count_trace_printk(rust_object(name))
         if nc is not None and nr is not None and nc != nr:
             level = "ERROR" if nr < nc else "NOTE"
             emit(level, "printk-count",
@@ -731,10 +778,7 @@ def lint(name):
 
 
 def main():
-    names = sys.argv[1:]
-    if not names:
-        names = sorted(f[:-3] for f in os.listdir(os.path.join(REPO, "progs"))
-                       if f.endswith(".rs"))
+    names = sys.argv[1:] or corpus_names()
     n_err = n_warn = 0
     for name in names:
         msgs = lint(name)

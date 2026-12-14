@@ -417,3 +417,42 @@ def test_the_serial_lane_runs_in_the_shared_tree_under_overlay_mode(stack, monke
     rc = nightly.main(["--out", str(repo / "report"), "--gate-workers", "2"])
     assert rc == 0
     assert seen == [("rust", str(c_dir), False), ("c", str(c_dir), False)]
+
+
+def test_an_idiomatic_variant_is_proved_and_gated_against_its_c_object(stack, monkeypatch):
+    repo, c_dir, _, _ = stack
+    (repo / "progs/idiomatic").mkdir()
+    (repo / "progs/idiomatic/a.rs").write_text("idiomatic rust source")
+    (repo / "bld/idiomatic").mkdir()
+    variant = repo / "bld/idiomatic/a.bpf.o"
+    variant.write_text("idiomatic Rust")
+    seen = []
+    original_run = nightly.run
+
+    def record(argv, log, env, timeout=None):
+        argv = [str(a) for a in argv]
+        if "equiv/check.py" in argv:
+            seen.append(("check", argv[argv.index("equiv/check.py") + 1:]))
+        elif "scripts/swap-and-test.sh" in argv:
+            seen.append(("swap", argv[1:], env.get("RUST_OBJ")))
+        return original_run(argv, log, env, timeout)
+
+    monkeypatch.setattr(nightly, "run", record)
+    rc, report = execute(stack)
+    assert rc == 0 and report["names"] == ["a", "idiomatic/a"]
+    checks = sorted(args for kind, *args in seen if kind == "check")
+    assert checks == [[["a", "--timeout", "30000"]],
+                      [["idiomatic/a", "--rust-obj", str(variant),
+                        "--c-obj", str(c_dir / "a.bpf.o"), "--timeout", "30000"]]]
+    swaps = [args for kind, *args in seen if kind == "swap"]
+    assert swaps == [[["a", "rust"], None], [["a", "c"], None],
+                     [["a", "rust"], str(variant)], [["a", "c"], None]]
+    assert report["runtime"]["idiomatic/a"]["verdict"] == "PASS"
+    assert report["proof"]["idiomatic/a"]["r"] == nightly.guard.md5(variant)
+    assert report["proof"]["idiomatic/a"]["c"] == report["proof"]["a"]["c"]
+    hashes = json.loads((repo / "report/object-hashes.json").read_text())
+    assert hashes["idiomatic/a"]["r"] == nightly.guard.md5(variant)
+    after = nightly.qemu_gate.parse_baseline((repo / "report/runtime-after.tsv").read_text())
+    assert after["idiomatic/a"]["r"] == nightly.guard.md5(variant)
+    assert (repo / "report/proof/idiomatic/a.log").is_file()
+    assert (repo / "report/runtime/idiomatic/a.log").is_file()

@@ -16,6 +16,8 @@ last verdict. A run:
 Usage:
   equiv/guard.py                # guard everything present in bld/
   equiv/guard.py name1 name2    # guard a subset (after editing those)
+  equiv/guard.py idiomatic/name # an idiomatic variant: bld/idiomatic/name.bpf.o
+                                # against name's C object, row idiomatic/name
   equiv/guard.py --jobs 10 --timeout 120
   equiv/guard.py --reseed sweep-summary.tsv   # rebuild baseline verdicts
                                 # from an existing sweep summary + hashes
@@ -42,6 +44,50 @@ TOOL_FILES = ["bpfelf.py", "bpfsym.py", "bpfcore.py", "check.py",
               "kconfig.py", "waivers.tsv"]
 GOOD = ("EQUIV", "WAIVED-EQUIV")
 NONPROOF = ("BAIL", "TIMEOUT", "UNKNOWN", "NOPROGS")
+# progs/idiomatic/<n>.rs, an idiomatic variant of the translation of <n>
+# (TRANSLATING.md): named idiomatic/<n> on every command line and in every
+# baseline, built to bld/idiomatic/<n>.bpf.o, judged against <n>'s C object.
+VARIANT_DIR = "idiomatic"
+
+
+def split_name(name, repo=None):
+    """(row key, C name, Rust object path) of a translation's name.
+    `idiomatic/<n>` is the variant of <n>; any other name is its own C name
+    and has its object at bld/<name>.bpf.o."""
+    repo = repo or REPO
+    head, sep, tail = name.partition("/")
+    if sep and head == VARIANT_DIR and tail and "/" not in tail:
+        return name, tail, os.path.join(repo, "bld", VARIANT_DIR, f"{tail}.bpf.o")
+    return name, name, os.path.join(repo, "bld", f"{name}.bpf.o")
+
+
+def objects(name, c_dir=None, repo=None):
+    """(C object, Rust object) of a translation's name."""
+    _key, c_name, r_obj = split_name(name, repo)
+    return os.path.join(c_dir or DEFAULT_C_DIR, f"{c_name}.bpf.o"), r_obj
+
+
+def check_args(name, c_dir=None, repo=None):
+    """check.py's arguments for a name. A variant names both objects, and
+    its own name is then only the label and the waiver key: the waivers of
+    the first translation do not apply to it."""
+    _key, c_name, _r = split_name(name, repo)
+    if c_name == name:
+        return [name]
+    c_obj, r_obj = objects(name, c_dir, repo)
+    return [name, "--rust-obj", r_obj, "--c-obj", c_obj]
+
+
+def built_names(repo=None):
+    """The names of the objects in bld/, variants (bld/idiomatic/) last."""
+    repo = repo or REPO
+    plain = sorted(f[:-len(".bpf.o")] for f in os.listdir(os.path.join(repo, "bld"))
+                   if f.endswith(".bpf.o"))
+    vdir = os.path.join(repo, "bld", VARIANT_DIR)
+    variants = sorted(f"{VARIANT_DIR}/{f[:-len('.bpf.o')]}" for f in
+                      (os.listdir(vdir) if os.path.isdir(vdir) else [])
+                      if f.endswith(".bpf.o"))
+    return plain + variants
 
 
 def md5(path):
@@ -109,8 +155,8 @@ def prove(name, timeout_s, solver_ms):
     """Run check.py; return (verdict, detail) in sweep.sh's taxonomy."""
     try:
         p = subprocess.run(
-            [sys.executable, "-u", os.path.join(HERE, "check.py"), name,
-             "--timeout", str(solver_ms)],
+            [sys.executable, "-u", os.path.join(HERE, "check.py"),
+             *check_args(name), "--timeout", str(solver_ms)],
             capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired as e:
         return classify_timeout(e.stdout, timeout_s)
@@ -182,8 +228,7 @@ def main():
                 continue
             parts = line.rstrip("\n").split("\t")
             name, verdict = parts[0], parts[1]
-            c_obj = os.path.join(DEFAULT_C_DIR, f"{name}.bpf.o")
-            r_obj = os.path.join(REPO, "bld", f"{name}.bpf.o")
+            c_obj, r_obj = objects(name)
             if not (os.path.exists(c_obj) and os.path.exists(r_obj)):
                 continue
             baseline[name] = dict(c=md5(c_obj), r=md5(r_obj), t=thash,
@@ -198,9 +243,7 @@ def main():
     if args.names:
         names = args.names
     else:
-        names = sorted(
-            f[:-len(".bpf.o")] for f in os.listdir(os.path.join(REPO, "bld"))
-            if f.endswith(".bpf.o"))
+        names = built_names()
 
     stale_tool = [n for n in names
                   if n in baseline and baseline[n]["t"] != thash]
@@ -213,8 +256,7 @@ def main():
 
     work, cached, missing, alarms_cached = [], [], [], []
     for name in names:
-        c_obj = os.path.join(DEFAULT_C_DIR, f"{name}.bpf.o")
-        r_obj = os.path.join(REPO, "bld", f"{name}.bpf.o")
+        c_obj, r_obj = objects(name)
         if not (os.path.exists(c_obj) and os.path.exists(r_obj)):
             missing.append(name)
             continue

@@ -227,7 +227,9 @@ a status of ERROR, INTERRUPTED or RUNNING, or a failed stage other than
 `proof` and `qemu-verifier-runtime`. A quiet night writes nothing to
 GitHub. A finding opens the one open issue labelled `nightly`, or, when
 that issue exists, replaces its body and adds the new tables as a comment.
-The body carries a fingerprint of the finding in a hidden marker, so the
+The lookup uses the REST issue list rather than `gh issue list --label`,
+because the label search lags by seconds and a run that had just created
+the issue would not see it. The body carries a fingerprint of the finding in a hidden marker, so the
 same finding on the following nights writes nothing. When a later night
 is quiet again, the issue gets a "Back to the baselines" comment and its
 marker is reset; it stays open until someone closes it. Every third

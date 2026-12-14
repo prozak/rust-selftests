@@ -94,8 +94,8 @@ jobs:
           body="$RUNNER_TEMP/body.md"
           prev="$RUNNER_TEMP/prev.md"
           comment="$RUNNER_TEMP/comment.md"
-          number=$(gh issue list --label upstream-gap --state open \
-            --json number --jq '.[0].number // empty')
+          number=$(gh api "repos/$GH_REPO/issues?labels=upstream-gap&state=open&per_page=30" \
+            --jq '[.[] | select(has("pull_request") | not)] | min_by(.number) | .number // empty')
           if [ -z "$number" ]; then
             scripts/pin_gap.py --issue-body --pin-report kernel-gap-report/pins.json \
               --kernel-markdown kernel-gap-report/report.md --run-url "$RUN_URL" > "$body"

@@ -14,7 +14,7 @@ STAGES_OK = [dict(name=n, exit=0, seconds=1.0) for n in
 
 
 class Gh:
-    """Stands in for gh: one open issue (or none), every call recorded."""
+    """Stands in for gh: the open issues (REST list shape), every call recorded."""
 
     def __init__(self, issues=()):
         self.issues = list(issues)
@@ -25,14 +25,14 @@ class Gh:
         if "--body-file" in args:
             body = Path(args[args.index("--body-file") + 1]).read_text()
         self.calls.append((list(args), body))
-        if args[:2] == ["issue", "list"]:
+        if args[0] == "api":
             return json.dumps(self.issues)
         if args[:2] == ["issue", "create"]:
             return "https://github.com/o/r/issues/7\n"
         return ""
 
     def writes(self):
-        return [(a, b) for a, b in self.calls if a[:2] != ["issue", "list"]]
+        return [(a, b) for a, b in self.calls if a[0] != "api"]
 
 
 @pytest.fixture
@@ -92,6 +92,29 @@ def test_same_finding_writes_nothing(env, capsys):
                issues=[issue(fp_of(proof_changes=CHANGE))])
     assert fake.writes() == []
     assert "unchanged (#5)" in capsys.readouterr().out
+
+
+def test_lookup_uses_rest_list_not_search(env):
+    fake = env([str(summary(env.repo))])
+    [(args, _)] = fake.calls
+    assert args == ["api", "repos/{owner}/{repo}/issues?labels=nightly&state=open&per_page=30"]
+
+
+def test_pull_request_with_label_is_ignored(env, capsys):
+    pr = dict(issue(fp_of(proof_changes=CHANGE), number=3), pull_request={"url": "u"})
+    run_dir = str(summary(env.repo, proof_changes=CHANGE))
+    fake = env([run_dir], issues=[pr, issue(fp_of(proof_changes=CHANGE), number=8)])
+    assert fake.writes() == []
+    assert "unchanged (#8)" in capsys.readouterr().out
+    fake = env([run_dir], issues=[pr])
+    [(args, _)] = fake.writes()
+    assert args[:2] == ["issue", "create"]
+
+
+def test_null_body_counts_as_empty(env):
+    fake = env([str(summary(env.repo, proof_changes=CHANGE))],
+               issues=[dict(number=4, body=None)])
+    assert [a[:3] for a, _ in fake.writes()] == [["issue", "edit", "4"], ["issue", "comment", "4"]]
 
 
 def test_different_finding_edits_and_comments(env):

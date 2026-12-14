@@ -40,8 +40,9 @@ MAX_ROWS = 100
 
 
 def gh(args, input=None):
-    """Run gh with ARGS (a list) and return its stdout; raise on failure."""
-    proc = subprocess.run(["gh", *args], input=input, capture_output=True, text=True)
+    """Run gh with ARGS (a list) in this checkout and return its stdout; raise on failure."""
+    proc = subprocess.run(["gh", *args], input=input, capture_output=True, text=True,
+                          cwd=REPO)
     if proc.returncode:
         raise RuntimeError(f"gh {' '.join(args)}: exit {proc.returncode}: {proc.stderr.strip()}")
     return proc.stdout
@@ -115,10 +116,14 @@ def describe_skips(count, reasons):
 
 
 def open_issue():
-    """(number, body) of the open `nightly` issue with the lowest number, or None."""
-    out = gh(["issue", "list", "--label", LABEL, "--state", "open",
-              "--json", "number,body", "--limit", "5"])
-    issues = json.loads(out or "[]")
+    """(number, body) of the open `nightly` issue with the lowest number, or None.
+
+    The REST issue list reads the database; `gh issue list --label` goes
+    through the search index, which lags by seconds, so a run that has just
+    created the issue would not see it. The list also holds pull requests.
+    """
+    out = gh(["api", f"repos/{{owner}}/{{repo}}/issues?labels={LABEL}&state=open&per_page=30"])
+    issues = [i for i in json.loads(out or "[]") if "pull_request" not in i]
     if not issues:
         return None
     issue = min(issues, key=lambda i: i["number"])

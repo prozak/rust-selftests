@@ -9,8 +9,12 @@ differs from the committed baselines; a quiet night writes nothing.
 The finding is the list of proof verdict changes, runtime verdict changes, an
 unfinished status and the failed stages other than `proof` and
 `qemu-verifier-runtime` (those two fail every night on the known INEQUIV and
-are covered by the change lists). Its fingerprint sits in the issue body as
-a hidden marker, so the same finding night after night writes nothing.
+are covered by the change lists). A proof row whose verdict moves between
+two non-proof verdicts (BAIL, TIMEOUT, UNKNOWN, NOPROGS) is left out: proofs
+that end near the per-object time limit get BAIL or TIMEOUT by machine load.
+The issue body counts such rows in one line, outside the fingerprint. The
+fingerprint sits in the issue body as a hidden marker, so the same finding
+night after night writes nothing.
 Every gh call goes through gh(), which the tests replace.
 """
 import argparse
@@ -35,6 +39,10 @@ QUIET = "none"
 # runtime FAIL; their content is in proof_changes / runtime_changes.
 COVERED_STAGES = {"proof", "qemu-verifier-runtime"}
 UNFINISHED = {"ERROR", "INTERRUPTED", "RUNNING"}
+# Mirrors guard.NONPROOF in equiv/guard.py (not imported: this script stays
+# stdlib-only). Neither side of a move inside this set is a proof or a
+# disproof, and which one an object near the time limit gets depends on load.
+NONPROOF = {"BAIL", "TIMEOUT", "UNKNOWN", "NOPROGS"}
 SKIP_EVERY = 3
 MAX_ROWS = 100
 
@@ -54,10 +62,16 @@ def text(value):
     return "(none)" if value is None else str(value)
 
 
+def nonproof_move(row):
+    return row.get("before") in NONPROOF and row.get("after") in NONPROOF
+
+
 def finding_of(summary):
     """The sorted list of everything in SUMMARY that differs from the baselines."""
     items = []
     for row in summary.get("proof_changes") or []:
+        if nonproof_move(row):
+            continue
         items.append(["proof", row.get("name"), row.get("before"), row.get("after"),
                       bool(row.get("regression"))])
     for row in summary.get("runtime_changes") or []:
@@ -98,6 +112,12 @@ def describe(items, summary, run_dir):
     stages = [i[1:] for i in items if i[0] == "stage"]
     lines += ["", "### Proof verdict changes", ""]
     lines += table(["object", "before", "after", "regression"], proof)
+    moves = sum(1 for row in summary.get("proof_changes") or [] if nonproof_move(row))
+    if moves:
+        rows, are = ("row", "is") if moves == 1 else ("rows", "are")
+        lines += ["", f"{moves} proof {rows} moved between non-proof verdicts "
+                  f"(BAIL/TIMEOUT/UNKNOWN/NOPROGS) and {are} not listed; "
+                  "see REPORT.md in the run directory."]
     lines += ["", "### Runtime verdict changes", ""]
     lines += table(["object", "before", "after"], runtime)
     lines += ["", "### Failed stages", ""]

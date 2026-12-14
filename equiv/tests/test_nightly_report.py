@@ -172,6 +172,40 @@ def test_tables_are_capped():
     assert "| o099 |" in text and "| o100 |" not in text and "… and 30 more" in text
 
 
+FLAKY = [dict(name="slow", before="BAIL", after="TIMEOUT", regression=False)]
+
+
+def test_nonproof_move_alone_is_quiet(env, capsys):
+    fake = env([str(summary(env.repo, proof_changes=FLAKY))])
+    assert fake.writes() == []
+    assert "quiet, nothing filed" in capsys.readouterr().out
+    for before, after in [("TIMEOUT", "BAIL"), ("UNKNOWN", "NOPROGS")]:
+        rows = [dict(name="x", before=before, after=after, regression=False)]
+        assert nr.finding_of(dict(proof_changes=rows)) == []
+
+
+def test_nonproof_move_is_counted_outside_the_fingerprint(env):
+    fake = env([str(summary(env.repo, proof_changes=FLAKY + CHANGE))])
+    [(args, body)] = fake.writes()
+    assert args[:2] == ["issue", "create"]
+    assert f"<!-- nightly-fingerprint: {fp_of(proof_changes=CHANGE)} -->" in body
+    assert fp_of(proof_changes=FLAKY + CHANGE) == fp_of(proof_changes=CHANGE)
+    assert "| a | EQUIV | BAIL | yes |" in body and "| slow |" not in body
+    assert ("1 proof row moved between non-proof verdicts (BAIL/TIMEOUT/UNKNOWN/NOPROGS) "
+            "and is not listed; see REPORT.md in the run directory.") in body
+    fake = env([str(summary(env.repo, name="plain", proof_changes=CHANGE))])
+    [(_, body)] = fake.writes()
+    assert "non-proof" not in body
+
+
+@pytest.mark.parametrize("before,after", [("BAIL", "EQUIV"), (None, "BAIL"),
+                                          ("BAIL", "INEQUIV"), ("BAIL", None),
+                                          ("TIMEOUT", "ERROR"), ("WAIVED-EQUIV", "BAIL")])
+def test_move_touching_a_proof_side_is_a_finding(before, after):
+    rows = [dict(name="a", before=before, after=after, regression=False)]
+    assert nr.finding_of(dict(proof_changes=rows)) == [["proof", "a", before, after, False]]
+
+
 def test_three_skips_file_an_issue(env, capsys):
     for n in [1, 2]:
         assert env(["--skipped", f"reason {n}"]).writes() == []

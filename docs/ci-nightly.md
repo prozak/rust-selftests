@@ -224,7 +224,12 @@ are kept and older ones deleted with their logs; directories under
 and PASS/FAIL do not decide anything, since the known INEQUIV fails every
 night. A finding is any proof verdict change, any runtime verdict change,
 a status of ERROR, INTERRUPTED or RUNNING, or a failed stage other than
-`proof` and `qemu-verifier-runtime`. A quiet night writes nothing to
+`proof` and `qemu-verifier-runtime`. A proof verdict that moves between
+two non-proof verdicts (BAIL, TIMEOUT, UNKNOWN, NOPROGS) is not a finding:
+neither side is a proof or a disproof, and an object whose proof ends near
+the 180 s limit gets BAIL or TIMEOUT depending on machine load. When there
+is a finding for another reason, the issue body counts such rows in one
+line that is not part of the fingerprint. A quiet night writes nothing to
 GitHub. A finding opens the one open issue labelled `nightly`, or, when
 that issue exists, replaces its body and adds the new tables as a comment.
 The lookup uses the REST issue list rather than `gh issue list --label`,

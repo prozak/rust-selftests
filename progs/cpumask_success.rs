@@ -15,6 +15,7 @@
 // declaration); clang tests it as `w != 0`, so the Rust compares `!= 0`.
 
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 use core::ptr::addr_of_mut;
 
 use bpf_rs_core::helpers::{
@@ -203,7 +204,13 @@ fn is_test_task() -> bool {
     unsafe { pid == cur_pid }
 }
 
-fn create_cpumask() -> *mut bpf_cpumask {
+// C: create_cpumask() from cpumask_common.h. clang inlines it at every call
+// site but one, the second call in _global_mask_array_rcu, which calls the
+// out-of-line static subprogram. Rust has no per-call-site inlining, so the
+// body is this always-inlined function and `create_cpumask` below is the
+// out-of-line copy for that one site.
+#[inline(always)]
+fn create_cpumask_inline() -> *mut bpf_cpumask {
     let mask = unsafe { bpf_cpumask_create() };
     if mask.is_null() {
         unsafe {
@@ -221,29 +228,45 @@ fn create_cpumask() -> *mut bpf_cpumask {
     mask
 }
 
-fn create_cpumask_set() -> Option<[*mut bpf_cpumask; 4]> {
-    let mask1 = create_cpumask();
+// Static subprograms: the export names give them the C symbol names, the
+// build's internalize step (keep-list = the C object's globals) makes them
+// LOCAL symbols, and their BTF FUNC linkage is static, as in the C object.
+#[inline(never)]
+#[export_name = "create_cpumask"]
+extern "C" fn create_cpumask() -> *mut bpf_cpumask {
+    create_cpumask_inline()
+}
+
+#[inline(never)]
+#[export_name = "create_cpumask_set"]
+extern "C" fn create_cpumask_set(
+    out1: *mut *mut bpf_cpumask,
+    out2: *mut *mut bpf_cpumask,
+    out3: *mut *mut bpf_cpumask,
+    out4: *mut *mut bpf_cpumask,
+) -> bool {
+    let mask1 = create_cpumask_inline();
     if mask1.is_null() {
-        return None;
+        return false;
     }
-    let mask2 = create_cpumask();
+    let mask2 = create_cpumask_inline();
     if mask2.is_null() {
         unsafe {
             bpf_cpumask_release(mask1);
             err = 3;
         }
-        return None;
+        return false;
     }
-    let mask3 = create_cpumask();
+    let mask3 = create_cpumask_inline();
     if mask3.is_null() {
         unsafe {
             bpf_cpumask_release(mask1);
             bpf_cpumask_release(mask2);
             err = 4;
         }
-        return None;
+        return false;
     }
-    let mask4 = create_cpumask();
+    let mask4 = create_cpumask_inline();
     if mask4.is_null() {
         unsafe {
             bpf_cpumask_release(mask1);
@@ -251,9 +274,15 @@ fn create_cpumask_set() -> Option<[*mut bpf_cpumask; 4]> {
             bpf_cpumask_release(mask3);
             err = 5;
         }
-        return None;
+        return false;
     }
-    Some([mask1, mask2, mask3, mask4])
+    unsafe {
+        *out1 = mask1;
+        *out2 = mask2;
+        *out3 = mask3;
+        *out4 = mask4;
+    }
+    true
 }
 
 fn cpumask_map_value_lookup() -> *mut __cpumask_map_value {
@@ -295,14 +324,18 @@ fn xchg(dst: *mut *mut bpf_cpumask, val: *mut bpf_cpumask) -> *mut bpf_cpumask {
     bpf_kptr_xchg(dst.cast(), val.cast()).cast()
 }
 
-#[inline(always)]
-fn global_mask_array_rcu(mask0: *mut *mut bpf_cpumask, mask1: *mut *mut bpf_cpumask) -> i32 {
+#[inline(never)]
+#[export_name = "_global_mask_array_rcu"]
+extern "C" fn _global_mask_array_rcu(
+    mask0: *mut *mut bpf_cpumask,
+    mask1: *mut *mut bpf_cpumask,
+) -> i32 {
     if !is_test_task() {
         return 0;
     }
 
     // Check if two kptrs in the array work and independently
-    let mut local = create_cpumask();
+    let mut local = create_cpumask_inline();
     if local.is_null() {
         return 0;
     }
@@ -366,7 +399,7 @@ extern "C" fn test_alloc_free_cpumask(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask = create_cpumask();
+    let mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -382,7 +415,7 @@ extern "C" fn test_set_clear_cpu(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask = create_cpumask();
+    let mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -415,7 +448,7 @@ extern "C" fn test_setall_clear_cpu(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask = create_cpumask();
+    let mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -448,7 +481,7 @@ extern "C" fn test_first_firstzero_cpu(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask = create_cpumask();
+    let mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -499,11 +532,11 @@ extern "C" fn test_firstand_nocpu(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask1 = create_cpumask();
+    let mask1 = create_cpumask_inline();
     if mask1.is_null() {
         return 0;
     }
-    let mask2 = create_cpumask();
+    let mask2 = create_cpumask_inline();
     if !mask2.is_null() {
         unsafe {
             bpf_cpumask_set_cpu(0, mask1);
@@ -533,7 +566,7 @@ extern "C" fn test_test_and_set_clear(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask = create_cpumask();
+    let mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -562,9 +595,21 @@ extern "C" fn test_and_or_xor(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let [mask1, mask2, dst1, dst2] = match create_cpumask_set() {
-        Some(s) => s,
-        None => return 0,
+    // C: uninitialized locals that create_cpumask_set() fills in.
+    let mut mask1 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut mask2 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut dst1 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut dst2 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    if !create_cpumask_set(
+        mask1.as_mut_ptr(),
+        mask2.as_mut_ptr(),
+        dst1.as_mut_ptr(),
+        dst2.as_mut_ptr(),
+    ) {
+        return 0;
+    }
+    let (mask1, mask2, dst1, dst2) = unsafe {
+        (mask1.assume_init(), mask2.assume_init(), dst1.assume_init(), dst2.assume_init())
     };
     unsafe {
         bpf_cpumask_set_cpu(0, mask1);
@@ -616,9 +661,21 @@ extern "C" fn test_intersects_subset(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let [mask1, mask2, dst1, dst2] = match create_cpumask_set() {
-        Some(s) => s,
-        None => return 0,
+    // C: uninitialized locals that create_cpumask_set() fills in.
+    let mut mask1 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut mask2 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut dst1 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut dst2 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    if !create_cpumask_set(
+        mask1.as_mut_ptr(),
+        mask2.as_mut_ptr(),
+        dst1.as_mut_ptr(),
+        dst2.as_mut_ptr(),
+    ) {
+        return 0;
+    }
+    let (mask1, mask2, dst1, dst2) = unsafe {
+        (mask1.assume_init(), mask2.assume_init(), dst1.assume_init(), dst2.assume_init())
     };
     unsafe {
         bpf_cpumask_set_cpu(0, mask1);
@@ -661,9 +718,21 @@ extern "C" fn test_copy_any_anyand(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let [mask1, mask2, dst1, dst2] = match create_cpumask_set() {
-        Some(s) => s,
-        None => return 0,
+    // C: uninitialized locals that create_cpumask_set() fills in.
+    let mut mask1 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut mask2 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut dst1 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    let mut dst2 = MaybeUninit::<*mut bpf_cpumask>::uninit();
+    if !create_cpumask_set(
+        mask1.as_mut_ptr(),
+        mask2.as_mut_ptr(),
+        dst1.as_mut_ptr(),
+        dst2.as_mut_ptr(),
+    ) {
+        return 0;
+    }
+    let (mask1, mask2, dst1, dst2) = unsafe {
+        (mask1.assume_init(), mask2.assume_init(), dst1.assume_init(), dst2.assume_init())
     };
     unsafe {
         bpf_cpumask_set_cpu(0, mask1);
@@ -724,7 +793,7 @@ extern "C" fn test_insert_leave(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mask = create_cpumask();
+    let mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -742,7 +811,7 @@ extern "C" fn test_insert_remove_release(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mut mask = create_cpumask();
+    let mut mask = create_cpumask_inline();
     if mask.is_null() {
         return 0;
     }
@@ -776,7 +845,7 @@ extern "C" fn test_global_mask_rcu(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let mut local = create_cpumask();
+    let mut local = create_cpumask_inline();
     if local.is_null() {
         return 0;
     }
@@ -811,7 +880,7 @@ extern "C" fn test_global_mask_array_one_rcu(_ctx: *const u64) -> i32 {
 
     // Kptr arrays with one element are special cased, being treated
     // just like a single pointer.
-    let mut local = create_cpumask();
+    let mut local = create_cpumask_inline();
     if local.is_null() {
         return 0;
     }
@@ -840,7 +909,7 @@ extern "C" fn test_global_mask_array_one_rcu(_ctx: *const u64) -> i32 {
 #[no_mangle]
 extern "C" fn test_global_mask_array_rcu(_ctx: *const u64) -> i32 {
     unsafe {
-        global_mask_array_rcu(
+        _global_mask_array_rcu(
             addr_of_mut!(global_mask_array[0]),
             addr_of_mut!(global_mask_array[1]),
         )
@@ -851,7 +920,7 @@ extern "C" fn test_global_mask_array_rcu(_ctx: *const u64) -> i32 {
 #[no_mangle]
 extern "C" fn test_global_mask_array_l2_rcu(_ctx: *const u64) -> i32 {
     unsafe {
-        global_mask_array_rcu(
+        _global_mask_array_rcu(
             addr_of_mut!(global_mask_array_l2[0][0]),
             addr_of_mut!(global_mask_array_l2[1][0]),
         )
@@ -862,7 +931,7 @@ extern "C" fn test_global_mask_array_l2_rcu(_ctx: *const u64) -> i32 {
 #[no_mangle]
 extern "C" fn test_global_mask_nested_rcu(_ctx: *const u64) -> i32 {
     unsafe {
-        global_mask_array_rcu(
+        _global_mask_array_rcu(
             addr_of_mut!(global_mask_nested[0].mask),
             addr_of_mut!(global_mask_nested[1].mask),
         )
@@ -877,7 +946,7 @@ extern "C" fn test_global_mask_nested_rcu(_ctx: *const u64) -> i32 {
 #[no_mangle]
 extern "C" fn test_global_mask_nested_deep_rcu(_ctx: *const u64) -> i32 {
     unsafe {
-        let r = global_mask_array_rcu(
+        let r = _global_mask_array_rcu(
             addr_of_mut!(global_mask_nested_deep.ptrs[0].m.mask),
             addr_of_mut!(global_mask_nested_deep.ptrs[1].m.mask),
         );
@@ -887,7 +956,7 @@ extern "C" fn test_global_mask_nested_deep_rcu(_ctx: *const u64) -> i32 {
 
         let pairs = addr_of_mut!(global_mask_nested_deep.ptr_pairs) as *mut kptr_nested_pair;
         for i in 0..3 {
-            let r = global_mask_array_rcu(
+            let r = _global_mask_array_rcu(
                 addr_of_mut!((*pairs.add(i)).mask_1),
                 addr_of_mut!((*pairs.add(i)).mask_2),
             );
@@ -905,19 +974,19 @@ extern "C" fn test_global_mask_nested_deep_array_rcu(_ctx: *const u64) -> i32 {
     unsafe {
         let m1 = addr_of_mut!(global_mask_nested_deep_array_1.d_1.d_2.mask) as *mut *mut bpf_cpumask;
         for i in 0..CPUMASK_KPTR_FIELDS_MAX {
-            global_mask_array_rcu(m1.add(i), core::ptr::null_mut());
+            _global_mask_array_rcu(m1.add(i), core::ptr::null_mut());
         }
 
         let d2 = addr_of_mut!(global_mask_nested_deep_array_2.d_1.d_2)
             as *mut kptr_nested_deep_array_2_2;
         for i in 0..CPUMASK_KPTR_FIELDS_MAX {
-            global_mask_array_rcu(addr_of_mut!((*d2.add(i)).mask), core::ptr::null_mut());
+            _global_mask_array_rcu(addr_of_mut!((*d2.add(i)).mask), core::ptr::null_mut());
         }
 
         let d1 = addr_of_mut!(global_mask_nested_deep_array_3.d_1)
             as *mut kptr_nested_deep_array_3_1;
         for i in 0..CPUMASK_KPTR_FIELDS_MAX {
-            global_mask_array_rcu(addr_of_mut!((*d1.add(i)).d_2.mask), core::ptr::null_mut());
+            _global_mask_array_rcu(addr_of_mut!((*d1.add(i)).d_2.mask), core::ptr::null_mut());
         }
     }
     0
@@ -929,7 +998,7 @@ extern "C" fn test_cpumask_weight(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let local = create_cpumask();
+    let local = create_cpumask_inline();
     if local.is_null() {
         return 0;
     }
@@ -1001,7 +1070,7 @@ extern "C" fn test_populate_reject_small_mask(_ctx: *const u64) -> i32 {
     if !is_test_task() {
         return 0;
     }
-    let local = create_cpumask();
+    let local = create_cpumask_inline();
     if local.is_null() {
         return 0;
     }

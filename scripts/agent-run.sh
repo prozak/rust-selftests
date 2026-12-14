@@ -10,17 +10,25 @@
 # `main` (leftovers committed as WIP on an auto/* branch, never pushed).
 # The window stops on an empty queue, too little time or money left, the
 # nightly or a gate starting, an item in trouble or an item that did
-# nothing; scripts/agent_report.py then records it in agent/runs.tsv and
+# nothing. After an item that opened a pull request, a `/code-review` of it
+# posts inline comments and, when there are any, one fix round follows
+# (docs/agent-fix-prompt.md); either step in trouble ends the window too.
+# Every step is timed by the runner (`minutes=` in its meta file).
+# scripts/agent_report.py then records the window in agent/runs.tsv and
 # posts on #31. A window that does not start is recorded with
 # agent_report.py --skipped. Keeps the newest $AGENT_KEEP stamped windows;
 # hand-named entries under agent/ are never deleted.
 # Environment (defaults): AGENT_BUDGET_USD=40 AGENT_WINDOW_MIN=230
 #   AGENT_MIN_LEFT_MIN=45 AGENT_MIN_LEFT_USD=8 AGENT_MAX_ITEMS=0 (no limit)
-#   AGENT_KEEP=30 AGENT_MODEL=fable; AGENT_PROC_ROOT=/proc (for the tests:
-#   where the attended-session check looks for claude processes).
+#   AGENT_KEEP=30 AGENT_MODEL=fable; AGENT_REVIEW=1 (0: no review or fix)
+#   AGENT_REVIEW_LEVEL=medium (low|medium|high) AGENT_REVIEW_USD=6
+#   AGENT_REVIEW_MIN=30 AGENT_FIX_USD=10 AGENT_FIX_MIN=60;
+#   AGENT_PROC_ROOT=/proc (for the tests: where the attended-session check
+#   looks for claude processes).
 # Usage: scripts/agent-run.sh [--dry-run]   (--dry-run: the checks and the
 #        queue lookup only; prints every check, the candidates and the
-#        command for item 1; fetches, locks, creates and reports nothing)
+#        commands for item 1 and its review and fix steps; fetches, locks,
+#        creates and reports nothing)
 set -u
 # claude lives in ~/.local/bin, which the systemd user environment lacks.
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
@@ -59,12 +67,32 @@ MIN_LEFT_USD=${AGENT_MIN_LEFT_USD:-8}
 MAX_ITEMS=${AGENT_MAX_ITEMS:-0}
 KEEP=${AGENT_KEEP:-30}
 MODEL=${AGENT_MODEL:-fable}
-for v in BUDGET MIN_LEFT_USD; do
-  [[ ${!v} =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "agent: AGENT_$v is not an amount: ${!v}" >&2; exit 2; }
+REVIEW=${AGENT_REVIEW:-1}
+REVIEW_LEVEL=${AGENT_REVIEW_LEVEL:-medium}
+REVIEW_USD=${AGENT_REVIEW_USD:-6}
+REVIEW_MIN=${AGENT_REVIEW_MIN:-30}
+FIX_USD=${AGENT_FIX_USD:-10}
+FIX_MIN=${AGENT_FIX_MIN:-60}
+# A step after an item's pull request needs at least this much left.
+STEP_LEFT_MIN=5
+STEP_LEFT_USD=1
+for v in BUDGET:AGENT_BUDGET_USD MIN_LEFT_USD:AGENT_MIN_LEFT_USD \
+         REVIEW_USD:AGENT_REVIEW_USD FIX_USD:AGENT_FIX_USD; do
+  var=${v%%:*}
+  [[ ${!var} =~ ^[0-9]+([.][0-9]+)?$ ]] \
+    || { echo "agent: ${v#*:} is not an amount: ${!var}" >&2; exit 2; }
 done
-for v in WINDOW_MIN MIN_LEFT_MIN MAX_ITEMS KEEP; do
-  [[ ${!v} =~ ^[0-9]+$ ]] || { echo "agent: AGENT_$v is not a whole number: ${!v}" >&2; exit 2; }
+for v in WINDOW_MIN:AGENT_WINDOW_MIN MIN_LEFT_MIN:AGENT_MIN_LEFT_MIN MAX_ITEMS:AGENT_MAX_ITEMS \
+         KEEP:AGENT_KEEP REVIEW_MIN:AGENT_REVIEW_MIN FIX_MIN:AGENT_FIX_MIN; do
+  var=${v%%:*}
+  [[ ${!var} =~ ^[0-9]+$ ]] \
+    || { echo "agent: ${v#*:} is not a whole number: ${!var}" >&2; exit 2; }
 done
+case $REVIEW in 0|1) ;; *) echo "agent: AGENT_REVIEW is not 0 or 1: $REVIEW" >&2; exit 2 ;; esac
+case $REVIEW_LEVEL in
+  low|medium|high) ;;
+  *) echo "agent: AGENT_REVIEW_LEVEL is not low, medium or high: $REVIEW_LEVEL" >&2; exit 2 ;;
+esac
 
 say() { printf 'agent: %s\n' "$*"; }
 
@@ -260,14 +288,31 @@ check_pushed() {
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 window="agent/$stamp"
 
-# The command for item N; sets `cmd`.
+# The `claude -p` command for PROMPT with a MINUTES timeout and a USD budget;
+# sets `cmd`.
 claude_cmd() {
-  local n=$1 candidates=$2 left_min=$3 left_usd=$4 session=$5
-  cmd=(timeout --signal=INT --kill-after=120 "${left_min}m"
-    claude -p "Read docs/agent-run-prompt.md and follow it. Candidate issues: $candidates. Files changed by open auto pull requests: $window/$n.open-pr-files (empty file: none)."
+  local prompt=$1 minutes=$2 usd=$3 session=$4
+  cmd=(timeout --signal=INT --kill-after=120 "${minutes}m"
+    claude -p "$prompt"
     --model "$MODEL" --permission-mode auto --permission-prompts none
-    --max-budget-usd "$left_usd" --session-id "$session"
+    --max-budget-usd "$usd" --session-id "$session"
     --output-format stream-json --verbose)
+}
+item_prompt() {
+  echo "Read docs/agent-run-prompt.md and follow it. Candidate issues: $2. Files changed by open auto pull requests: $window/$1.open-pr-files (empty file: none)."
+}
+review_prompt() { echo "/code-review $REVIEW_LEVEL $1 --comment"; }
+fix_prompt() { echo "Read docs/agent-fix-prompt.md and follow it. Pull request: $1."; }
+
+# The smaller of two amounts (two decimals) / of two whole numbers.
+min_usd() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.2f", (a + 0 < b + 0) ? a : b }'; }
+min_int() { if [ "$1" -lt "$2" ]; then echo "$1"; else echo "$2"; fi; }
+
+# Print `cmd` as a dry run would run it, its output going to BASE.*.
+show_cmd() {
+  printf 'agent: %s:' "$1"
+  printf ' %q' "${cmd[@]}"
+  printf ' < /dev/null > %q 2> %q\n' "$2.jsonl" "$2.stderr"
 }
 
 if [ "$dry_run" = 1 ]; then
@@ -282,10 +327,18 @@ if [ "$dry_run" = 1 ]; then
     candidates="(unknown)"
   fi
   left_usd=$(awk -v b="$BUDGET" 'BEGIN { printf "%.2f", b }')
-  claude_cmd 1 "$candidates" "$WINDOW_MIN" "$left_usd" "<uuidgen>"
-  printf 'agent: would run:'
-  printf ' %q' "${cmd[@]}"
-  printf ' < /dev/null > %q 2> %q\n' "$window/1.jsonl" "$window/1.stderr"
+  claude_cmd "$(item_prompt 1 "$candidates")" "$WINDOW_MIN" "$left_usd" "<uuidgen>"
+  show_cmd "would run" "$window/1"
+  if [ "$REVIEW" = 1 ]; then
+    claude_cmd "$(review_prompt "<pr>")" "$(min_int "$WINDOW_MIN" "$REVIEW_MIN")" \
+      "$(min_usd "$left_usd" "$REVIEW_USD")" "<uuidgen>"
+    show_cmd "would run after a pull request" "$window/1.review"
+    claude_cmd "$(fix_prompt "<pr>")" "$(min_int "$WINDOW_MIN" "$FIX_MIN")" \
+      "$(min_usd "$left_usd" "$FIX_USD")" "<uuidgen>"
+    show_cmd "would run when the review left comments" "$window/1.fix"
+  else
+    say "review step off"
+  fi
   exit 0
 fi
 
@@ -310,10 +363,101 @@ add_tried() {
   [[ " $tried " == *" $1 "* ]] && return 0
   tried="${tried:+$tried }$1"
 }
-while :; do
-  n=$((n + 1))
+left() {
   left_min=$(( WINDOW_MIN - SECONDS / 60 ))
   left_usd=$(awk -v b="$BUDGET" -v s="$spent" 'BEGIN { printf "%.2f", b - s }')
+}
+new_session() { uuidgen 2> /dev/null || cat /proc/sys/kernel/random/uuid; }
+
+# Run `cmd` with its output in BASE.jsonl and BASE.stderr; sets rc and
+# step_min, the run's wall-clock minutes (the result's duration_ms leaves out
+# the time between turns).
+run_cmd() {
+  local base=$1 t0=$SECONDS
+  # 9>&-: nothing the run leaves running keeps agent/.lock held.
+  "${cmd[@]}" < /dev/null > "$base.jsonl" 2> "$base.stderr" 9>&-
+  rc=$?
+  step_min=$(awk -v s="$((SECONDS - t0))" 'BEGIN { printf "%.1f", s / 60 }')
+}
+
+# Read the reporter's --item LINE into cost, trouble, outcome, issue and pr
+# (callers may make them local) and add the cost to the window's spend.
+parse_line() {
+  local kv words
+  cost=0 trouble=1 outcome=none issue=- pr=-
+  read -r -a words <<< "$1"
+  for kv in "${words[@]}"; do
+    case $kv in
+      cost=*) cost=${kv#cost=} ;;
+      trouble=*) trouble=${kv#trouble=} ;;
+      outcome=*) outcome=${kv#outcome=} ;;
+      issue=*) issue=${kv#issue=} ;;
+      pr=*) pr=${kv#pr=} ;;
+    esac
+  done
+  [[ $cost =~ ^[0-9]+([.][0-9]+)?$ ]] || { cost=0; trouble=1; }
+  spent=$(awk -v s="$spent" -v c="$cost" 'BEGIN { printf "%.4f", s + c }')
+}
+
+# STEP (review or fix) of item N's pull request PULL. Returns 0 when it ran
+# cleanly, 2 when it was skipped for lack of time or money, 1 (with `stop`
+# set) when the window must end. A review sets `findings`: the number of
+# inline review comments on the pull request afterwards, or `?`.
+run_step() {
+  local step=$1 n=$2 pull=$3 max_min max_usd prompt minutes usd base session
+  local cleanup clean line cost trouble outcome issue pr
+  left
+  if [ "$left_min" -lt "$STEP_LEFT_MIN" ] || less "$left_usd" "$STEP_LEFT_USD"; then
+    say "item $n: $step step skipped: too little left ($left_min min, \$$left_usd)"
+    return 2
+  fi
+  if [ "$step" = review ]; then
+    max_min=$REVIEW_MIN max_usd=$REVIEW_USD prompt=$(review_prompt "$pull")
+  else
+    max_min=$FIX_MIN max_usd=$FIX_USD prompt=$(fix_prompt "$pull")
+  fi
+  minutes=$(min_int "$left_min" "$max_min")
+  usd=$(min_usd "$left_usd" "$max_usd")
+  base="$window/$n.$step"
+  session=$(new_session)
+  claude_cmd "$prompt" "$minutes" "$usd" "$session"
+  say "item $n: $step of pull request #$pull; $minutes min, \$$usd; session $session"
+  run_cmd "$base"
+  cleanup=$(back_to_main "$n-$step")
+  clean=$?
+  cleanup=${cleanup//$'\n'/ }
+  if [ "$step" = review ]; then
+    findings=$(python3 scripts/agent_queue.py --pr-comments "$pull") || findings="?"
+    [[ $findings =~ ^[0-9]+$ ]] || findings="?"
+  fi
+  say "item $n: $step exit $rc after $step_min min${cleanup:+; cleanup: $cleanup}"
+  {
+    echo "exit=$rc"
+    echo "pr=$pull"
+    [ "$step" != review ] || echo "findings=$findings"
+    echo "minutes=$step_min"
+    [ -z "$cleanup" ] || echo "cleanup=$cleanup"
+  } > "$base.meta" || exit 1
+  if ! line=$(python3 scripts/agent_report.py --item "$base.jsonl" --step "$step"); then
+    stop="item $n ($step) could not be read (agent_report.py --item failed)"
+    return 1
+  fi
+  say "item $n: $step: $line"
+  parse_line "$line"
+  if [ "$clean" != 0 ]; then
+    stop="the checkout is not back on a clean main after item $n ($step)"
+    return 1
+  fi
+  if [ "$trouble" != 0 ]; then
+    stop="trouble in item $n ($step)"
+    return 1
+  fi
+  return 0
+}
+
+while :; do
+  n=$((n + 1))
+  left
   if [ "$MAX_ITEMS" -gt 0 ] && [ "$n" -gt "$MAX_ITEMS" ]; then
     stop="item limit"
     break
@@ -348,19 +492,18 @@ while :; do
     : > "$window/$n.open-pr-files"
   fi
   before=$(auto_branches)
-  session=$(uuidgen) || session=$(cat /proc/sys/kernel/random/uuid)
-  claude_cmd "$n" "$candidates" "$left_min" "$left_usd" "$session"
+  session=$(new_session)
+  claude_cmd "$(item_prompt "$n" "$candidates")" "$left_min" "$left_usd" "$session"
   say "item $n: candidates $candidates; $left_min min, \$$left_usd left; session $session"
-  # 9>&-: nothing the item leaves running keeps agent/.lock held.
-  "${cmd[@]}" < /dev/null > "$window/$n.jsonl" 2> "$window/$n.stderr" 9>&-
-  rc=$?
+  run_cmd "$window/$n"
   cleanup=$(back_to_main "$n")
   clean=$?
   cleanup=${cleanup//$'\n'/ }
-  say "item $n: claude exit $rc${cleanup:+; cleanup: $cleanup}"
+  say "item $n: claude exit $rc after $step_min min${cleanup:+; cleanup: $cleanup}"
   {
     echo "exit=$rc"
     echo "candidates=$candidates"
+    echo "minutes=$step_min"
     [ -z "$cleanup" ] || echo "cleanup=$cleanup"
   } > "$window/$n.meta" || exit 1
   if ! line=$(python3 scripts/agent_report.py --item "$window/$n.jsonl"); then
@@ -368,18 +511,7 @@ while :; do
     break
   fi
   say "item $n: $line"
-  cost=0 trouble=1 outcome=none issue=-
-  read -r -a words <<< "$line"
-  for kv in "${words[@]}"; do
-    case $kv in
-      cost=*) cost=${kv#cost=} ;;
-      trouble=*) trouble=${kv#trouble=} ;;
-      outcome=*) outcome=${kv#outcome=} ;;
-      issue=*) issue=${kv#issue=} ;;
-    esac
-  done
-  [[ $cost =~ ^[0-9]+([.][0-9]+)?$ ]] || { cost=0; trouble=1; }
-  spent=$(awk -v s="$spent" -v c="$cost" 'BEGIN { printf "%.4f", s + c }')
+  parse_line "$line"
   add_tried "$issue"
   while IFS= read -r b; do
     [ -n "$b" ] || continue
@@ -397,6 +529,19 @@ while :; do
   case $outcome in
     nothing|none) stop="item $n did nothing"; break ;;
   esac
+  [ "$outcome" = pr ] && [ "$REVIEW" = 1 ] || continue
+  if ! [[ $pr =~ ^[0-9]+$ ]]; then
+    say "item $n: review step skipped: no pull request number in the item's line"
+    continue
+  fi
+  findings="?"
+  run_step review "$n" "$pr"
+  status=$?
+  [ "$status" = 1 ] && break
+  if [ "$status" = 0 ] && [[ $findings =~ ^[0-9]+$ ]] && [ "$findings" -gt 0 ]; then
+    run_step fix "$n" "$pr"
+    [ $? = 1 ] && break
+  fi
 done
 
 # No item started: nothing to report but the skip.

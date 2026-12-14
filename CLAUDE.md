@@ -145,7 +145,8 @@ Tags `scripts/btf_test_tags.py` accepts (same spelling as `bpf_misc.h`):
 
 `rust-selftests-agent.timer` starts `scripts/agent-run.sh` at 05, 09, 13, 17
 and 21 o'clock: one fresh `claude -p` per `auto-ok` item (prompt:
-`docs/agent-run-prompt.md`), up to 230 min and $40 a window, never merging or
+`docs/agent-run-prompt.md`), each pull request then reviewed and given one fix
+round (`AGENT_REVIEW=0`: off), up to 230 min and $40 a window, never merging or
 pushing `main` (docs/agent-runs.md). A window skips while this or any other
 Claude session has its cwd in the project (a hand start from inside it
 passes; `agent/observer-ok` allows windows beside a session that only reads),

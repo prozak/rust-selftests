@@ -14,21 +14,30 @@ ROOT = Path(__file__).resolve().parents[2]
 STAMP = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 UUID = "00000000-0000-4000-8000-000000000001"
 DEFAULT_LINE = "cost=1.0000 minutes=1.0 trouble=0 outcome=pr issue=-"
+PR_LINE = "cost=2.0000 minutes=1.0 trouble=0 outcome=pr issue=- pr=120"
+REVIEW_LINE = "cost=1.0000 minutes=1.0 trouble=0 outcome=review issue=- pr=120"
+FIX_LINE = "cost=1.0000 minutes=1.0 trouble=0 outcome=fixed issue=- pr=120"
 
-# FAKE_ITEMS: a JSON list, one dict per call: `line` (the stream's first line,
-# which the fake reporter answers --item with), `branch` (create it),
+# FAKE_ITEMS, FAKE_REVIEWS, FAKE_FIXES: JSON lists, one dict per call of
+# that kind (chosen by the prompt's first words): `line` (the stream's first
+# line, which the fake reporter answers --item with), `branch` (create it),
 # `commit` (commit a file there), `back` (check out main again), `dirty`
 # (leave an untracked file), `touch` (files to create under $HOME), `exit`.
 FAKE_CLAUDE = """#!/usr/bin/env python3
 import json, os, subprocess, sys
 home = os.environ["HOME"]
 calls = os.path.join(home, "claude-calls")
-n = sum(1 for _ in open(calls)) if os.path.exists(calls) else 0
+prompt = sys.argv[sys.argv.index("-p") + 1]
+kind = ("review" if prompt.startswith("/code-review ")
+        else "fix" if prompt.startswith("Read docs/agent-fix-prompt.md") else "item")
+n = sum(1 for line in open(calls) if json.loads(line)["kind"] == kind) \
+    if os.path.exists(calls) else 0
 with open(calls, "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(),
+    f.write(json.dumps({"kind": kind, "argv": sys.argv[1:], "cwd": os.getcwd(),
                         "api_key": os.environ.get("ANTHROPIC_API_KEY"),
                         "stdin": sys.stdin.read()}) + "\\n")
-items = json.loads(os.environ.get("FAKE_ITEMS", "[]"))
+items = json.loads(os.environ.get({"item": "FAKE_ITEMS", "review": "FAKE_REVIEWS",
+                                   "fix": "FAKE_FIXES"}[kind], "[]"))
 item = items[n] if n < len(items) else {}
 def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
@@ -46,10 +55,11 @@ if item.get("dirty"):
         f.write("dirty")
 for name in item.get("touch", []):
     open(os.path.join(home, name), "w").close()
-print(item.get("line", "%s"))
+default = {"item": "%s", "review": "%s", "fix": "%s"}[kind]
+print(item.get("line", default))
 print("claude noise", file=sys.stderr)
 sys.exit(item.get("exit", 0))
-""" % DEFAULT_LINE
+""" % (DEFAULT_LINE, REVIEW_LINE, FIX_LINE)
 
 FAKE_QUEUE = """import json, os, sys
 home = os.environ["HOME"]
@@ -57,9 +67,16 @@ calls = os.path.join(home, "calls")
 before = 0
 if os.path.exists(calls):
     before = sum(1 for line in open(calls) if json.loads(line)[:1] == ["queue"]
-                 and "--open-pr-files" not in json.loads(line))
+                 and "--open-pr-files" not in json.loads(line)
+                 and "--pr-comments" not in json.loads(line))
 with open(calls, "a") as f:
     f.write(json.dumps(["queue", *sys.argv[1:]]) + "\\n")
+if "--pr-comments" in sys.argv:
+    answer = os.environ.get("FAKE_PR_COMMENTS", "0")
+    if answer == "fail":
+        sys.exit(1)
+    print(answer)
+    sys.exit(0)
 if "--open-pr-files" in sys.argv:
     print(os.environ.get("FAKE_PR_FILES", "scripts/translint.py\\t#7"))
     sys.exit(0)
@@ -93,6 +110,9 @@ FAKES = {
     "systemctl": '#!/bin/sh\n[ "$*" = "--user is-active --quiet rust-selftests-nightly.service" ]'
                  ' && [ -e "$HOME/nightly-active" ]\n',
     "uuidgen": f"#!/bin/sh\necho {UUID}\n",
+    # Records the duration of each `timeout --signal=INT ...` (a claude run).
+    "timeout": '#!/bin/sh\nif [ "$1" = --signal=INT ]; then echo "$3" >> "$HOME/timeouts";'
+               ' shift 3; else shift; fi\nexec "$@"\n',
 }
 
 
@@ -148,10 +168,9 @@ def checkout(tmp_path):
                GIT_CONFIG_NOSYSTEM="1")
 
     def run(*args, **extra):
-        if "FAKE_ITEMS" in extra:
-            extra["FAKE_ITEMS"] = json.dumps(extra["FAKE_ITEMS"])
-        if "FAKE_QUEUE" in extra:
-            extra["FAKE_QUEUE"] = json.dumps(extra["FAKE_QUEUE"])
+        for key in ["FAKE_ITEMS", "FAKE_REVIEWS", "FAKE_FIXES", "FAKE_QUEUE"]:
+            if key in extra:
+                extra[key] = json.dumps(extra[key])
         proc = subprocess.run(["bash", str(repo / "scripts/agent-run.sh"), *args],
                               env=dict(env, **extra), capture_output=True, text=True)
         for line in proc.stdout.splitlines():
@@ -165,6 +184,14 @@ def checkout(tmp_path):
     run.repo, run.home, run.output, run.proc, run.origin = repo, home, output, proc_root, origin
     run.tmp = tmp_path
     return run
+
+
+def meta(path):
+    """A meta file's text with its wall-clock `minutes=` value, checked to be
+    a number with one decimal, shown as M."""
+    text = Path(path).read_text()
+    assert re.search(r"^minutes=\d+\.\d$", text, re.M), text
+    return re.sub(r"^minutes=\d+\.\d$", "minutes=M", text, flags=re.M)
 
 
 def windows(repo):
@@ -432,8 +459,8 @@ def test_two_items_until_the_queue_is_empty(checkout):
         assert call["cwd"] == str(checkout.repo.resolve())
         assert call["api_key"] is None and call["stdin"] == ""
     w = checkout.repo / window
-    assert (w / "1.meta").read_text() == "exit=0\ncandidates=12 34\n"
-    assert (w / "2.meta").read_text() == "exit=0\ncandidates=34\n"
+    assert meta(w / "1.meta") == "exit=0\ncandidates=12 34\nminutes=M\n"
+    assert meta(w / "2.meta") == "exit=0\ncandidates=34\nminutes=M\n"
     assert (w / "1.open-pr-files").read_text() == "scripts/translint.py\t#7\n"
     assert (w / "1.jsonl").read_text().startswith("cost=5.5000")
     assert (w / "1.stderr").read_text() == "claude noise\n"
@@ -506,16 +533,17 @@ def test_failed_item_exit_goes_into_the_meta(checkout):
     proc, calls, claude = checkout(FAKE_ITEMS=items)
     assert proc.returncode == 0, proc.stderr
     [stamp] = windows(checkout.repo)
-    assert (checkout.repo / "agent" / stamp / "1.meta").read_text() == \
-        "exit=3\ncandidates=12 34\n"
-    assert "agent: item 1: claude exit 3" in proc.stdout.splitlines()
+    assert meta(checkout.repo / "agent" / stamp / "1.meta") == \
+        "exit=3\ncandidates=12 34\nminutes=M\n"
+    assert any(line.startswith("agent: item 1: claude exit 3 after ")
+               for line in proc.stdout.splitlines())
 
 
 # ----------------------------------------------------------------- cleanup
 
 def meta_of(repo):
     [stamp] = windows(repo)
-    return stamp, (repo / "agent" / stamp / "1.meta").read_text()
+    return stamp, meta(repo / "agent" / stamp / "1.meta")
 
 
 def test_dirty_auto_branch_is_committed_as_wip(checkout):
@@ -524,7 +552,7 @@ def test_dirty_auto_branch_is_committed_as_wip(checkout):
     assert proc.returncode == 0, proc.stderr
     clean_main(checkout.repo)
     stamp, meta = meta_of(checkout.repo)
-    assert meta == ("exit=0\ncandidates=12 34\ncleanup=the run ended on auto/12-foo; "
+    assert meta == ("exit=0\ncandidates=12 34\nminutes=M\ncleanup=the run ended on auto/12-foo; "
                     "uncommitted changes committed to auto/12-foo as WIP (not pushed); "
                     "checked out main\n")
     assert git(checkout.repo, "log", "-1", "--format=%s", "auto/12-foo").strip() == \
@@ -593,3 +621,182 @@ def test_retention_keeps_the_newest_windows(checkout):
     assert (agent / "runs.tsv").read_text() == "rows\n"
     assert (agent / "issues.json").exists() and (agent / ".lock").exists()
     assert (agent / "observer-ok").exists()
+
+
+
+# ------------------------------------------------- review and fix round
+
+def timeouts(checkout):
+    path = checkout.home / "timeouts"
+    return path.read_text().split() if path.exists() else []
+
+
+def budget_of(call):
+    return call["argv"][call["argv"].index("--max-budget-usd") + 1]
+
+
+def step_argv(prompt, budget):
+    return ["-p", prompt, "--model", "fable", "--permission-mode", "auto",
+            "--permission-prompts", "none", "--max-budget-usd", budget, "--session-id", UUID,
+            "--output-format", "stream-json", "--verbose"]
+
+
+FIX_PROMPT = "Read docs/agent-fix-prompt.md and follow it. Pull request: 120."
+PR_ITEM = {"line": PR_LINE, "branch": "auto/12-foo", "commit": True, "back": True}
+
+
+def test_review_and_fix_after_a_pull_request(checkout):
+    items = [PR_ITEM, {"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=34"}]
+    proc, calls, claude = checkout(
+        FAKE_QUEUE=["12 34", "34", ""], FAKE_ITEMS=items, FAKE_PR_COMMENTS="3",
+        FAKE_REVIEWS=[{"line": "cost=1.2400 minutes=0.1 trouble=0 outcome=review pr=120"}],
+        FAKE_FIXES=[{"line": "cost=3.0000 minutes=0.2 trouble=0 outcome=fixed pr=120"}])
+    assert proc.returncode == 0, proc.stderr
+    [stamp] = windows(checkout.repo)
+    window = f"agent/{stamp}"
+    assert [c["kind"] for c in claude] == ["item", "review", "fix", "item"]
+    assert claude[1]["argv"] == step_argv("/code-review medium 120 --comment", "6.00")
+    assert claude[2]["argv"] == step_argv(FIX_PROMPT, "10.00")
+    # The steps' costs come off the next item's budget: 40 - 2 - 1.24 - 3.
+    assert budget_of(claude[3]) == "33.76"
+    assert timeouts(checkout) == ["230m", "30m", "60m", "230m"]
+    assert calls[2:6] == [
+        ["report", "--item", f"{window}/1.jsonl"],
+        ["queue", "--pr-comments", "120"],
+        ["report", "--item", f"{window}/1.review.jsonl", "--step", "review"],
+        ["report", "--item", f"{window}/1.fix.jsonl", "--step", "fix"]]
+    assert calls[-1] == ["report", window, "--stop", "queue empty"]
+    w = checkout.repo / window
+    assert meta(w / "1.meta") == "exit=0\ncandidates=12 34\nminutes=M\n"
+    assert meta(w / "1.review.meta") == "exit=0\npr=120\nfindings=3\nminutes=M\n"
+    assert meta(w / "1.fix.meta") == "exit=0\npr=120\nminutes=M\n"
+    assert meta(w / "2.meta") == "exit=0\ncandidates=34\nminutes=M\n"
+    assert (w / "1.review.stderr").read_text() == "claude noise\n"
+    assert (w / "1.fix.jsonl").read_text().startswith("cost=3.0000")
+    assert not (w / "2.review.jsonl").exists()
+    clean_main(checkout.repo)
+
+
+@pytest.mark.parametrize("comments, shown", [("0", "0"), ("fail", "?")])
+def test_no_fix_without_findings(checkout, comments, shown):
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1", FAKE_ITEMS=[PR_ITEM],
+                                   FAKE_PR_COMMENTS=comments)
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == ["item", "review"]
+    [stamp] = windows(checkout.repo)
+    assert meta(checkout.repo / "agent" / stamp / "1.review.meta") == \
+        f"exit=0\npr=120\nfindings={shown}\nminutes=M\n"
+    assert calls[-1][-2:] == ["--stop", "item limit"]
+
+
+def test_review_off(checkout):
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1", AGENT_REVIEW="0", FAKE_ITEMS=[PR_ITEM],
+                                   FAKE_PR_COMMENTS="3")
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == ["item"]
+    assert not any("--pr-comments" in c for c in calls)
+
+
+def test_step_budgets_and_timeouts_are_capped_by_what_is_left(checkout):
+    proc, calls, claude = checkout(AGENT_BUDGET_USD="10", AGENT_WINDOW_MIN="20",
+                                   FAKE_ITEMS=[dict(PR_ITEM, line=PR_LINE.replace("2.0000",
+                                                                                  "5.0000"))],
+                                   FAKE_PR_COMMENTS="2")
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == ["item", "review", "fix"]
+    assert [budget_of(c) for c in claude] == ["10.00", "5.00", "4.00"]
+    assert timeouts(checkout) == ["20m", "20m", "20m"]
+    assert calls[-1][-2:] == ["--stop", "too little left: 20 min, $3.00"]
+
+
+@pytest.mark.parametrize("review", [{"line": REVIEW_LINE.replace("trouble=0", "trouble=1")},
+                                    {"dirty": True}])
+def test_trouble_in_the_review_ends_the_window(checkout, review):
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=[PR_ITEM],
+                                   FAKE_REVIEWS=[review], FAKE_PR_COMMENTS="2")
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == ["item", "review"]
+    assert calls[-1][-2:] == ["--stop", "trouble in item 1 (review)"]
+    clean_main(checkout.repo)
+    if review.get("dirty"):
+        [stamp] = windows(checkout.repo)
+        wip = f"auto/wip-{stamp}-1-review"
+        assert meta(checkout.repo / "agent" / stamp / "1.review.meta").endswith(
+            f"cleanup=uncommitted changes committed to {wip} as WIP (not pushed); "
+            "checked out main\n")
+        assert "dirty.txt" in git(checkout.repo, "show", "--name-only", wip)
+
+
+def test_trouble_in_the_fix_ends_the_window(checkout):
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=[PR_ITEM],
+                                   FAKE_FIXES=[{"line": FIX_LINE.replace("trouble=0",
+                                                                         "trouble=1")}],
+                                   FAKE_PR_COMMENTS="2")
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == ["item", "review", "fix"]
+    assert calls[-1][-2:] == ["--stop", "trouble in item 1 (fix)"]
+
+
+@pytest.mark.parametrize("env, kinds, said, stop", [
+    ({"AGENT_BUDGET_USD": "2.5"}, ["item"],
+     "agent: item 1: review step skipped: too little left (230 min, $0.50)",
+     "too little left: 230 min, $0.50"),
+    ({"AGENT_WINDOW_MIN": "4"}, ["item"],
+     "agent: item 1: review step skipped: too little left (4 min, $38.00)",
+     "too little left: 4 min, $38.00"),
+    ({"AGENT_BUDGET_USD": "4", "FAKE_REVIEWS": [{"line": REVIEW_LINE.replace("1.0000",
+                                                                             "1.5000")}]},
+     ["item", "review"], "agent: item 1: fix step skipped: too little left (230 min, $0.50)",
+     "too little left: 230 min, $0.50"),
+])
+def test_steps_are_skipped_when_little_is_left(checkout, env, kinds, said, stop):
+    proc, calls, claude = checkout(FAKE_ITEMS=[PR_ITEM], FAKE_PR_COMMENTS="2", **env)
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == kinds
+    assert said in proc.stdout.splitlines()
+    # The window went on to item 2, which found too little left.
+    assert calls[-1][-2:] == ["--stop", stop]
+
+
+@pytest.mark.parametrize("outcome", ["parked issue=12", "commented issue=12", "nothing"])
+def test_no_review_without_a_pull_request(checkout, outcome):
+    line = f"cost=1.0000 minutes=1.0 trouble=0 outcome={outcome} pr=120"
+    proc, calls, claude = checkout(FAKE_QUEUE=["12", ""], FAKE_ITEMS=[{"line": line}],
+                                   FAKE_PR_COMMENTS="2")
+    assert proc.returncode == 0, proc.stderr
+    assert [c["kind"] for c in claude] == ["item"]
+    assert not any("--pr-comments" in c for c in calls)
+
+
+def test_pull_request_without_number_is_not_reviewed(checkout):
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
+    assert [c["kind"] for c in claude] == ["item"]
+    assert "agent: item 1: review step skipped: no pull request number in the item's line" \
+        in proc.stdout.splitlines()
+
+
+def test_dry_run_shows_the_step_commands(checkout):
+    proc, calls, claude = checkout("--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout.splitlines()
+    [review] = [x for x in out if x.startswith("agent: would run after a pull request: ")]
+    assert ("timeout --signal=INT --kill-after=120 30m claude -p "
+            "/code-review\\ medium\\ \\<pr\\>\\ --comment --model fable --permission-mode auto "
+            "--permission-prompts none --max-budget-usd 6.00 --session-id \\<uuidgen\\> "
+            "--output-format stream-json --verbose < /dev/null > agent/") in review
+    assert review.endswith("/1.review.stderr")
+    [fix] = [x for x in out if x.startswith("agent: would run when the review left comments: ")]
+    assert "60m claude -p Read\\ docs/agent-fix-prompt.md\\ and\\ follow\\ it.\\ " \
+        "Pull\\ request:\\ \\<pr\\>." in fix and "--max-budget-usd 10.00" in fix
+    assert fix.endswith("/1.fix.stderr")
+    assert claude == [] and not (checkout.repo / "agent").exists()
+    proc, calls, claude = checkout("--dry-run", AGENT_REVIEW="0")
+    assert "agent: review step off" in proc.stdout.splitlines()
+    assert not any("after a pull request" in x for x in proc.stdout.splitlines())
+
+
+@pytest.mark.parametrize("var, value", [("AGENT_REVIEW_LEVEL", "max"), ("AGENT_REVIEW", "2"),
+                                        ("AGENT_FIX_USD", "ten"), ("AGENT_REVIEW_MIN", "1.5")])
+def test_bad_step_settings_exit_2(checkout, var, value):
+    proc, calls, claude = checkout("--dry-run", **{var: value})
+    assert proc.returncode == 2 and var in proc.stderr and calls == []

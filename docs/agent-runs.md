@@ -72,7 +72,8 @@ fewer than 45 minutes or $8 are left, when the item limit is reached, or
 when the nightly service became active or one of the two locks above is
 held. It stops after an item that is in trouble (see below) or that did
 nothing (`OUTCOME: nothing`, or no OUTCOME line). A cleanly parked item does
-not stop it.
+not stop it. After an item that opened a pull request, its review and fix
+round (below) runs before the next item.
 
 The limits come from the environment of the service or of a hand start:
 
@@ -87,6 +88,51 @@ The limits come from the environment of the service or of a hand start:
 | `AGENT_MODEL` | fable | the `--model` of every item |
 
 230 minutes leave ten before the next firing.
+
+## Review and fix round
+
+After an item that ends with `OUTCOME: pr <url>`, is not in trouble and left
+a clean `main`, the runner reviews that pull request and gives it one fix
+round, each in its own fresh `claude -p` with the same flags as an item:
+
+1. **Review**: `claude -p "/code-review <level> <pr> --comment"`, which posts
+   its findings as inline review comments on the pull request (each starts
+   with its class: "Pre-existing (not from this change ...)", "Nit
+   (optional)", or a finding about the change). Afterwards the runner counts
+   the inline comments on the pull request
+   (`scripts/agent_queue.py --pr-comments <pr>`; `?` when that fails).
+   Refused actions of a review are counted and shown but are not trouble.
+2. **Fix**, only when the count is a number above 0 and the review was not
+   in trouble: `claude -p "Read docs/agent-fix-prompt.md and follow it. Pull
+   request: <pr>."`. The fix round sorts the comments, has an agent fix those
+   about the change (and one-line nits), runs `scripts/accept.sh`, pushes to
+   the pull request's branch, replies to each comment and files the
+   pre-existing findings in one `review-finding` issue. Its last message
+   starts with `OUTCOME: fixed A of B`, `OUTCOME: nothing to fix` or
+   `OUTCOME: gave up`; giving up is reported, not trouble.
+
+Each step gets the smaller of what is left of the window and its own cap;
+both are skipped, without ending the window, when fewer than 5 minutes or
+$1 are left. After each step the checkout is put back on a clean `main` as
+after an item (a WIP branch is named `auto/wip-<stamp>-<n>-review` or
+`-fix`). A step in trouble, or a checkout not back on a clean `main`, ends
+the window ("trouble in item n (review)" / "(fix)"); its cost counts toward
+the window's budget either way.
+
+| variable | default | meaning |
+|---|---|---|
+| `AGENT_REVIEW` | 1 | 0 turns the review and fix round off |
+| `AGENT_REVIEW_LEVEL` | medium | the `/code-review` level: low, medium or high |
+| `AGENT_REVIEW_USD` | 6 | a review's budget at most |
+| `AGENT_REVIEW_MIN` | 30 | a review's minutes at most |
+| `AGENT_FIX_USD` | 10 | a fix round's budget at most |
+| `AGENT_FIX_MIN` | 60 | a fix round's minutes at most |
+
+To turn the round off for the timer's windows, add
+`Environment=AGENT_REVIEW=0` to the `[Service]` section of
+`systemd/rust-selftests-agent.service` and run
+`systemctl --user daemon-reload`; for a hand start, set `AGENT_REVIEW=0` in
+the environment.
 
 ## What a run may do
 
@@ -110,15 +156,24 @@ trouble.
 ## Where things land
 
 - `agent/<stamp>/<n>.jsonl`: item n's stream-json output; `<n>.stderr`
-  its standard error; `<n>.meta` the runner's `exit=`, `candidates=` and,
-  when something had to be cleaned up, `cleanup=`; `<n>.open-pr-files` the
-  file list the item was given.
-- `agent/runs.tsv`: one row per item and per skipped window.
-- Issue #31: one dated comment per window, a line per item (outcome, time,
-  spend, refused actions) and the totals.
-- The one open issue labelled `agent-run`: one comment per item in trouble
-  (a non-zero exit or timeout, an error result, a refused action, a missing
-  agent type, no OUTCOME line, a cleanup).
+  its standard error; `<n>.meta` the runner's `exit=`, `candidates=`,
+  `minutes=` (wall clock, measured by the runner; the result's own
+  duration leaves out time between turns) and, when something had to be
+  cleaned up, `cleanup=`; `<n>.open-pr-files` the file list the item was
+  given.
+- `agent/<stamp>/<n>.review.jsonl|.stderr|.meta` and
+  `<n>.fix.jsonl|.stderr|.meta`: the review and fix steps of item n's pull
+  request; their meta has `exit=`, `pr=`, `minutes=`, `cleanup=` when
+  needed, and for the review `findings=` (the inline comment count or `?`).
+- `agent/runs.tsv`: one row per item, per step (stamp column
+  `<stamp>/<n>.review`, `<stamp>/<n>.fix`) and per skipped window.
+- Issue #31: one dated comment per window, a line per item (outcome; the
+  review column: `-`, `clean`, `<k> findings` with `fixed A of B`,
+  `nothing to fix`, `gave up` or `not fixed`, or `failed`; time and spend
+  including the steps; refused actions) and the totals.
+- The one open issue labelled `agent-run`: one comment per item or step in
+  trouble (a non-zero exit or timeout, an error result, a refused action
+  outside a review, a missing agent type, no OUTCOME line, a cleanup).
 - `journalctl --user -u rust-selftests-agent`: the runner's own lines, each
   starting with `agent: `.
 

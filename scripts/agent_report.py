@@ -2,29 +2,41 @@
 """Record one window of unattended agent runs and report it on the roadmap issue.
 
     agent_report.py WINDOW_DIR [--stop REASON]    report a finished window
-    agent_report.py --item STREAM [--exit N] [--cleanup TEXT]
-                                                  one item, for the runner's loop
+    agent_report.py --item STREAM [--step item|review|fix] [--exit N] [--cleanup TEXT]
+                                                  one item or step, for the runner's loop
     agent_report.py --skipped REASON              a window that did not start
     --dry-run      print the rows and the gh writes instead of making them
 
 WINDOW_DIR (agent/<UTC stamp>) holds one item per `claude -p` the runner
 started: <n>.jsonl, its stream-json output, and <n>.meta, `key=value` lines
-from the runner (`exit=`, `candidates=`, `cleanup=`; a value runs to the end
-of the line, unknown keys are ignored). The report appends one row per item
+from the runner (`exit=`, `candidates=`, `cleanup=`, `minutes=` (wall clock,
+preferred over the result's duration_ms); a value runs to the end of the
+line, unknown keys are ignored). An item that opened a pull request may have
+two steps beside it: <n>.review.jsonl|.meta (a `/code-review` of the pull
+request; meta `pr=`, `findings=`) and <n>.fix.jsonl|.meta (one fix round,
+docs/agent-fix-prompt.md; its last message starts `OUTCOME: fixed A of B|
+nothing to fix|gave up`). The report appends one row per item and per step
 to agent/runs.tsv and posts one comment on the roadmap issue #31: a table row
 per item (outcome, the first line of its last message `OUTCOME: pr <url>|
-parked #N|commented #N|nothing`; time, spend, refused actions, how it ended),
-the totals, why the window stopped, and each item's summary lines.
+parked #N|commented #N|nothing`; the review and its fix; time and spend
+including the steps, refused actions, how it ended), the totals, why the
+window stopped, and each item's summary lines with its fix step's.
 
 An item is in trouble on a non-zero or unknown exit (no meta file), no
 stream, no result, an error result, a refused action, a missing agent type,
-no OUTCOME line, or when the runner had to clean up after it. Each such item
-gets its own comment on the one open issue labelled `agent-run` (created when
-there is none) before the #31 comment, which links it.
+no OUTCOME line, or when the runner had to clean up after it. A review step
+expects no OUTCOME line, and its refused actions and agent types do not
+count; a fix step is judged as an item, with its own OUTCOME lines (`gave
+up` is not trouble). Each item or step in trouble gets its own comment on
+the one open issue labelled `agent-run` (created when there is none) before
+the #31 comment, which links it.
 
-`--item` reads one stream (and the <n>.meta beside it, unless --exit or
+`--item` reads one stream (and the meta beside it, unless --exit or
 --cleanup are given), writes and posts nothing, and prints one line for the
-runner: `cost=<usd> minutes=<m> trouble=<0|1> outcome=<kind> issue=<N|->`.
+runner: `cost=<usd> minutes=<m> trouble=<0|1> outcome=<kind> issue=<N|->
+pr=<N|->` (kind: pr|parked|commented|nothing|none for an item, review for a
+review step, fixed|nothing|gaveup|none for a fix step; pr from `OUTCOME: pr
+<url>` for an item, from the meta's `pr=` for a step).
 
 The `agent-run` issue's number is kept in agent/issues.json and fetched
 directly first, as nightly_report.py does with nightly/issues.json, because
@@ -47,6 +59,12 @@ LABELS = [LABEL, "needs-user"]
 TITLE = "Agent run: needs a look"
 AGENTS = ["translator", "toolsmith", "investigator"]
 OUTCOME = re.compile(r"^OUTCOME: (pr \S+|parked #\d+|commented #\d+|nothing)\s*$")
+FIX_OUTCOME = re.compile(r"^OUTCOME: (fixed \d+ of \d+|nothing to fix|gave up)\s*$")
+FIX_KINDS = {"fixed": "fixed", "nothing": "nothing", "gave": "gaveup"}
+PULL = re.compile(r"/pull/(\d+)")
+STEPS = ("item", "review", "fix")
+REVIEW = "review"
+MAX_FIX_LINES = 4
 NO_OUTCOME = "none"
 TIMED_OUT = {124, 137}
 MAX_LINES = 6
@@ -54,6 +72,7 @@ MAX_DENIALS = 10
 CUT = 200
 STAMP = "%Y%m%dT%H%M%SZ"
 ITEM = re.compile(r"^(\d+)\.(jsonl|meta)$")
+STEP = re.compile(r"^(\d+)\.(review|fix)\.(jsonl|meta)$")
 HEADER = ["stamp", "outcome", "exit", "subtype", "minutes", "cost_usd", "input_tokens",
           "output_tokens", "turns", "denials", "session_id"]
 ISSUE_BODY = ("Unattended agent runs (`scripts/agent-run.sh`) that need a look: one comment "
@@ -115,14 +134,15 @@ def exit_of(text):
         return None
 
 
-def outcome_of(result):
+def outcome_of(result, pattern=OUTCOME):
     """(outcome, the lines of the last message after the OUTCOME line); without
-    an OUTCOME line the outcome is `none` and the lines are the whole message."""
+    an OUTCOME line (PATTERN) the outcome is `none` and the lines are the whole
+    message."""
     message = (result or {}).get("result")
     if not isinstance(message, str):
         return NO_OUTCOME, []
     lines = message.strip("\n").splitlines()
-    match = OUTCOME.match(lines[0]) if lines else None
+    match = pattern.match(lines[0]) if lines else None
     if not match:
         return NO_OUTCOME, lines
     rest = lines[1:]
@@ -181,18 +201,34 @@ def unknown(value):
     return "?" if value is None else value
 
 
+def minutes_of(text):
+    """The meta's `minutes=` as a float rounded to one decimal, else None."""
+    try:
+        value = float(str(text).strip())
+    except ValueError:
+        return None
+    return round(value, 1) if value >= 0 else None
+
+
 class Item:
     """One `claude -p` of a window: its stream, its meta file and what they say.
-    EXIT and CLEANUP, when given, replace what the meta file says."""
+    EXIT and CLEANUP, when given, replace what the meta file says. STEP is
+    `item`, or `review`/`fix` for the steps after an item's pull request
+    (<n>.review.jsonl, <n>.fix.jsonl); an item's own steps, when the window
+    has them, are in .review and .fix."""
 
-    def __init__(self, stream, exit_code=None, cleanup=None):
+    def __init__(self, stream, exit_code=None, cleanup=None, step="item"):
         self.stream = Path(stream)
-        self.n = self.stream.stem
+        self.step = step
+        self.name = self.stream.stem
+        self.n = self.name.split(".")[0]
+        self.review = self.fix = None
         self.meta = read_meta(self.stream.with_suffix(".meta"))
         meta = self.meta or {}
         self.exit = exit_code if exit_code is not None else exit_of(meta.get("exit", ""))
         self.cleanup = cleanup if cleanup is not None else (meta.get("cleanup") or "").strip()
         self.candidates = (meta.get("candidates") or "").strip()
+        self.findings = (meta.get("findings") or "").strip()
         self.stream_error = None
         self.init = self.result = None
         try:
@@ -202,10 +238,23 @@ class Item:
         except OSError as exc:
             self.stream_error = f"cannot read the stream: {exc}"
         result = self.result or {}
-        self.outcome, self.lines = outcome_of(result)
+        if step == REVIEW:
+            self.outcome, self.lines = REVIEW, []
+        elif step == "fix":
+            self.outcome, self.lines = outcome_of(result, FIX_OUTCOME)
+        else:
+            self.outcome, self.lines = outcome_of(result)
+        if step == "item":
+            match = PULL.search(self.outcome) if self.outcome.startswith("pr ") else None
+            self.pr = match.group(1) if match else None
+        else:
+            pr = (meta.get("pr") or "").strip().lstrip("#")
+            self.pr = pr if pr.isdigit() else None
         self.subtype = result.get("subtype") if self.result else None
         duration = number(result.get("duration_ms"))
-        self.minutes = None if duration is None else round(duration / 60000, 1)
+        self.minutes = minutes_of(meta.get("minutes", ""))
+        if self.minutes is None and duration is not None:
+            self.minutes = round(duration / 60000, 1)
         self.cost = number(result.get("total_cost_usd"))
         self.turns = number(result.get("num_turns"))
         self.tokens = tokens_of(result)
@@ -216,10 +265,39 @@ class Item:
         self.agents = agents_of(self.init)
 
     def kind(self):
-        """(pr|parked|commented|nothing|none, the issue number or -)."""
+        """(pr|parked|commented|nothing|none for an item, review for a review
+        step, fixed|nothing|gaveup|none for a fix step; the issue number or -)."""
         kind = self.outcome.split()[0]
+        if self.step == "fix":
+            return FIX_KINDS.get(kind, NO_OUTCOME), "-"
         issue = self.outcome.split("#", 1)[1] if kind in ("parked", "commented") else "-"
         return kind, issue
+
+    def label(self):
+        """`item N`, or `item N (review)` / `item N (fix)` for a step."""
+        return f"item {self.n}" + ("" if self.step == "item" else f" ({self.step})")
+
+    def parts(self):
+        """The item and its steps that ran."""
+        return [p for p in (self, self.review, self.fix) if p is not None]
+
+    def review_cell(self):
+        """The #31 table's review column (see the module docstring)."""
+        review = self.review
+        if review is None:
+            return "-"
+        if review.trouble():
+            return "failed"
+        k = review.findings or "?"
+        if k == "0":
+            return "clean"
+        cell = f"{k} finding{'' if k == '1' else 's'}"
+        fix = self.fix
+        if fix is None:
+            return cell + ", not fixed"
+        kind, _ = fix.kind()
+        return cell + {"fixed": f", {fix.outcome}", "nothing": ", nothing to fix",
+                       "gaveup": ", gave up"}.get(kind, ", fix failed")
 
     def end(self):
         if self.exit in TIMED_OUT:
@@ -242,12 +320,15 @@ class Item:
         total_out = sum(t[1] for t in tokens) if tokens else None
         cost = None if self.cost is None else f"{self.cost:.4f}"
         denials = len(self.denials) if self.result else None
-        return [cell(v) for v in [f"{window}/{self.n}", self.outcome, self.exit, self.subtype,
+        outcome = self.outcome
+        if self.step == REVIEW and self.findings:
+            outcome = f"review, {self.findings} findings"
+        return [cell(v) for v in [f"{window}/{self.name}", outcome, self.exit, self.subtype,
                                   self.minutes, cost, total_in, total_out, self.turns,
                                   denials, self.session]]
 
     def notes(self):
-        if self.stream_error:
+        if self.stream_error or self.step == REVIEW:
             return []
         if self.init is None:
             return ["no init line in the stream"]
@@ -256,8 +337,11 @@ class Item:
         return []
 
     def trouble(self):
-        """The reasons this item needs a look, as Markdown bullet bodies."""
+        """The reasons this item needs a look, as Markdown bullet bodies. A
+        review step's refused actions, missing OUTCOME line and agent types do
+        not count."""
         reasons = []
+        review = self.step == REVIEW
         if self.stream_error:
             reasons.append(self.stream_error)
         if self.exit is None:
@@ -276,17 +360,11 @@ class Item:
                     said = ": " + "; ".join(cut(e) for e in errors[:3])
                 reasons.append(f"result `{nr.text(self.subtype)}`, is_error "
                                f"{nr.text(bool(self.result.get('is_error')))}{said}")
-            if self.denials:
-                lines = [f"{len(self.denials)} refused action(s):"]
-                for d in self.denials[:MAX_DENIALS]:
-                    lines.append(f"  - `{nr.text(d.get('tool_name'))}`: "
-                                 f"`{cut(json.dumps(d.get('tool_input'), sort_keys=True))}`")
-                if len(self.denials) > MAX_DENIALS:
-                    lines.append(f"  - … and {len(self.denials) - MAX_DENIALS} more")
-                reasons.append("\n".join(lines))
+            if self.denials and not review:
+                reasons.append(self.denial_lines())
             if self.outcome == NO_OUTCOME:
                 reasons.append("no OUTCOME line in the last message")
-        if self.agents is not None:
+        if self.agents is not None and not review:
             missing = [a for a in AGENTS if a not in self.agents]
             if missing:
                 reasons.append("init does not offer the agent type(s) " + ", ".join(missing))
@@ -294,14 +372,24 @@ class Item:
             reasons.append(f"the runner had to clean up: {self.cleanup}")
         return reasons
 
+    def denial_lines(self):
+        lines = [f"{len(self.denials)} refused action(s):"]
+        for d in self.denials[:MAX_DENIALS]:
+            lines.append(f"  - `{nr.text(d.get('tool_name'))}`: "
+                         f"`{cut(json.dumps(d.get('tool_input'), sort_keys=True))}`")
+        if len(self.denials) > MAX_DENIALS:
+            lines.append(f"  - … and {len(self.denials) - MAX_DENIALS} more")
+        return "\n".join(lines)
+
     def item_line(self):
         """The one line --item prints for the runner."""
         kind, issue = self.kind()
         return (f"cost={self.cost or 0:.4f} minutes={self.minutes or 0:.1f} "
-                f"trouble={1 if self.trouble() else 0} outcome={kind} issue={issue}")
+                f"trouble={1 if self.trouble() else 0} outcome={kind} issue={issue} "
+                f"pr={self.pr or '-'}")
 
     def trouble_comment(self, when, reasons, shown_stream):
-        lines = [f"**Agent window {when}, item {self.n}** needs a look", ""]
+        lines = [f"**Agent window {when}, {self.label()}** needs a look", ""]
         lines += [f"- {reason}" for reason in reasons]
         lines += ["", f"- stream: `{shown_stream}`"]
         if self.session:
@@ -310,36 +398,59 @@ class Item:
         else:
             lines.append("- session: none in the stream")
         lines.append(f"- outcome: {self.outcome}")
-        lines.append(f"- candidates offered: {self.candidates or '(not given)'}")
+        if self.step == "item":
+            lines.append(f"- candidates offered: {self.candidates or '(not given)'}")
+        else:
+            lines.append(f"- pull request: {'#' + self.pr if self.pr else '(not given)'}")
         return "\n".join(lines) + "\n"
 
 
 def items_of(window_dir):
     """The window's items in numeric order: every <n>.jsonl, and every <n>.meta
-    without a stream. Raises OSError when the directory cannot be read."""
-    numbers = set()
+    without a stream, each with its review and fix steps when there are
+    <n>.review.* or <n>.fix.* files. Raises OSError when the directory cannot
+    be read."""
+    numbers, steps = set(), set()
     for path in Path(window_dir).iterdir():
         match = ITEM.match(path.name)
         if match:
             numbers.add(int(match.group(1)))
-    return [Item(Path(window_dir) / f"{n}.jsonl") for n in sorted(numbers)]
+        match = STEP.match(path.name)
+        if match:
+            steps.add((int(match.group(1)), match.group(2)))
+    items = []
+    for n in sorted(numbers):
+        item = Item(Path(window_dir) / f"{n}.jsonl")
+        for step in ("review", "fix"):
+            if (n, step) in steps:
+                setattr(item, step, Item(Path(window_dir) / f"{n}.{step}.jsonl", step=step))
+        items.append(item)
+    return items
+
+
+def total(values):
+    """The sum of the known VALUES, None when none is known."""
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
 
 
 def roadmap_comment(when, items, stop, trouble_ref=None):
-    minutes = sum(i.minutes or 0 for i in items)
-    cost = sum(i.cost or 0 for i in items)
+    parts = [p for i in items for p in i.parts()]
+    minutes = sum(p.minutes or 0 for p in parts)
+    cost = sum(p.cost or 0 for p in parts)
     count = f"{len(items)} item{'' if len(items) == 1 else 's'}"
     lines = [f"**Agent window {when}** (unattended): {count}, {minutes:.1f} min, ${cost:.2f}",
-             "", "| # | outcome | min | turns | spend | refused | end |",
-             "|---|---|---|---|---|---|---|"]
+             "", "| # | outcome | review | min | turns | spend | refused | end |",
+             "|---|---|---|---|---|---|---|---|"]
     for i in items:
-        spend = "?" if i.cost is None else f"${i.cost:.2f}"
-        cells = [i.n, i.outcome, unknown(i.minutes), unknown(i.turns), spend,
-                 len(i.denials), i.end()]
+        spent = total(p.cost for p in i.parts())
+        spend = "?" if spent is None else f"${spent:.2f}"
+        cells = [i.n, i.outcome, i.review_cell(), unknown(total(p.minutes for p in i.parts())),
+                 unknown(i.turns), spend, sum(len(p.denials) for p in i.parts()), i.end()]
         lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |")
     tokens = {}
-    for i in items:
-        for model, (a, b) in i.tokens.items():
+    for p in parts:
+        for model, (a, b) in p.tokens.items():
             old = tokens.get(model, (0, 0))
             tokens[model] = (old[0] + a, old[1] + b)
     lines += ["", f"- stopped because: {stop or 'not stated'}",
@@ -347,17 +458,18 @@ def roadmap_comment(when, items, stop, trouble_ref=None):
               f"- candidates offered to item {items[0].n}: "
               f"{items[0].candidates or '(not given)'}"]
     notes = {}
-    for i in items:
-        for note in i.notes():
-            notes.setdefault(note, []).append(i.n)
+    for p in parts:
+        for note in p.notes():
+            notes.setdefault(note, []).append(p.n if p.step == "item" else f"{p.n} {p.step}")
     lines += [f"- note: {note} (item {', '.join(ns)})" for note, ns in notes.items()]
     for i in items:
-        if not i.lines:
-            continue
         shown = i.lines[:MAX_LINES]
         if len(i.lines) > MAX_LINES:
             shown.append(f"… and {len(i.lines) - MAX_LINES} more lines")
-        lines += ["", f"**{i.n}.** " + "\n".join(shown)]
+        if i.fix is not None:
+            shown += [f"fix: {line}" for line in i.fix.lines[:MAX_FIX_LINES]]
+        if shown:
+            lines += ["", f"**{i.n}.** " + "\n".join(shown)]
     if trouble_ref:
         lines += ["", f"Needs a look: {trouble_ref}"]
     return "\n".join(lines) + "\n"
@@ -397,9 +509,10 @@ def trouble_issue(issues, dry_run):
 def report(window_dir, items, stop, repo_dir, runs, issues, dry_run):
     name = Path(window_dir).name
     when = when_of(name)
-    append_rows(runs, [i.row(name) for i in items], dry_run)
-    troubled = [(i, i.trouble()) for i in items]
-    troubled = [(i, reasons) for i, reasons in troubled if reasons]
+    parts = [p for i in items for p in i.parts()]
+    append_rows(runs, [p.row(name) for p in parts], dry_run)
+    troubled = [(p, p.trouble()) for p in parts]
+    troubled = [(p, reasons) for p, reasons in troubled if reasons]
     ref = None
     if troubled:
         n = trouble_issue(issues, dry_run)
@@ -413,7 +526,8 @@ def report(window_dir, items, stop, repo_dir, runs, issues, dry_run):
     count = f"{len(items)} item{'' if len(items) == 1 else 's'}"
     done = f"window {name}: {count}; {'would post' if dry_run else 'posted'} on #{ROADMAP}"
     if troubled:
-        done += f"; trouble (item {', '.join(i.n for i, _ in troubled)}) on {ref}"
+        names = ", ".join(p.label().removeprefix("item ") for p, _ in troubled)
+        done += f"; trouble (item {names}) on {ref}"
     return done
 
 
@@ -427,6 +541,8 @@ def main(argv=None):
                     help="with --item: the exit status (default: from <n>.meta)")
     ap.add_argument("--cleanup", help="with --item: what the runner had to clean up "
                     "(default: from <n>.meta)")
+    ap.add_argument("--step", choices=STEPS,
+                    help="with --item: an item (default) or its review or fix step")
     ap.add_argument("--stop", help="why the window stopped")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the rows and the gh writes instead of making them")
@@ -434,12 +550,13 @@ def main(argv=None):
                     help="the checkout whose agent/runs.tsv and agent/issues.json are "
                     "used (default: this one)")
     args = ap.parse_args(argv)
-    if args.item is None and (args.exit_code is not None or args.cleanup is not None):
-        ap.error("--exit and --cleanup go with --item")
+    if args.item is None and (args.exit_code is not None or args.cleanup is not None
+                              or args.step is not None):
+        ap.error("--exit, --cleanup and --step go with --item")
     if args.window_dir is None and args.stop is not None:
         ap.error("--stop goes with WINDOW_DIR")
     if args.item is not None:
-        print(Item(args.item, args.exit_code, args.cleanup).item_line())
+        print(Item(args.item, args.exit_code, args.cleanup, args.step or "item").item_line())
         return 0
     runs = args.repo_dir / "agent" / "runs.tsv"
     prefix = "agent-report: " + ("dry run: " if args.dry_run else "")

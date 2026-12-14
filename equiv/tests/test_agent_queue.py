@@ -16,9 +16,10 @@ class Gh:
     """Stands in for gh api --paginate: ISSUES and PULLS are returned as
     pages of PAGE items printed one after the other, as gh 2.45 does."""
 
-    def __init__(self, issues=(), pulls=(), files=None, page=2, fail=False):
+    def __init__(self, issues=(), pulls=(), files=None, comments=None, page=2, fail=False):
         self.issues, self.pulls, self.page, self.fail = list(issues), list(pulls), page, fail
         self.files = files or {}
+        self.comments = comments or {}
         self.calls = []
 
     def __call__(self, args, input=None):
@@ -28,8 +29,13 @@ class Gh:
         assert args[:2] == ["api", "--paginate"]
         files = re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/(\d+)/files\?per_page=100",
                              args[2])
+        comments = re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/(\d+)/comments\?per_page=100",
+                                args[2])
         if files:
             items = [dict(filename=f, status="modified") for f in self.files[int(files[1])]]
+        elif comments:
+            items = [dict(id=i, body="Nit (optional)")
+                     for i in range(self.comments[int(comments[1])])]
         else:
             items = self.issues if "/issues?" in args[2] else self.pulls
         chunks = [items[i:i + self.page] for i in range(0, len(items), self.page)] or [[]]
@@ -149,4 +155,18 @@ def test_open_pr_files_without_auto_pull_requests_prints_nothing(run):
 
 def test_open_pr_files_gh_failure_exits_1(run):
     code, out, err, _ = run(["--open-pr-files"], fail=True)
+    assert code == 1 and out == "" and "HTTP 502" in err
+
+
+def test_pr_comments_counts_inline_comments_over_pages(run):
+    code, out, err, gh = run(["--pr-comments", "120"], comments={120: 5}, page=2)
+    assert code == 0 and out == "5\n" and err == ""
+    assert gh.calls == [["api", "--paginate",
+                         "repos/{owner}/{repo}/pulls/120/comments?per_page=100"]]
+    code, out, _, _ = run(["--pr-comments", "121"], comments={121: 0})
+    assert code == 0 and out == "0\n"
+
+
+def test_pr_comments_gh_failure_exits_1(run):
+    code, out, err, _ = run(["--pr-comments", "120"], fail=True)
     assert code == 1 and out == "" and "HTTP 502" in err

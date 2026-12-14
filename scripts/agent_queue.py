@@ -3,6 +3,7 @@
 
     agent_queue.py [--verbose] [--exclude "N M ..."]
     agent_queue.py --open-pr-files
+    agent_queue.py --pr-comments N
 
 The queue is every open issue labelled `auto-ok` whose number N has no open
 pull request from a branch `auto/N-...` and is not in --exclude (the issues
@@ -10,8 +11,10 @@ already tried in this window), in ascending order, separated by spaces; an
 empty queue prints an empty line. `--verbose` names each issue passed over on
 stderr. `--open-pr-files` prints instead, sorted, one `<path>\t#<pull>` line
 per file changed by an open pull request from a branch `auto/...`, so that a
-run can pass over an item whose change would conflict with one. Exit 1 when
-gh fails.
+run can pass over an item whose change would conflict with one.
+`--pr-comments N` prints the number of inline review comments on pull
+request N (the runner's count of a review's findings). Exit 1 when gh
+fails.
 
 Both lists come from the REST API (`gh api --paginate`), not from
 `gh issue list`, whose search index lags by seconds; the REST issue list also
@@ -87,6 +90,11 @@ def open_pr_files():
     return sorted(set(files))
 
 
+def pr_comments(number):
+    """The number of inline review comments on pull request NUMBER."""
+    return len(listed(f"repos/{{owner}}/{{repo}}/pulls/{number}/comments?per_page=100"))
+
+
 def numbers_of(text):
     """The issue numbers in TEXT, separated by spaces or commas (`#` allowed)."""
     try:
@@ -101,10 +109,15 @@ def main(argv=None):
                     help="name each issue passed over on stderr")
     ap.add_argument("--exclude", type=numbers_of, default=[], metavar='"N M ..."',
                     help="issue numbers not to offer (already tried in this window)")
+    ap.add_argument("--pr-comments", type=int, metavar="N",
+                    help="print the number of inline review comments on pull request N")
     ap.add_argument("--open-pr-files", action="store_true",
                     help="print the files open auto/ pull requests change, not the queue")
     args = ap.parse_args(argv)
     try:
+        if args.pr_comments is not None:
+            print(pr_comments(args.pr_comments))
+            return 0
         if args.open_pr_files:
             for path, pull in open_pr_files():
                 print(f"{path}\t#{pull}")

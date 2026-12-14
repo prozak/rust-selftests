@@ -10,8 +10,8 @@ the part that was being re-derived at the start of every session.
 
 ## Session protocol (user's standing rules)
 
-1. Read the memory index and the ONE resume prompt file in
-   `~/sources/heimdall_experiment/next-session-prompt-*.md`; `git status -sb`,
+1. Read the memory index and the resume prompt,
+   `~/sources/heimdall_experiment/next-session-prompt.md`; `git status -sb`,
    push first if "ahead".
 2. Before any other tool call print the task in simple words (what, why, what
    done looks like; no paths, no jargon). Then, by the kind of work:
@@ -30,7 +30,8 @@ the part that was being re-derived at the start of every session.
    commits at session end (the permission prompt is the approval). Then update
    memory
    (`~/.claude/projects/-home-prozak-sources-heimdall-experiment/memory/`),
-   write the next resume prompt and delete the previous one.
+   overwrite the resume prompt with the Write tool (fixed name, so nothing
+   is deleted: `rm` and `mv` prompt on this machine).
 4. Report progress every ~5 minutes during long runs. Add follow-up tasks to
    the GitHub issues yourself; never say interactive work cost "$0".
 

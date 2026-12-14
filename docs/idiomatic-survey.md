@@ -80,13 +80,13 @@ Rows by structure (an object with two structures has two rows):
 | `slice-iter` | 53 | 53 |
 | `option-result` | 30 | 30 |
 | `enum-data` | 19 | 18 |
-| `other:kernel-iterator` | 17 | 17 |
+| `other:kernel-iterator` | 14 | 14 |
 | `maybeuninit` | 13 | 13 |
 | `other (single cases)` | 10 | 10 |
+| `other:Iterator (linked chain)` | 6 | 6 |
 | `arena:BTreeMap` | 5 | 5 |
 | `arena:HashMap` | 4 | 4 |
 | `arena:LinkedList` | 4 | 4 |
-| `other:Iterator (linked chain)` | 3 | 3 |
 | `arena:VecDeque` | 1 | 1 |
 | **total** | **159** | **129** |
 
@@ -100,8 +100,9 @@ Structure keys: `slice-iter` a pointer-plus-length or index loop over data;
 per-case payload, or integer states matched by hand; `maybeuninit` a buffer
 zeroed only so a helper can fill it; `arena:<collection>` a data structure
 hand-written in a BPF arena or with `bpf_obj_new` nodes; `other:<what>` the
-rest, mostly `Iterator` plus `Drop` over the kernel's open-coded iterators
-(`bpf_iter_*_new/next/destroy`).
+rest, mostly an `Iterator`: with `Drop` over the kernel's open-coded iterators
+(`bpf_iter_*_new/next/destroy`), or over a linked chain such as a kernel
+`list_head`.
 
 ## What stands out
 
@@ -114,12 +115,13 @@ rest, mostly `Iterator` plus `Drop` over the kernel's open-coded iterators
   `test_xdp_vlan`, `xdp_redirect_map`, `test_assign_reuse`, `test_tc_neigh_fib`,
   `test_xdp`, `test_xdp_meta`, `xdp_lb_bench`, `xdp_flowtable`, `connect_ping`,
   `fib_lookup`, `bind4_prog`). Good for finding bugs, weak as showcases.
-- **Kernel iterators are the cleanest idiom.** 17 objects spell out
-  new/next/destroy loops; one `Iterator` type with `Drop` per kernel iterator
-  serves all of them (`iters_num`, `iters_testmod_seq`, `iters_task`,
-  `iters_css`, `iters_css_task`, `iters_task_vma`, `kmem_cache_iter`,
-  `dmabuf_iter`, `verifier_bits_iter`, ...). The wrapper belongs in
-  `bpf-rs-core`, not in libarena-rs.
+- **Kernel iterators are the cleanest idiom.** 14 objects spell out
+  new/next/destroy loops; one `Iterator` type with `Drop` for each kind of
+  kernel iterator (num, css, css_task, task, task_vma, testmod_seq,
+  kmem_cache, dmabuf, bits) covers all of them (`iters_num`,
+  `iters_testmod_seq`, `iters_task`, `iters_css`, `iters_css_task`,
+  `iters_task_vma`, `kmem_cache_iter`, `dmabuf_iter`, `verifier_bits_iter`,
+  ...). The wrappers belong in `bpf-rs-core`, not in libarena-rs.
 - **Found on the way, not fixed here:** `progs/bpf_iter_setsockopt.rs:103`
   calls `MaybeUninit::uninit().assume_init()` on a byte array that a helper
   then fills, which is undefined behaviour as written (reported by the
@@ -183,8 +185,8 @@ reasons above; #110 already takes collections out of the first batch.
 |---|---|---|---|---|---|
 | 1 | `test_xdp_vlan` | `slice-iter` | `vmove_fwd`, a backward byte loop that is an overlapping memmove of the MAC header, becomes `copy_within` | `prog_tests/xdp_vlan.c` pings through the rewritten VLAN headers | small; probes memmove lowering |
 | 2 | `test_select_reuseport_kern` | `option-result` | about 12 fallible steps that each set a result code and a line number and break out become `Result<_, (u32, u32)>` with `?` | `prog_tests/select_reuseport.c` reads the result and line-number maps | medium |
-| 3 | `user_ringbuf_success` | `enum-data` | the `msg_op` tag plus operand union becomes a `#[repr(C, u32)]` enum with the wire layout of the user-space message | `prog_tests/user_ringbuf.c` checks the computed values | small; probes enum layout against a C struct |
-| 4 | `iters_num` | `other:Iterator` | `bpf_iter_num` new/next/destroy loops become an `Iterator` with `Drop`, then `.sum()`, `.count()` | `prog_tests/iters.c` compares `res_*` with `exp_*` | small; the wrapper is reusable by 16 more objects |
+| 3 | `user_ringbuf_success` | `enum-data` | the wire struct (`u32` `msg_op` tag plus operand union) stays for the memory user space writes; the program reads the tag first and converts it with a checked `TryFrom<u32>` into an enum carrying the operand, so the unknown-op path (`err = 2`) stays: the tag comes from user space, and an out-of-range tag in a Rust enum is undefined behaviour. Only the value built inside the program is the enum | `prog_tests/user_ringbuf.c` checks the computed values | small; probes a checked tag conversion and a `match` on a data-carrying enum |
+| 4 | `iters_num` | `other:Iterator` | `bpf_iter_num` new/next/destroy loops become an `Iterator` with `Drop`, then `.sum()`, `.count()` | `prog_tests/iters.c` compares `res_*` with `exp_*` | small; the same `bpf_iter_num` wrapper serves the loops of 9 more candidates (the iterator rows `bpf_ma_ttrace`, `iters`, `percpu_alloc_array`, `percpu_alloc_cgrp_local_storage`, `test_wakeup_source`, and loops inside rows of another structure in `bpf_qdisc_fifo`, `bpf_qdisc_fq`, `cpumask_success`, `dynptr_success`); the other kernel iterators (css, css_task, task, task_vma, testmod_seq, kmem_cache, dmabuf, bits) need a type each |
 | 5 | `bpf_flow` | `maybeuninit` (and `option-result`) | header buffers zeroed and then filled by `bpf_skb_load_bytes` become `MaybeUninit<T>`; about 20 early drop exits after `get_header` become `?` | `prog_tests/flow_dissector.c` compares the dissected flow keys | medium |
 
 Second choices, same structures: `lsm_inode_init_xattr` (`copy_from_slice`,
@@ -275,14 +277,14 @@ Line numbers are those of `main` at e416e3d.
 | `plain_c_bpf_qdisc_fifo` | `other:safe bpf_list FIFO wrapper (Option pop, Drop, lock guard)` | bpf_fifo_enqueue / bpf_fifo_dequeue / bpf_fifo_reset (progs/plain_c_bpf_qdisc_fifo.rs:178) | The qdisc is a FIFO of skb nodes: bpf_obj_new, push_back and pop_front under spin_lock/spin_unlock pairs written out at every call, container_of casts, and obj_drop by hand; a `KList<SkbNode>` with a lock guard and an `Option<KBox<SkbNode>>` pop is the natural form. An arena VecDeque cannot hold the skb kptrs. | medium | load only | plain_c.c (RUN_TESTS) | PASS |
 | `plain_c_bpf_qdisc_fq` | `other:safe bpf_rbtree/bpf_list wrappers (ordered map + deques)` | fq_flows_add_head/tail, fq_flows_remove_front, bpf_fq_enqueue, fq_dequeue_nonprio_flows, fq_check_throttled (progs/plain_c_bpf_qdisc_fq.rs:486) | Per-flow rbtrees of skbs ordered by tstamp, a throttled-flow rbtree ordered by time_next_packet, and new/old flow lists are all driven by raw kfunc calls with lock pairs and container_of; the logic is a BTreeMap plus two VecDeques, but the nodes hold kptrs, so safe wrappers over the kernel collections are the realistic form. | large | load only | plain_c.c (RUN_TESTS) | PASS |
 | `plain_c_dynptr_success` | `slice-iter` | progs/hand/plain_c_dynptr_success.rs bpf_memcmp / test_dynptr_memset_xdp_chunks | bpf_memcmp is an index loop comparing two 32-byte buffers, and the chunk loop computes offset = i*32 and min(32, rest) by hand; `buf[..n] == expected[..n]` (or `iter().all`) and `(0..size).step_by(32)` are natural. | small | behaviour (prog_tests/plain_c.c dynptr_run checks bss err == 0 per prog) | prog_tests/plain_c.c dynptr_run | PASS |
-| `plain_c_mptcp_subflow` | `other:Iterator` | progs/hand/plain_c_mptcp_subflow.rs check_getsockopt_subflow_mark / check_getsockopt_subflow_cc | mptcp_for_each_subflow written out as list_first_entry + `while node != head` + list_next_entry over a kernel list_head; an `Iterator` over the intrusive kernel list is natural. | medium | load only | test_loader (prog_tests/plain_c.c) | PASS |
+| `plain_c_mptcp_subflow` | `other:Iterator over kernel list_head` | progs/hand/plain_c_mptcp_subflow.rs check_getsockopt_subflow_mark / check_getsockopt_subflow_cc | mptcp_for_each_subflow written out as list_first_entry + `while node != head` + list_next_entry over a kernel list_head; an `Iterator` over the intrusive kernel list is natural. | medium | load only | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_mptcp_subflow` | `slice-iter` | progs/hand/plain_c_mptcp_subflow.rs check_getsockopt_subflow_cc (inner `while j < TCP_CA_NAME_MAX`) | `__builtin_memcmp(name, cc, TCP_CA_NAME_MAX)` is an index loop; `name[..] != cc[..]` is natural. | small | load only | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_rbtree_search` | `arena:BTreeMap` | progs/hand/plain_c_rbtree_search.rs rbtree_search | bpf_obj_new nodes inserted into two bpf_rbtree roots with less0/less1 comparators, then a hand-coded binary descent (root/left/right) to find a key and remove nodes; `BTreeMap<i32, Node>` insert/get/remove is natural (but the test exists to exercise the bpf_rbtree_root/left/right kfuncs, so an idiomatic twin tests libarena-rs, not those kfuncs). | large | behaviour (returns __LINE__ on any miss, __retval 0) | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_rbtree_search` | `slice-iter` | progs/hand/plain_c_rbtree_search.rs rbtree_search (gc_ns / nr_gc) | a fixed array plus a count used as a bounded push stack, then two index loops over gc_ns[0..nr_gc]; an ArrayVec-style push and `gc_ns[..nr_gc].iter_mut()` are natural. | small | behaviour | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_rbtree_search_kptr` | `arena:BTreeMap` | progs/hand/plain_c_rbtree_search_kptr.rs rbtree_search_kptr / rbtree_search_kptr_ref | rbtree of tree_node with a __kptr node_data swapped in and out by bpf_kptr_xchg, a manual left/right search, then a drain loop (rbtree_first + remove + obj_drop); `BTreeMap<u64, Box<NodeData>>` with get and `pop_first` is natural (same caveat: the test is about the rbtree and kptr kfuncs). | large | behaviour (__LINE__ codes, __retval 0) | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_strobemeta_bpf_loop` | `enum-data` | progs/hand/plain_c_strobemeta_bpf_loop.rs read_var_callback / read_var_ctx.type | one bpf_loop callback switches on an integer `type` (READ_INT_VAR/STR/MAP) and runs three different readers with different bounds; `enum ReadVar { Int, Str, Map }` with match is natural. | small | load only | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_strobemeta_bpf_loop` | `option-result` | progs/hand/plain_c_strobemeta_bpf_loop.rs read_map_var / read_str_var / read_strobe_meta | chained bpf_probe_read_user calls that each return early with the unchanged offset, read_strobe_meta returning null after each of three bpf_loop count checks; `Result`/`Option` with `?` over the reads and a payload cursor is natural. | medium | load only | test_loader (prog_tests/plain_c.c) | PASS |
-| `plain_c_test_wakeup_source` | `other:Iterator` | progs/hand/plain_c_test_wakeup_source.rs iterate_wakeupsources | a bounded walk of the kernel wakeup-source list_head via bpf_probe_read_kernel of `next` with `pos == head` / null stops, container_of by hand; an `Iterator` over the kernel list yielding wakeup_source refs is natural. | medium | load only (runs; __retval 0 is constant, ringbuf not read) | test_loader (prog_tests/plain_c.c) | PASS |
+| `plain_c_test_wakeup_source` | `other:Iterator over kernel list_head` | progs/hand/plain_c_test_wakeup_source.rs iterate_wakeupsources | a bounded walk of the kernel wakeup-source list_head via bpf_probe_read_kernel of `next` with `pos == head` / null stops, container_of by hand; an `Iterator` over the kernel list yielding wakeup_source refs is natural. | medium | load only (runs; __retval 0 is constant, ringbuf not read) | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_xdp_lb_bench` | `enum-data` | progs/hand/plain_c_xdp_lb_bench.rs process_packet (is_v6 + flow_key unions) | `is_v6` picks the valid union arm of flow_key/vip_definition throughout; enum IpAddr { V4, V6 } is natural. | medium | load only | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_xdp_lb_bench` | `option-result` | progs/hand/plain_c_xdp_lb_bench.rs process_packet / connection_table_lookup / get_packet_dst | same load-balancer body as the xdp_lb_bench twin: `break 'out` chain and null/bool + out-parameter helpers, natural as Option/Result with `?`. | medium | load only | test_loader (prog_tests/plain_c.c) | PASS |
 | `plain_c_xdp_lb_bench` | `slice-iter` | progs/hand/plain_c_xdp_lb_bench.rs vcopy8 / vcopy32 / vzero32 / ipv4_csum | volatile element loops stand in for copies, memset and the checksum sum because aggregate copies lower to bpf_arena_memcpy; copy_from_slice / fill / chunks sum are natural. | small | load only | test_loader (prog_tests/plain_c.c) | PASS |
@@ -342,7 +344,7 @@ Line numbers are those of `main` at e416e3d.
 | `test_tcp_hdr_options` | `other:bitflags` | option_total_len/write_test_option/parse_test_option (progs/test_tcp_hdr_options.rs:296,321,381) | A flags byte with OPTION_* bit indices is tested by test_option_flags, counted by a loop and used to decide which optional bytes are present, which is a bitflags newtype with `count_ones()` and an `Option<u8>` per optional field. | small | behaviour | prog_tests/tcp_hdr_options.c | PASS |
 | `test_tunnel_kern` | `maybeuninit` | erspan_get_tunnel and 11 other *_get_tunnel (progs/test_tunnel_kern.rs:573) | About 27 sites `core::mem::zeroed()` a BpfTunnelKey/ErspanMetadata/VxlanMetadata only for bpf_skb_get_tunnel_key/opt to fill it; `MaybeUninit` is the natural type (ErspanMetadata version+union could also be a `#[repr(C, i32)]` enum). | small | behaviour | prog_tests/test_tunnel.c | PASS |
 | `test_verify_pkcs7_sig` | `option-result` | bpf (progs/test_verify_pkcs7_sig.rs:87) | copy_from_user -> data_len/sig_len bounds -> key lookup -> verify returns a distinct code at each exit with a manual bpf_key_put, which is `Result` with `?` (plus a Drop guard for the key). | small | behaviour | prog_tests/verify_pkcs7_sig.c | PASS |
-| `test_wakeup_source` | `other:Iterator` | iterate_wakeupsources (progs/test_wakeup_source.rs:155) | Walks the kernel wakeup_sources list_head by probe-reading `pos->next` inside bpf_for until it returns to head, then does container_of; an `Iterator` over the kernel list (with `.take(MAX_LOOP_ITER)`) is the natural shape. | medium | behaviour | prog_tests/wakeup_source.c | PASS |
+| `test_wakeup_source` | `other:Iterator over kernel list_head` | iterate_wakeupsources (progs/test_wakeup_source.rs:155) | Walks the kernel wakeup_sources list_head by probe-reading `pos->next` inside bpf_for until it returns to head, then does container_of; an `Iterator` over the kernel list (with `.take(MAX_LOOP_ITER)`) is the natural shape. | medium | behaviour | prog_tests/wakeup_source.c | PASS |
 | `test_xdp` | `slice-iter` | handle_ipv4 csum loop / vcopy (progs/test_xdp.rs:254,45) | The iphdr checksum sums u16 words through pointer stepping and the MAC copies go through a volatile byte loop, which are `chunks_exact(2)` and `copy_from_slice` (the latter targets the memcpy-to-arena-kfunc lowering). | small | behaviour | prog_tests/xdp.c | PASS |
 | `test_xdp_dynptr` | `slice-iter` | handle_ipv4 csum loop / vcopy (progs/test_xdp_dynptr.rs:379,82) | Same checksum word loop and byte copy as test_xdp, over dynptr slices, so `chunks_exact`/`copy_from_slice` on the slice returned by dynptr_slice is natural. | small | load only | prog_tests/xdp_attach.c | PASS |
 | `test_xdp_meta` | `slice-iter` | bytes_eq/vcopy/vzero (progs/test_xdp_meta.rs:145-172) | Three hand loops compare, copy and zero META_SIZE byte regions, which are `==`, `copy_from_slice` and `fill(0)` on slices. | small | behaviour | prog_tests/xdp_context_test_run.c | PASS |
@@ -350,7 +352,7 @@ Line numbers are those of `main` at e416e3d.
 | `test_xdp_update_frags` | `maybeuninit` | xdp_adjust_frags (progs/test_xdp_update_frags.rs:35) | `val: [u8; 16]` is zeroed and then filled by bpf_xdp_load_bytes before it is read, which is `MaybeUninit<[u8; 16]>`. | small | behaviour | prog_tests/xdp_adjust_frags.c | PASS |
 | `test_xdp_vlan` | `slice-iter` | vmove_fwd (progs/test_xdp_vlan.rs:42) | A backward volatile byte loop implements an overlapping memmove of the MAC header, which is `slice.copy_within(src..src+len, dst)` and a direct probe of memmove lowering. | small | behaviour | prog_tests/xdp_vlan.c | PASS |
 | `uprobe_multi_session` | `slice-iter` | uprobe_multi_check (progs/uprobe_multi_session.rs:49) | An index loop searches the funcs array for the probed address and bumps the matching counter, which is `funcs.iter().position(..)` with an equality closure. | small | behaviour | prog_tests/uprobe_multi_test.c | PASS |
-| `user_ringbuf_success` | `enum-data` | TestMsg/handle_sample_msg/publish_next_kern_msg (progs/user_ringbuf_success.rs:91,151,184) | A `msg_op` u32 tag plus a `union { i64, i32 }` operand is matched by hand on both the read and write side, which is exactly `#[repr(C, u32)] enum TestMsg { Inc64(i64), Inc32(i32), Mul64(i64), Mul32(i32) }` with the same layout as the userspace wire format. | small | behaviour | prog_tests/user_ringbuf.c | PASS |
+| `user_ringbuf_success` | `enum-data` | TestMsg/handle_sample_msg/publish_next_kern_msg (progs/user_ringbuf_success.rs:91,151,184) | A `msg_op` u32 tag plus a `union { i64, i32 }` operand is matched by hand on both the read and write side. The natural form keeps the wire struct for the memory user space writes, reads the `u32` tag first and converts it with a checked `TryFrom<u32>` into `enum Msg { Inc64(i64), Inc32(i32), Mul64(i64), Mul32(i32) }`, so the unknown-op arm (`err = 2`, :161) stays; a `#[repr(C, u32)]` enum laid over the user-written bytes would be undefined behaviour for an out-of-range tag. Only the value built inside the program is the enum. | small | behaviour | prog_tests/user_ringbuf.c | PASS |
 | `verifier_bits_iter` | `other:Iterator` | progs/hand/verifier_bits_iter.rs bits_copy / bits_memalloc / bit_index / fewer_words / max_words | each __success test spells out bpf_iter_bits_new + `loop { next; if null break }` + destroy over a MaybeUninit iterator state and counts or tracks bits; `impl Iterator<Item = u32> for BitsIter` with Drop, then `.count()` / `.last()`, is natural. | small | behaviour (__retval 10, 64, 8 ...) | test_loader (prog_tests/verifier.c) | PASS |
 | `xdp_features` | `option-result` | xdp_process_echo_packet | eth -> ip/ipv6 -> udp -> tlv parse is nine sequential bounds/field checks each returning -EINVAL, then xdp_update_stats maps nonzero to -EINVAL again; a `Result<(), i32>` parse with `?` is the natural shape. | small | behaviour | xdp_features.c (standalone tool, NO-ORACLE in the gate) | NO-ORACLE |
 | `xdp_features` | `slice-iter` | xdp_process_echo_packet (IPv6 branch) | the two in6_addr compares are four unrolled `saddr[i] == read_unaligned(p.add(i))` terms each, i.e. a `[u32;4] == [u32;4]` / `iter().eq()`. | small | behaviour | xdp_features.c (standalone tool, NO-ORACLE in the gate) | NO-ORACLE |

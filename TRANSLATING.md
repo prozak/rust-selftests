@@ -727,6 +727,19 @@ mmap of a map holding a `bpf_list_head`/`bpf_rb_root` fails with
 -ENOTSUPP at load (`test_spin_lock.rs` explains the `__hidden` rule).
 `bpf_rbtree_add` returns `int` in the kernel; declare it `-> i32`.
 
+translint's `global-set` class compares the global data symbols (GLOBAL
+or WEAK OBJECT, defined, not hidden: a `__hidden` C global is the private
+static above) of the two objects by name. The internalize pass keeps only
+the names the C object has global, so a Rust global under another name is
+lost: bpftool_ringbuf's C calls its license `LICENSE`, a translation that
+said `_license` built an object with no `license` section, which loads as
+non-GPL. A C global the Rust object lacks is reported as a warning today
+and is to become an error once the corpus hits listed on issue #70 are
+fixed (`GLOBAL_SET_MISSING_LEVEL` in translint.py); the message says when
+it is the license. An extra Rust global is a warning (the skeleton gets a
+member the C object has not). Where a shared name sits is left to
+`private-layout` and `maps-sections`.
+
 When the C consumer requires a plain `char` array (for example a string
 assertion compiled with `-Werror=pointer-sign`), declare byte storage with
 `u8` and add `// BTF_C_CHAR: u8` on its own line. The BTF normalizer then

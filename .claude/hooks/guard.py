@@ -19,7 +19,6 @@ line on stderr.  Standard library only, no subprocesses.
 import json
 import os
 import re
-import shlex
 import sys
 
 HEAVY_MARKERS = (
@@ -62,9 +61,6 @@ MSG_HEAVY_START = ("A gate or prover run is already in progress and only one "
 MSG_STASH = ("Bare `git stash` is forbidden in this repo (standing rule): "
              "commit locally instead. `git stash list` and `git stash show` "
              "are allowed.")
-
-PUNCT = "();<>|&\n"
-
 
 # ---------------------------------------------------------------- processes
 
@@ -283,6 +279,7 @@ HEREDOC = re.compile(r"(?<!<)<<(-?)(?!<)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
 
 
 def strip_heredocs(text):
+    """Line-based heredoc removal, used only by the fallback."""
     out, pending = [], []
     for line in text.split("\n"):
         if pending:
@@ -296,22 +293,216 @@ def strip_heredocs(text):
     return "\n".join(out)
 
 
+class Word(str):
+    """A shell word with quotes removed.  `subs` holds the bodies of the
+    command substitutions bash would run while expanding it ($(...), `...`,
+    <(...)), never text from single quotes, escapes, heredocs or comments."""
+    subs = ()
+
+
+class Op(str):
+    """An unquoted control or redirection operator, or a newline."""
+
+
+OPS = ("<<<", "<<-", "&>>", ";;&", "<<", ">>", "&&", "||", ";;", ";&", "|&",
+       "<&", ">&", "<>", ">|", "&>", ";", "&", "|", "(", ")", "<", ">")
+META = set("();<>|& \t\r\n")
+
+
+class Lexer:
+    """Small bash lexer: quotes, escapes, comments, heredoc bodies and
+    command substitutions.  Raises ValueError on unterminated constructs."""
+
+    def __init__(self, text):
+        self.s, self.n = text, len(text)
+
+    def tokens(self, i=0, until_paren=False):
+        """Lex from i.  With until_paren, stop after the `)` closing a
+        $( / <( opened just before i and return (tokens, index after it)."""
+        s, n = self.s, self.n
+        toks, depth, pending, delim_op = [], 0, [], None
+        while i < n:
+            c = s[i]
+            if c in " \t\r":
+                i += 1
+            elif c == "\\" and s.startswith("\n", i + 1):
+                i += 2
+            elif c == "\n":
+                toks.append(Op("\n"))
+                i = self.skip_heredocs(i + 1, pending)
+                pending = []
+            elif c == "#":
+                while i < n and s[i] != "\n":
+                    i += 1
+            elif c in "<>" and s.startswith("(", i + 1):
+                body, i = self.subst(i + 2)
+                w = Word(s[i - len(body) - 3:i])
+                w.subs = (body,)
+                toks.append(w)
+            elif c in "();<>|&":
+                op = next(o for o in OPS if s.startswith(o, i))
+                i += len(op)
+                if op == "(":
+                    depth += 1
+                elif op == ")":
+                    if until_paren and depth == 0:
+                        return toks, i
+                    depth -= 1
+                if op in ("<<", "<<-"):
+                    delim_op = op
+                toks.append(Op(op))
+            else:
+                w, i = self.word(i)
+                if delim_op:
+                    pending.append((delim_op == "<<-", str(w)))
+                    delim_op = None
+                toks.append(w)
+        if until_paren:
+            raise ValueError("unterminated $(")
+        return toks, i
+
+    def skip_heredocs(self, i, pending):
+        s, n = self.s, self.n
+        for strip_tabs, delim in pending:
+            while i < n:
+                e = s.find("\n", i)
+                e = n if e < 0 else e
+                line, i = s[i:e], e + 1
+                if (line.lstrip("\t") if strip_tabs else line) == delim:
+                    break
+        return min(i, n)
+
+    def subst(self, i):
+        """Body of $( ... ) starting at i, and the index after its `)`."""
+        _, end = self.tokens(i, until_paren=True)
+        return self.s[i:end - 1], end
+
+    def backtick(self, i, in_dq):
+        s, n, buf = self.s, self.n, []
+        esc = "`\\$\"" if in_dq else "`\\$"
+        while i < n:
+            c = s[i]
+            if c == "\\" and i + 1 < n and s[i + 1] in esc:
+                buf.append(s[i + 1])
+                i += 2
+            elif c == "`":
+                return "".join(buf), i + 1
+            else:
+                buf.append(c)
+                i += 1
+        raise ValueError("unterminated `")
+
+    def brace(self, i):
+        """Index after the `}` closing a ${ opened just before i."""
+        s, n, depth = self.s, self.n, 1
+        while i < n:
+            c = s[i]
+            if c == "\\":
+                i += 2
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            elif c == '"':
+                _, i = self.dquote(i + 1, [], [])
+                continue
+            i += 1
+        raise ValueError("unterminated ${")
+
+    def dquote(self, i, buf, subs):
+        s, n = self.s, self.n
+        while i < n:
+            c = s[i]
+            if c == '"':
+                return buf, i + 1
+            if c == "\\" and i + 1 < n:
+                if s[i + 1] in '$`"\\\n':
+                    if s[i + 1] != "\n":
+                        buf.append(s[i + 1])
+                else:
+                    buf.append(s[i:i + 2])
+                i += 2
+            elif s.startswith("$(", i):
+                body, j = self.subst(i + 2)
+                subs.append(body)
+                buf.append(s[i:j])
+                i = j
+            elif s.startswith("${", i):
+                j = self.brace(i + 2)
+                buf.append(s[i:j])
+                i = j
+            elif c == "`":
+                body, j = self.backtick(i + 1, True)
+                subs.append(body)
+                buf.append(s[i:j])
+                i = j
+            else:
+                buf.append(c)
+                i += 1
+        raise ValueError('unterminated "')
+
+    def word(self, i):
+        s, n, buf, subs = self.s, self.n, [], []
+        while i < n and s[i] not in META:
+            c = s[i]
+            if c == "\\":
+                if s.startswith("\n", i + 1):
+                    i += 2
+                    continue
+                buf.append(s[i + 1:i + 2])
+                i += 2
+            elif c == "'":
+                j = s.find("'", i + 1)
+                if j < 0:
+                    raise ValueError("unterminated '")
+                buf.append(s[i + 1:j])
+                i = j + 1
+            elif s.startswith("$'", i):
+                j = i + 2
+                while j < n and s[j] != "'":
+                    j += 2 if s[j] == "\\" else 1
+                if j >= n:
+                    raise ValueError("unterminated $'")
+                buf.append(s[i + 2:j])
+                i = j + 1
+            elif c == '"' or s.startswith('$"', i):
+                _, i = self.dquote(i + (1 if c == '"' else 2), buf, subs)
+            elif s.startswith("$(", i):
+                body, j = self.subst(i + 2)
+                subs.append(body)
+                buf.append(s[i:j])
+                i = j
+            elif s.startswith("${", i):
+                j = self.brace(i + 2)
+                buf.append(s[i:j])
+                i = j
+            elif c == "`":
+                body, j = self.backtick(i + 1, False)
+                subs.append(body)
+                buf.append(s[i:j])
+                i = j
+            else:
+                buf.append(c)
+                i += 1
+        w = Word("".join(buf))
+        w.subs = tuple(subs)
+        return w, i
+
+
 def tokenize(text):
-    lex = shlex.shlex(text.replace("\\\n", " "), posix=True,
-                      punctuation_chars=PUNCT)
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    lex.commenters = ""
-    return list(lex)
+    return Lexer(text).tokens()[0]
 
 
 def is_op(tok):
-    return tok != "" and all(c in PUNCT for c in tok)
+    return isinstance(tok, Op)
 
 
 def segments(tokens):
-    """Split into simple commands: (words, redirect_targets)."""
-    seg, redir, i, n = [], [], 0, len(tokens)
+    """Split into simple commands: (words, write_targets, redirect_operands)."""
+    seg, redir, operands, i, n = [], [], [], 0, len(tokens)
     while i < n:
         t = tokens[i]
         if is_op(t):
@@ -320,22 +511,53 @@ def segments(tokens):
                     seg.pop()                   # the fd of `2>/dev/null`
                 nxt = tokens[i + 1] if i + 1 < n else ""
                 if nxt and not is_op(nxt):
+                    operands.append(nxt)
                     fd_dup = t.endswith("&") and (nxt.isdigit() or nxt == "-")
                     if ">" in t and not fd_dup:
                         redir.append(nxt)
                     i += 1
             else:
-                if seg or redir:
-                    yield seg, redir
-                seg, redir = [], []
-        elif t.startswith("#") and not seg:
-            while i + 1 < n and tokens[i + 1] != "\n":
-                i += 1
+                if seg or operands:
+                    yield seg, redir, operands
+                seg, redir, operands = [], [], []
         else:
             seg.append(t)
         i += 1
-    if seg or redir:
-        yield seg, redir
+    if seg or operands:
+        yield seg, redir, operands
+
+
+def strip_quoted(text):
+    """Fallback for text the lexer rejects: drop complete quoted strings
+    (each becomes the word `_`), comments, and everything from an unmatched
+    quote on, since that is most likely quoted prose."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            if j < 0:
+                break
+            out.append(" _ ")
+            i = j + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            if j >= n:
+                break
+            out.append(" _ ")
+            i = j + 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            while i < n and text[i] != "\n":
+                i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 WRAPPERS_ARG = {"timeout": 1, "nice": 0, "ionice": 0, "stdbuf": 0,
@@ -346,7 +568,12 @@ OPT_WITH_ARG = {"nice": {"-n"}, "ionice": {"-c", "-n"}, "sudo": {"-u", "-g"},
                 "env": {"-u", "-C", "-S"}, "timeout": {"-s", "-k"},
                 "xargs": {"-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a"},
                 "flock": {"-w", "-E"}}
+RESERVED = {"!", "{", "}", "if", "then", "elif", "else", "fi", "while",
+            "until", "do", "done"}
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Start of a command in fallback text (after a separator, maybe a wrapper).
+CMD_POS = (r"(?:^|[;&|(`]|\$\()\s*(?:(?:sudo|command|exec|nohup|time|env|"
+           r"xargs|if|then|else|do|while|until|!|\{)\s+)*")
 
 
 def unwrap(words):
@@ -354,6 +581,9 @@ def unwrap(words):
     while i < len(words):
         w = words[i]
         if ASSIGN.match(w):
+            i += 1
+            continue
+        if w in RESERVED:
             i += 1
             continue
         base = os.path.basename(w)
@@ -376,9 +606,6 @@ def nonopts(args):
         elif a == "--":
             after = True
     return out
-
-
-INNER = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 
 
 class BashScan:
@@ -414,17 +641,49 @@ class BashScan:
             self.writes.append((rel, False))
 
     def run(self, text, cwd):
-        self.depth += 1
-        if self.depth > 6:
+        """Scan shell text; on a lex error fall back for this text only."""
+        if self.depth >= 6:
             return cwd
-        for seg, redir in segments(tokenize(strip_heredocs(text))):
-            for t in seg:
-                for m in INNER.finditer(t):
-                    self.run(m.group(1) or m.group(2) or "", cwd)
+        self.depth += 1
+        try:
+            try:
+                toks = tokenize(text)
+            except ValueError:
+                return self.fallback(text, cwd)
+            return self.run_tokens(toks, cwd)
+        finally:
+            self.depth -= 1
+
+    def run_tokens(self, toks, cwd):
+        for seg, redir, operands in segments(toks):
+            for t in seg + operands:
+                for body in t.subs:
+                    self.run(body, cwd)
             for r in redir:
                 self.write(r, cwd)
             cwd = self.simple(seg, cwd)
-        self.depth -= 1
+        return cwd
+
+    def fallback(self, text, cwd):
+        """Unlexable text (unbalanced quotes, ...): drop what is recognizably
+        quoted or heredoc text and scan only the rest; nothing left = allow."""
+        rest = strip_quoted(strip_heredocs(text))
+        if not rest.strip():
+            return cwd
+        try:
+            return self.run_tokens(tokenize(rest), cwd)
+        except ValueError:
+            pass
+        if re.search(CMD_POS + r"(?:\S*/)?(?:pkill\b[^\n;|&]*\s(?:--full|-[a-z]*f)"
+                     r"\b|killall5?\b)", rest, re.M):
+            self.d_pkill = True
+        if re.search(CMD_POS + r"git(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+stash\b"
+                     r"(?!\s+(?:list|show)\b)", rest, re.M):
+            self.d_stash = True
+        for name in GATE_SCRIPTS + PROVER_SCRIPTS:
+            if re.search(r"(?:python[0-9.]*\s+|\s|^)(?:\S*/)?%s\b"
+                         % re.escape(name), rest, re.M):
+                self.starts.append(name)
         return cwd
 
     def simple(self, seg, cwd):
@@ -622,27 +881,13 @@ class BashScan:
                 self.write(f, cwd, recursive=True)
 
 
-def fallback_scan(scan, text):
-    """Tokenizer failed (unbalanced quotes, ...): crude text checks."""
-    if re.search(r"\bpkill\b[^\n;|&]*\s(?:--full|-[a-z]*f)\b|\bkillall\b", text):
-        scan.d_pkill = True
-    if re.search(r"\bgit\s+stash\b(?!\s+(?:list|show)\b)", text):
-        scan.d_stash = True
-    for name in GATE_SCRIPTS + PROVER_SCRIPTS:
-        if re.search(r"(?:python[0-9.]*\s+|\s|^)(?:\S*/)?%s\b" % re.escape(name), text):
-            scan.starts.append(name)
-
-
 def decide_bash(ctx, tool_input, cwd):
     text = tool_input.get("command")
     if not isinstance(text, str) or not text.strip():
         return None
     d = Decision()
     scan = BashScan(ctx, cwd, text, d)
-    try:
-        scan.run(text, cwd)
-    except ValueError:
-        fallback_scan(scan, text)
+    scan.run(text, cwd)
     if not scan.relevant:
         return None                                         # rule 4 scope
     if scan.d_pkill:

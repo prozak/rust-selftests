@@ -409,3 +409,77 @@ def test_end_to_end_json_shape(repo):
     p = run_hook(json.dumps({"tool_name": "Edit", "cwd": "/",
                              "tool_input": {"file_path": "/tmp/x"}}), repo)
     assert p.returncode == 0 and p.stdout == "" and p.stderr == ""
+
+
+# ---- quoted text, heredoc bodies and comments are never commands -----------------
+
+ISSUE_BODY = (
+    "Gate run done -> 1018/0/15, prover 618 EQUIV.\n"
+    "The new hook refuses \\`pkill -f\\` and \\`git stash\\`. That's the\n"
+    "gate's job, see \\`scripts/gate.py --workers 8\\` (\\`kfree_skb\\` of #89).\n"
+    "Next: rm -f equiv/waivers.tsv; killall qemu (not really) -> #31.")
+PROSE = [
+    "cd {repo} && gh issue comment 31 --body \"%s\" | tail -1" % ISSUE_BODY,
+    "gh issue create --title \"x\" --label equiv --body \"Found while writing "
+    "\\`scripts/accept.py\\`: %s\" | tail -1" % ISSUE_BODY,
+    "gh issue comment 1 --body-file - <<'EOF'\nIt's done: pkill -f vng, then\n"
+    "git stash; `git stash` and $(pkill -f x) > equiv/waivers.tsv\n"
+    "python3 scripts/gate.py --workers 8 foo\nEOF",
+    "gh issue comment 1 --body-file - <<-EOF\n\tpkill -f vng; git stash\n\tEOF\n"
+    "echo ok",
+    "gh issue comment 1 --body 'pkill -f x; git stash; $(git stash)' | tail -1",
+    "echo \"\\$(git stash) \\`pkill -f x\\`\"",
+    "echo $'git stash \\' pkill -f x'",
+    "# git stash\necho x  # then pkill -f vng and killall qemu",
+    "echo 'it'\"'\"'s git stash'",
+    "echo \"a ; git stash > scripts/known-bad-tests\"",
+]
+
+
+@pytest.mark.parametrize("cmd", PROSE)
+def test_prose_in_quotes_heredocs_comments_allowed(repo, monkeypatch, cmd):
+    heavy(monkeypatch, "python3 equiv/guard.py --jobs 8 --all")
+    assert bash(cmd.format(repo=repo), repo) is None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd x && git stash", "foo; git stash", "echo $(git stash)",
+    "echo \"$(git stash)\"", "echo `git stash`", "echo \"`git stash`\"",
+    "bash -c 'git stash'", "sh -c \"cd /tmp; git stash\"",
+    "if git stash; then echo; fi", "{ git stash; }", "true &&\ngit stash",
+    "cat <<'EOF'\nprose\nEOF\ngit stash",
+    "gh issue comment 1 --body \"it's \\`fine\\`\"; git stash",
+    "diff <(git stash) /dev/null",
+    "echo \"$(echo 'a)' ; git stash)\"",
+])
+def test_real_stash_still_denied(repo, cmd):
+    res = bash(cmd, repo)
+    assert kind(res) == "deny" and "commit locally" in res[1], cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "pkill -f gate", "echo hi; pkill -f gate", "x=$(pkill -f gate)",
+    "gh issue comment 1 --body \"\\`pkill -f\\`\" && killall qemu",
+])
+def test_real_pkill_still_denied(repo, cmd):
+    res = bash(cmd, repo)
+    assert kind(res) == "deny" and "kill <pid>" in res[1], cmd
+
+
+def test_real_start_and_write_after_prose(repo, monkeypatch):
+    heavy(monkeypatch)
+    body = "gh issue comment 1 --body \"it's \\`x\\`\"; "
+    assert kind(bash(body + "make ci-local", repo)) == "deny"
+    assert kind(bash(body + "echo x >> scripts/known-bad-tests", repo)) == "deny"
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ("gh issue comment 1 --body \"it's \\`pkill -f\\`; git stash", None),
+    ("echo \"unterminated $(git stash", None),
+    ("git stash && echo \"it's unbalanced", "deny"),
+    ("echo 'a' && git stash; echo \"oops", "deny"),
+    ("cat <<'EOF'\ngit stash \"\nEOF\necho 'x", None),
+    ("echo `git stash; echo 'x", "deny"),
+])
+def test_unlexable_text_strips_quoted_parts(repo, cmd, want):
+    assert kind(bash(cmd, repo)) == want, cmd

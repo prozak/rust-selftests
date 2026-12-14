@@ -539,7 +539,7 @@ def check_private_layout(name):
 
 SECTION_FLAGS = ((0x1, "W"), (0x2, "A"), (0x4, "X"), (0x10, "M"), (0x20, "S"),
                  (0x40, "I"), (0x80, "L"), (0x100, "O"), (0x200, "G"),
-                 (0x400, "T"))
+                 (0x400, "T"), (0x200000, "R"), (0x80000000, "E"))
 
 
 def flag_letters(flags):
@@ -579,13 +579,23 @@ def check_maps_sections(name):
         # the linker's find_src_sec_by_name takes the first section of the
         # name; the variables in every later one are not found
         lost = [y for _idx, _flags, syms in secs[1:] for y in syms]
+        # rustc puts an immutable `static` in a read-only (no SHF_WRITE)
+        # section, whichever of the two comes first
+        immutable = [y for _idx, flags, syms in secs if not flags & 0x1
+                     for y in syms]
+        if immutable:
+            fix = (f"make the immutable `static` map(s) {', '.join(immutable)} "
+                   f"`static mut` and take `addr_of!(map)` (rustc puts an "
+                   f"immutable static in a read-only section)")
+        else:
+            fix = (f"every `static` map in {sname} must be `static mut` "
+                   f"(taken with `addr_of!(map)`) so they share one section")
         out.append(("ERROR",
                     f"{len(secs)} sections named {sname} (flags "
                     f"{', '.join(flag_letters(f) for _i, f, _s in secs)}): "
                     f"libbpf's linker resolves the name to the first one and "
                     f"will not find {', '.join(lost) or 'the variables in the others'}"
-                    f" — an immutable `static` map lands in a read-only "
-                    f"section; make it `static mut` and take `addr_of!(map)`"))
+                    f" — {fix}"))
     return out
 
 

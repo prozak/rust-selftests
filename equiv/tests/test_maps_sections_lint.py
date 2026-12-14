@@ -128,6 +128,32 @@ def test_the_maps_the_linker_misses_are_named_whatever_the_order(lint_obj):
     assert "(flags A, WA)" in text and "will not find hash, ringbuf " in text
 
 
+@pytest.mark.parametrize("sections", [
+    [(".maps", W | A, ["hash", "ringbuf"]), (".maps", A, ["array"])],
+    [(".maps", A, ["array"]), (".maps", W | A, ["hash", "ringbuf"])]],
+    ids=["writable-first", "read-only-first"])
+def test_the_map_to_make_mutable_is_the_read_only_one_whatever_the_order(
+        lint_obj, sections):
+    (_level, text), = lint_obj(sections)
+    fix = text.split(" — ", 1)[1]
+    assert "the immutable `static` map(s) array `static mut`" in fix
+    assert "hash" not in fix and "ringbuf" not in fix
+    assert "\n" not in text
+
+
+def test_all_writable_sections_name_no_map_as_immutable(lint_obj):
+    (_level, text), = lint_obj([(".maps", W | A, ["hash"]),
+                                (".maps", W | A, ["array"])])
+    assert "will not find array " in text
+    fix = text.split(" — ", 1)[1]
+    assert "every `static` map in .maps must be `static mut`" in fix
+    assert "immutable" not in fix and "hash" not in fix and "array" not in fix
+
+
+def test_flag_letters_include_retain_and_exclude():
+    assert translint.flag_letters(W | A | 0x200000 | 0x80000000) == "WARE"
+
+
 @pytest.mark.parametrize("other", [".maps.foo", ".rodata", ".data"])
 def test_a_differently_named_section_is_clean(lint_obj, other):
     assert lint_obj([(".maps", W | A, ["hash"]), (other, A, ["x"])]) == []

@@ -1,0 +1,194 @@
+"""The nightly reporter files one issue only when results leave the baselines."""
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import nightly_report as nr  # noqa: E402
+
+STAGES_OK = [dict(name=n, exit=0, seconds=1.0) for n in
+             ["restore-before", "ci-fast", "rebuild", "translint", "codegen"]]
+
+
+class Gh:
+    """Stands in for gh: one open issue (or none), every call recorded."""
+
+    def __init__(self, issues=()):
+        self.issues = list(issues)
+        self.calls = []
+
+    def __call__(self, args, input=None):
+        body = None
+        if "--body-file" in args:
+            body = Path(args[args.index("--body-file") + 1]).read_text()
+        self.calls.append((list(args), body))
+        if args[:2] == ["issue", "list"]:
+            return json.dumps(self.issues)
+        if args[:2] == ["issue", "create"]:
+            return "https://github.com/o/r/issues/7\n"
+        return ""
+
+    def writes(self):
+        return [(a, b) for a, b in self.calls if a[:2] != ["issue", "list"]]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    def run(argv, issues=()):
+        fake = Gh(issues)
+        monkeypatch.setattr(nr, "gh", fake)
+        assert nr.main([*argv, "--repo-dir", str(tmp_path)]) == 0
+        return fake
+    run.repo = tmp_path
+    run.skips = tmp_path / "nightly" / "skips"
+    return run
+
+
+def summary(tmp_path, name="run", **over):
+    data = dict(status="FAIL", commit="abc123", kernel_pin="pin", names=["a", "b"],
+                stages=STAGES_OK + [dict(name="proof", exit=1, seconds=2.0),
+                                    dict(name="qemu-verifier-runtime", exit=0, seconds=3.0)],
+                proof={}, runtime={}, proof_changes=[], runtime_changes=[])
+    data.update(over)
+    run_dir = tmp_path / "nightly" / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "summary.json").write_text(json.dumps(data))
+    return run_dir
+
+
+CHANGE = [dict(name="a", before="EQUIV", after="BAIL", regression=True)]
+
+
+def issue(fp, number=5, extra="text"):
+    return dict(number=number, body=f"{extra}\n<!-- nightly-fingerprint: {fp} -->\n")
+
+
+def fp_of(**over):
+    data = dict(status="FAIL", stages=STAGES_OK, proof_changes=[], runtime_changes=[])
+    data.update(over)
+    return nr.fingerprint(nr.finding_of(data))
+
+
+def test_quiet_without_issue_writes_nothing(env, capsys):
+    fake = env([str(summary(env.repo))])
+    assert fake.writes() == []
+    assert "quiet, nothing filed" in capsys.readouterr().out
+
+
+def test_change_without_issue_creates_one_with_marker(env, capsys):
+    fake = env([str(summary(env.repo, proof_changes=CHANGE))])
+    [(args, body)] = fake.writes()
+    assert args[:2] == ["issue", "create"] and "--label" in args and nr.LABEL in args
+    assert f"<!-- nightly-fingerprint: {fp_of(proof_changes=CHANGE)} -->" in body
+    assert "| a | EQUIV | BAIL | yes |" in body
+    assert "created issue #7" in capsys.readouterr().out
+
+
+def test_same_finding_writes_nothing(env, capsys):
+    fake = env([str(summary(env.repo, proof_changes=CHANGE))],
+               issues=[issue(fp_of(proof_changes=CHANGE))])
+    assert fake.writes() == []
+    assert "unchanged (#5)" in capsys.readouterr().out
+
+
+def test_different_finding_edits_and_comments(env):
+    runtime = [dict(name="b", before="PASS", after="FAIL")]
+    fake = env([str(summary(env.repo, runtime_changes=runtime))],
+               issues=[issue("0123456789abcdef", number=9), issue("x", number=12)])
+    writes = fake.writes()
+    assert [a[:3] for a, _ in writes] == [["issue", "edit", "9"], ["issue", "comment", "9"]]
+    assert f"nightly-fingerprint: {fp_of(runtime_changes=runtime)}" in writes[0][1]
+    assert "| b | PASS | FAIL |" in writes[1][1]
+    assert "nightly-fingerprint" not in writes[1][1]
+
+
+def test_quiet_with_open_finding_comments_and_resets_marker(env, capsys):
+    fake = env([str(summary(env.repo))], issues=[issue("0123456789abcdef", extra="old table")])
+    writes = fake.writes()
+    assert [a[:3] for a, _ in writes] == [["issue", "comment", "5"], ["issue", "edit", "5"]]
+    assert "Back to the baselines at abc123 (run nightly/run)" in writes[0][1]
+    edited = writes[1][1]
+    assert "<!-- nightly-fingerprint: none -->" in edited and "0123456789abcdef" not in edited
+    assert "old table" in edited and "Back to the baselines" in edited
+    assert not any(a[1] == "close" for a, _ in writes)
+    assert "back to baseline (#5)" in capsys.readouterr().out
+
+
+def test_quiet_with_marker_none_writes_nothing(env):
+    fake = env([str(summary(env.repo))], issues=[issue("none")])
+    assert fake.writes() == []
+
+
+def test_error_status_is_a_finding(env):
+    fake = env([str(summary(env.repo, status="ERROR", error="guest panic"))])
+    [(args, body)] = fake.writes()
+    assert args[1] == "create" and "guest panic" in body
+
+
+def test_failed_codegen_is_a_finding_failed_proof_is_not():
+    stages = [dict(name="codegen", exit=1, seconds=1.0)]
+    assert nr.finding_of(dict(status="FAIL", stages=stages)) == [["stage", "codegen", 1]]
+    for name in ["proof", "qemu-verifier-runtime"]:
+        assert nr.finding_of(dict(status="FAIL", stages=[dict(name=name, exit=1)])) == []
+    assert nr.fingerprint([]) == "none"
+
+
+def test_fingerprint_ignores_row_order():
+    rows = [dict(name="b", before="PASS", after="FAIL"), dict(name="a", before=None, after="PASS")]
+    one = nr.finding_of(dict(runtime_changes=rows))
+    two = nr.finding_of(dict(runtime_changes=rows[::-1]))
+    assert nr.fingerprint(one) == nr.fingerprint(two) != "none"
+
+
+def test_tables_are_capped():
+    rows = [dict(name=f"o{i:03}", before="PASS", after="FAIL") for i in range(130)]
+    text = nr.describe(nr.finding_of(dict(runtime_changes=rows)), {}, "nightly/run")
+    assert "| o099 |" in text and "| o100 |" not in text and "… and 30 more" in text
+
+
+def test_three_skips_file_an_issue(env, capsys):
+    for n in [1, 2]:
+        assert env(["--skipped", f"reason {n}"]).writes() == []
+        assert f"skip {n} recorded" in capsys.readouterr().out
+    fake = env(["--skipped", "reason 3"])
+    [(args, body)] = fake.writes()
+    assert args[1] == "create" and "no nightly run for 3 scheduled nights" in " ".join(args)
+    assert "reason 1" in body and "reason 3" in body and "nightly-fingerprint" in body
+    assert len(env.skips.read_text().splitlines()) == 3
+    assert all("\t" in line for line in env.skips.read_text().splitlines())
+    assert env(["--skipped", "reason 4"]).writes() == []
+
+
+def test_real_run_resets_skips(env):
+    env(["--skipped", "one"])
+    env(["--skipped", "two"])
+    env([str(summary(env.repo))])
+    assert env.skips.exists() and env.skips.read_text() == ""
+    assert env(["--skipped", "three"]).writes() == []
+
+
+def test_summary_mode_leaves_skips_alone(env):
+    env(["--skipped", "one"])
+    run_dir = summary(env.repo, proof_changes=CHANGE)
+    env(["--summary", str(run_dir / "summary.json")])
+    assert len(env.skips.read_text().splitlines()) == 1
+
+
+def test_dry_run_writes_nothing(env, capsys):
+    run_dir = summary(env.repo, proof_changes=CHANGE)
+    assert env([str(run_dir), "--dry-run"]).writes() == []
+    assert "would run: gh issue create" in capsys.readouterr().out
+    assert env([str(run_dir), "--dry-run"], issues=[issue("other")]).writes() == []
+    assert env([str(summary(env.repo, name="quiet")), "--dry-run"],
+               issues=[issue("other")]).writes() == []
+    for n in range(3):
+        assert env(["--skipped", "r", "--dry-run"]).writes() == []
+    assert not env.skips.exists()
+
+
+def test_missing_summary_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(nr, "gh", Gh())
+    assert nr.main([str(tmp_path / "nope"), "--repo-dir", str(tmp_path)]) == 2

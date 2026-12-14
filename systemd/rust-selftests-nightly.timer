@@ -1,0 +1,11 @@
+# Starts rust-selftests-nightly.service at 03:00 local time while the user
+# manager runs; a missed night is not caught up (Persistent=false).
+[Unit]
+Description=rust-selftests nightly whole-stack validation at 03:00
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

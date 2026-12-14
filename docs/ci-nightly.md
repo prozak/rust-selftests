@@ -187,3 +187,62 @@ weekly kernel-gap reporting continues in its existing workflow.
   different pahole versions.
 - [2026-09-06](history/ci-nightly-results-2026-09-06.md): the first
   complete run.
+
+## Scheduled run
+
+A systemd user timer runs the nightly on this machine at 03:00 local time.
+The units are in `systemd/`; `scripts/nightly-install.sh` links them into
+the user manager, reloads it and enables the timer, and
+`scripts/nightly-install.sh --uninstall` disables the timer and removes
+both links. The service runs `scripts/nightly-run.sh` at `Nice=10` with a
+three-hour limit.
+
+`nightly-run.sh` starts `make ci-nightly` only when the run can judge the
+committed state without disturbing other work. It skips the night when:
+
+- the checkout is not on `main`, or tracked files are modified: the run
+  would judge something other than the committed `main`;
+- `nightly/.lock` or `$SELFTESTS_OUTPUT/.ci-nightly.lock` is held: a gate
+  or another nightly is using the shared selftests output (the lock path
+  comes from `scripts/paths.sh`, as `ci_nightly.py` takes it from
+  `equiv/paths.py`);
+- `equiv/guard.py` or `equiv/check.py` is running: the prover reads the C
+  objects from the shared output, which the nightly restores and checks.
+
+A skip prints `nightly: skipped: <reason>` and is appended to
+`nightly/skips`. `scripts/nightly-run.sh --dry-run` makes the same checks
+and prints what it would run, without running, reporting or deleting
+anything.
+
+A run writes `nightly/<UTC stamp>/` and its make output to
+`nightly/<UTC stamp>.log`; the unit's own lines are in
+`journalctl --user -u rust-selftests-nightly`. The newest 14 stamped runs
+are kept and older ones deleted with their logs; directories under
+`nightly/` with any other name are never touched.
+
+`scripts/nightly_report.py` then reads `summary.json`. The exit status
+and PASS/FAIL do not decide anything, since the known INEQUIV fails every
+night. A finding is any proof verdict change, any runtime verdict change,
+a status of ERROR, INTERRUPTED or RUNNING, or a failed stage other than
+`proof` and `qemu-verifier-runtime`. A quiet night writes nothing to
+GitHub. A finding opens the one open issue labelled `nightly`, or, when
+that issue exists, replaces its body and adds the new tables as a comment.
+The body carries a fingerprint of the finding in a hidden marker, so the
+same finding on the following nights writes nothing. When a later night
+is quiet again, the issue gets a "Back to the baselines" comment and its
+marker is reset; it stays open until someone closes it. Every third
+consecutive skip (3, 6, 9, ...) is reported through the same issue as "no
+nightly run for N scheduled nights"; a night that runs resets the count.
+`nightly_report.py --dry-run RUN_DIR` prints the `gh` commands it would
+run, and `--summary FILE` reports on any `summary.json` without touching
+the skip count.
+
+Limits:
+
+- A user timer fires only while the WSL instance, and with it the user
+  manager, is up. A night with WSL down leaves no trace: no run, no skip,
+  no journal entry.
+- A missed night is not caught up (`Persistent=false`); the next run is
+  the following 03:00.
+- The run judges the local `main` as checked out. It does not fetch, so
+  commits pushed from elsewhere are judged only after a local pull.

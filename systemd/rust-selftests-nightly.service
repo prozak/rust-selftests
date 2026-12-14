@@ -1,0 +1,10 @@
+# The scheduled nightly (docs/ci-nightly.md, "Scheduled run"); started by
+# rust-selftests-nightly.timer, installed by scripts/nightly-install.sh.
+[Unit]
+Description=rust-selftests nightly whole-stack validation (make ci-nightly)
+
+[Service]
+Type=oneshot
+ExecStart=%h/sources/heimdall_experiment/rust-selftests/scripts/nightly-run.sh
+Nice=10
+TimeoutStartSec=3h

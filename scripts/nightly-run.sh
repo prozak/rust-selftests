@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# nightly-run.sh: the scheduled nightly's entry point (systemd user unit
+# rust-selftests-nightly.service, docs/ci-nightly.md "Scheduled run").
+# Runs `make ci-nightly` into nightly/<UTC stamp>/ when the checkout is a
+# clean `main` and nothing else holds the gate or runs the prover, then hands
+# the summary to scripts/nightly_report.py, which files or updates the
+# `nightly` issue only when the results differ from the committed baselines.
+# A night that does not run is recorded with nightly_report.py --skipped.
+# Keeps the newest 14 stamped runs; hand-named directories under nightly/
+# are never deleted.
+# Usage: scripts/nightly-run.sh [--dry-run]   (--dry-run: the checks only;
+#        prints what would run, runs no make, reports nothing, deletes nothing)
+set -u
+export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || exit 1
+if [ -z "$REPO" ] || [ "$REPO" = / ] || [ ! -f "$REPO/scripts/ci_nightly.py" ]; then
+  echo "nightly: cannot find the repository from $0" >&2
+  exit 1
+fi
+cd "$REPO" || exit 1
+NIGHTLY="$REPO/nightly"
+KEEP=14
+STAMP_RE='^[0-9]{8}T[0-9]{6}Z$'
+# SELFTESTS_OUTPUT as equiv/paths.py and so ci_nightly.py's C_DIR see it.
+# shellcheck source=paths.sh
+. "$REPO/scripts/paths.sh"
+LOCKS=("$NIGHTLY/.lock" "$SELFTESTS_OUTPUT/.ci-nightly.lock")
+
+report() {
+  if [ "$dry_run" = 1 ]; then
+    printf 'would run: python3 scripts/nightly_report.py'
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  python3 scripts/nightly_report.py "$@"
+}
+
+skip() {
+  echo "nightly: skipped: $1"
+  report --skipped "$1" || exit 1
+  exit 0
+}
+
+# Is LOCK free? Test-and-release: take it non-blocking and let go at once.
+# A lock file (or its directory) that does not exist is held by no one, and
+# none is created here.
+lock_free() {
+  local lock=$1 rc
+  [ -e "$lock" ] || return 0
+  flock -n -E 75 "$lock" true
+  rc=$?
+  [ "$rc" = 0 ] && return 0
+  [ "$rc" = 75 ] && return 1
+  echo "nightly: cannot test lock $lock (flock exit $rc)" >&2
+  exit 1
+}
+
+branch=$(git symbolic-ref --short -q HEAD) || branch="(detached HEAD)"
+[ "$branch" = main ] || skip "branch is $branch, not main"
+dirty=$(git status --porcelain --untracked-files=no) || { echo "nightly: git status failed" >&2; exit 1; }
+[ -z "$dirty" ] || skip "tracked files are modified on main"
+for lock in "${LOCKS[@]}"; do
+  lock_free "$lock" || skip "lock held: $lock"
+done
+# The bracket keeps the pattern from matching a command line that quotes it.
+if pgrep -f 'equiv/[g]uard\.py|equiv/[c]heck\.py' > /dev/null; then
+  skip "the prover is running (equiv/guard.py or equiv/check.py)"
+fi
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+out="nightly/$stamp"
+if [ "$dry_run" = 1 ]; then
+  echo "would run: make ci-nightly NIGHTLY_OUT=$out > $out.log 2>&1"
+  report "$out"
+else
+  mkdir -p "$NIGHTLY" || exit 1
+  make ci-nightly NIGHTLY_OUT="$out" > "$out.log" 2>&1
+  echo "nightly: $out finished, make exit $?"
+  if [ -f "$out/summary.json" ]; then
+    report "$out" || exit 1
+  else
+    report --skipped "no summary: see $out.log" || exit 1
+  fi
+fi
+
+# Retention: the stamps of run directories and their logs, oldest first; all
+# but the newest $KEEP go. Only names that match the stamp exactly qualify.
+stamps=()
+for path in "$NIGHTLY"/*; do
+  name=${path##*/}
+  if [ -d "$path" ] && [[ $name =~ $STAMP_RE ]]; then
+    stamps+=("$name")
+  elif [ -f "$path" ] && [[ ${name%.log} =~ $STAMP_RE ]] && [ "$name" = "${name%.log}.log" ]; then
+    stamps+=("${name%.log}")
+  fi
+done
+[ "${#stamps[@]}" -gt 0 ] || exit 0
+mapfile -t stamps < <(printf '%s\n' "${stamps[@]}" | sort -u)
+old=$(( ${#stamps[@]} - KEEP ))
+for (( i = 0; i < old; i++ )); do
+  s=${stamps[i]}
+  [[ $s =~ $STAMP_RE ]] || continue
+  if [ "$dry_run" = 1 ]; then
+    echo "would delete: nightly/$s nightly/$s.log"
+    continue
+  fi
+  [ -d "$NIGHTLY/$s" ] && { rm -rf -- "${NIGHTLY:?}/$s" || exit 1; }
+  [ -f "$NIGHTLY/$s.log" ] && { rm -f -- "${NIGHTLY:?}/$s.log" || exit 1; }
+done
+exit 0

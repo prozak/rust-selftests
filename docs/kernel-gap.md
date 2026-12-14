@@ -71,13 +71,65 @@ This is the weekly gap-reporting portion of the CI plan in issue #23.
 The separate [local nightly pipeline](ci-nightly.md) runs the rebuild,
 equivalence, runtime, and codegen stages; scheduling that pipeline remains
 separate work. Kernel-gap reporting never advances the kernel
-pin or opens/posts issues automatically. A bump remains a reviewed
-decision based on changed translations, shared contracts, and patch status.
+pin. Its only write is the tracking issue described below. A bump remains a
+reviewed decision based on changed translations, shared contracts, and
+patch status.
 
 Tests run with `make ci-fast` and cover rename accounting, translation
 overlap, newly defined tags, header/loader/consumer changes, ordered patch
 dependencies, conflicts and blocked checks, already-applied patches,
 missing inputs, CLI exit codes, and preservation of dirty source/index/HEAD.
+
+## Pins versus upstream and the tracking issue
+
+The same workflow also runs `scripts/pin_gap.py`, step 1 ("Detect") of
+issue #82. It reads every pin in the repository, resolves the matching
+upstream over the network and prints one row per dependency:
+
+| row | pin read from | upstream | slow |
+|---|---|---|---|
+| bpf-next kernel | `kernel-commit` | bpf-next `master` (`git ls-remote`) | no |
+| rust-bpf | `rustbpf-commit` | 4ast/rust-bpf `master` | yes |
+| rustc | `channel` in `rust-toolchain.toml` | `channel-rust-stable.toml`, `[pkg.rust] version` | yes |
+| LLVM | default of `LLVM_COMMIT` in `scripts/build-llvm.sh` | llvm-project `main` | no |
+| pahole master | `pahole-commit` | acmel/dwarves `master` | no |
+| pahole release | `pahole-commit` | newest `v*` tag of acmel/dwarves | yes |
+| virtme-ng | the version after the virtme-ng link in `README.md` | PyPI | yes |
+| z3-solver, pytest | `requirements.txt` | PyPI | yes |
+| QEMU | distro package, not pinned | not tracked | no |
+
+Each row says whether the upstream moved and how far: commits ahead from
+the GitHub compare API for rust-bpf, LLVM and pahole, `pin -> upstream` for
+versions, and nothing for the kernel, whose drift table follows in the same
+issue. The pahole release row counts as moved when the newest tag has
+commits the pinned commit lacks. An upstream that cannot be reached or
+parsed is a row with an error, not a failure. A pin that cannot be read
+makes the script exit 1 after printing every row, and the job then fails
+at its last step.
+
+```sh
+scripts/pin_gap.py                       # Markdown table
+scripts/pin_gap.py --format json > pins.json
+scripts/pin_gap.py --from-json pins.json # render a saved report, no network
+```
+
+The workflow keeps one open issue labelled `upstream-gap`, titled
+"Upstream gap: pins versus upstream", and creates it when none is open.
+Every run rewrites its body: the pin table, then the kernel drift report
+(folded in a `<details>` block when longer than 200 lines, and truncated
+with a pointer to the run's artifact when the body would exceed 60000
+characters). Editing a body sends no notification. The body ends with a
+hidden marker holding a fingerprint of the resolved upstream values of the
+slow rows. When that fingerprint differs from the one in the previous body,
+the run also adds a comment listing the slow rows that are now ahead of
+their pin, which does notify. Movement of bpf-next master, LLVM main or
+pahole master alone never adds a comment, since they move every week. A
+slow row whose upstream was unreachable drops out of the fingerprint, so
+the run after an outage can add one comment that repeats known movement.
+
+The workflow never changes a pin, opens no pull request and builds
+nothing. Trying a bump and proposing it with evidence are steps 2 and 3
+of issue #82 and are not part of this job.
 
 ## Validation on 2026-09-06
 

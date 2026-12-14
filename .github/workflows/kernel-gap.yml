@@ -1,7 +1,9 @@
 name: kernel-gap
 
-# The weekly drift-reporting portion of #23. The full ci-nightly build,
-# proof, QEMU, and codegen pipeline remains separate work.
+# The weekly drift-reporting portion of #23, extended to every pinned
+# dependency (#82 step 1, detect only). It reads upstream and rewrites one
+# tracking issue; it never changes a pin. The full ci-nightly build, proof,
+# QEMU, and codegen pipeline remains separate work.
 on:
   schedule:
     - cron: '23 7 * * 1'
@@ -9,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   report:
@@ -32,7 +35,10 @@ jobs:
           pin=$(cat rust-selftests/kernel-commit)
           git -C kernel-tip fetch --depth=1 origin "$pin"
 
+      # The exit status is kept in an output so the tracking issue is still
+      # updated; the last step fails the job when it was non-zero.
       - name: Report gap and patch applicability
+        id: kernel
         working-directory: rust-selftests
         shell: bash
         run: |
@@ -42,6 +48,7 @@ jobs:
             --format json > kernel-gap-report/report.json 2> kernel-gap-report/errors.log
           result=$?
           set -e
+          echo "status=$result" >> "$GITHUB_OUTPUT"
           if [ -s kernel-gap-report/report.json ]; then
             python3 - <<'PY'
           import json
@@ -55,7 +62,55 @@ jobs:
           PY
           fi
           cat kernel-gap-report/errors.log
-          exit "$result"
+
+      - name: Report pins versus upstream
+        id: pins
+        if: always()
+        working-directory: rust-selftests
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p kernel-gap-report
+          set +e
+          scripts/pin_gap.py --format json > kernel-gap-report/pins.json
+          result=$?
+          echo "status=$result" >> "$GITHUB_OUTPUT"
+          set -e
+          scripts/pin_gap.py --from-json kernel-gap-report/pins.json \
+            --format markdown > kernel-gap-report/pins.md
+          cat kernel-gap-report/pins.md
+
+      - name: Tracking issue
+        if: always() && hashFiles('rust-selftests/kernel-gap-report/pins.json') != ''
+        working-directory: rust-selftests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/body.md"
+          prev="$RUNNER_TEMP/prev.md"
+          comment="$RUNNER_TEMP/comment.md"
+          number=$(gh issue list --label upstream-gap --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            scripts/pin_gap.py --issue-body --pin-report kernel-gap-report/pins.json \
+              --kernel-markdown kernel-gap-report/report.md --run-url "$RUN_URL" > "$body"
+            gh issue create --label upstream-gap \
+              --title "Upstream gap: pins versus upstream" --body-file "$body"
+          else
+            gh issue view "$number" --json body --jq .body > "$prev"
+            scripts/pin_gap.py --issue-body --pin-report kernel-gap-report/pins.json \
+              --kernel-markdown kernel-gap-report/report.md --run-url "$RUN_URL" \
+              --previous-body "$prev" --comment-out "$comment" > "$body"
+            gh issue edit "$number" --body-file "$body"
+            if [ -f "$comment" ]; then
+              gh issue comment "$number" --body-file "$comment"
+            fi
+          fi
 
       - name: Preserve report, including patch conflicts
         if: always()
@@ -64,3 +119,13 @@ jobs:
           name: kernel-gap-report
           path: rust-selftests/kernel-gap-report/
           if-no-files-found: warn
+
+      - name: Fail if a report failed
+        if: always()
+        shell: bash
+        env:
+          KERNEL_STATUS: ${{ steps.kernel.outputs.status }}
+          PIN_STATUS: ${{ steps.pins.outputs.status }}
+        run: |
+          echo "kernel-gap.sh exit: ${KERNEL_STATUS:-not run}; pin_gap.py exit: ${PIN_STATUS:-not run}"
+          [ "${KERNEL_STATUS:-0}" = 0 ] && [ "${PIN_STATUS:-0}" = 0 ]

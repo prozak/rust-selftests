@@ -1,0 +1,412 @@
+#!/usr/bin/env bash
+# agent-run.sh: one unattended agent window (systemd user unit
+# rust-selftests-agent.service, docs/agent-runs.md). When the checkout is a
+# clean `main`, no nightly, gate or prover runs and no attended Claude
+# session is open in the project, it takes agent/.lock, fast-forwards `main`
+# to origin/main and then runs one fresh `claude -p` per item of the
+# `auto-ok` queue (scripts/agent_queue.py), one after another, each told to
+# follow docs/agent-run-prompt.md and capped by what is left of the window's
+# time and budget. After each item the checkout is put back on a clean
+# `main` (leftovers committed as WIP on an auto/* branch, never pushed).
+# The window stops on an empty queue, too little time or money left, the
+# nightly or a gate starting, an item in trouble or an item that did
+# nothing; scripts/agent_report.py then records it in agent/runs.tsv and
+# posts on #31. A window that does not start is recorded with
+# agent_report.py --skipped. Keeps the newest $AGENT_KEEP stamped windows;
+# hand-named entries under agent/ are never deleted.
+# Environment (defaults): AGENT_BUDGET_USD=40 AGENT_WINDOW_MIN=230
+#   AGENT_MIN_LEFT_MIN=45 AGENT_MIN_LEFT_USD=8 AGENT_MAX_ITEMS=0 (no limit)
+#   AGENT_KEEP=30 AGENT_MODEL=fable; AGENT_PROC_ROOT=/proc (for the tests:
+#   where the attended-session check looks for claude processes).
+# Usage: scripts/agent-run.sh [--dry-run]   (--dry-run: the checks and the
+#        queue lookup only; prints every check, the candidates and the
+#        command for item 1; fetches, locks, creates and reports nothing)
+set -u
+# claude lives in ~/.local/bin, which the systemd user environment lacks.
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+# An API key in the environment would silently replace the subscription login.
+unset ANTHROPIC_API_KEY
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || exit 1
+if [ -z "$REPO" ] || [ "$REPO" = / ] || [ ! -f "$REPO/scripts/agent_report.py" ]; then
+  echo "agent: cannot find the repository from $0" >&2
+  exit 1
+fi
+cd "$REPO" || exit 1
+AGENT="$REPO/agent"
+STAMP_RE='^[0-9]{8}T[0-9]{6}Z$'
+# shellcheck source=paths.sh
+. "$REPO/scripts/paths.sh"
+# The gate takes these two as well.
+LOCKS=("$REPO/nightly/.lock" "$SELFTESTS_OUTPUT/.ci-nightly.lock")
+NIGHTLY_UNIT=rust-selftests-nightly.service
+# The brackets keep the patterns from matching a command line that quotes them.
+PROVER_RE='equiv/[g]uard\.py|equiv/[c]heck\.py'
+HEAVY_RE="scripts/[g]ate\\.py|$PROVER_RE"
+PROC_ROOT=${AGENT_PROC_ROOT:-/proc}
+
+BUDGET=${AGENT_BUDGET_USD:-40}
+WINDOW_MIN=${AGENT_WINDOW_MIN:-230}
+MIN_LEFT_MIN=${AGENT_MIN_LEFT_MIN:-45}
+MIN_LEFT_USD=${AGENT_MIN_LEFT_USD:-8}
+MAX_ITEMS=${AGENT_MAX_ITEMS:-0}
+KEEP=${AGENT_KEEP:-30}
+MODEL=${AGENT_MODEL:-fable}
+for v in BUDGET MIN_LEFT_USD; do
+  [[ ${!v} =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "agent: AGENT_$v is not an amount: ${!v}" >&2; exit 2; }
+done
+for v in WINDOW_MIN MIN_LEFT_MIN MAX_ITEMS KEEP; do
+  [[ ${!v} =~ ^[0-9]+$ ]] || { echo "agent: AGENT_$v is not a whole number: ${!v}" >&2; exit 2; }
+done
+
+say() { printf 'agent: %s\n' "$*"; }
+
+# Run a command with each line of its standard output prefixed for the journal.
+prefixed() {
+  local out rc
+  out=$("$@")
+  rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/agent: /'
+  return "$rc"
+}
+
+# A real run records the skip and ends; a dry run says so and goes on.
+skip() {
+  if [ "$dry_run" = 1 ]; then
+    say "would skip: $1"
+    return 0
+  fi
+  say "skipped: $1"
+  prefixed python3 scripts/agent_report.py --skipped "$1" || exit 1
+  exit 0
+}
+
+ok() {
+  [ "$dry_run" = 0 ] || say "ok: $1"
+}
+
+# A < B, for decimal amounts.
+less() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 < b + 0) }'; }
+
+# Is LOCK free? Test-and-release: take it non-blocking and let go at once.
+# A lock file (or its directory) that does not exist is held by no one, and
+# none is created here.
+lock_free() {
+  local lock=$1 rc
+  [ -e "$lock" ] || return 0
+  flock -n -E 75 "$lock" true
+  rc=$?
+  [ "$rc" = 0 ] && return 0
+  [ "$rc" = 75 ] && return 1
+  echo "agent: cannot test lock $lock (flock exit $rc)" >&2
+  exit 1
+}
+
+nightly_active() { systemctl --user is-active --quiet "$NIGHTLY_UNIT"; }
+
+# Prints "PID CWD" of a claude process whose working directory is the
+# directory above the repository or anything below it, and returns 0; 1 when
+# there is none. A claude process is one whose comm is `claude` or whose exe
+# is a release under .../claude/versions/. The runner's own ancestors (read
+# from the real /proc) do not count, so a start by hand from an attended
+# session passes; the processes looked at come from $PROC_ROOT.
+attended_session() {
+  local top pid=$$ stat fields ancestors=" " p comm exe cwd
+  top=$(cd "$REPO/.." && pwd -P) || return 1
+  while [[ $pid =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ]; do
+    ancestors+="$pid "
+    { stat=$(< "/proc/$pid/stat"); } 2> /dev/null || break
+    read -r -a fields <<< "${stat##*) }"
+    pid=${fields[1]:-}
+  done
+  for p in "$PROC_ROOT"/[0-9]*; do
+    pid=${p##*/}
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    [[ $ancestors == *" $pid "* ]] && continue
+    { comm=$(< "$p/comm"); } 2> /dev/null || continue
+    exe=$(readlink "$p/exe" 2> /dev/null)
+    [ "$comm" = claude ] || [[ $exe == */claude/versions/* ]] || continue
+    cwd=$(readlink "$p/cwd" 2> /dev/null) || continue
+    if [ "$cwd" = "$top" ] || [[ $cwd == "$top"/* ]]; then
+      echo "$pid $cwd"
+      return 0
+    fi
+  done
+  return 1
+}
+
+auto_branches() { git for-each-ref --format='%(refname:short)' 'refs/heads/auto/*'; }
+
+# Put the checkout back on a clean main after item N; print what had to be
+# done (nothing when nothing was needed) and return 1 when it is not a clean
+# main afterwards. Leftover changes are committed as WIP on the branch the
+# item ended on, or on auto/wip-<stamp>-<n> when that was main or a detached
+# HEAD; nothing is pushed and nothing is killed.
+back_to_main() {
+  local n=$1 notes=() branch status now
+  branch=$(git symbolic-ref --short -q HEAD) || branch=""
+  [ "$branch" = main ] || notes+=("the run ended on ${branch:-a detached HEAD}")
+  if ! status=$(git status --porcelain); then
+    notes+=("git status failed")
+  elif [ -n "$status" ]; then
+    if [ "$branch" = main ] || [ -z "$branch" ]; then
+      if git checkout -q -b "auto/wip-$stamp-$n" >&2; then
+        branch="auto/wip-$stamp-$n"
+      fi
+    fi
+    if [ -n "$branch" ] && [ "$branch" != main ] && git add -A >&2 \
+       && git commit -q -m "WIP: interrupted unattended run $stamp/$n" >&2; then
+      notes+=("uncommitted changes committed to $branch as WIP (not pushed)")
+    else
+      notes+=("could not commit the uncommitted changes")
+    fi
+  fi
+  now=$(git symbolic-ref --short -q HEAD) || now=""
+  if [ "$now" != main ]; then
+    if git checkout -q main >&2; then
+      notes+=("checked out main")
+    else
+      notes+=("could not check out main")
+    fi
+  fi
+  if pgrep -f "$HEAVY_RE" > /dev/null; then
+    notes+=("a gate or prover is still running (left alone)")
+  fi
+  now=$(git symbolic-ref --short -q HEAD) || now=""
+  status=$(git status --porcelain 2> /dev/null) || status="?"
+  local rc=0
+  if [ "$now" != main ] || [ -n "$status" ]; then
+    notes+=("the checkout is NOT back on a clean main")
+    rc=1
+  fi
+  local IFS=';'
+  local text="${notes[*]}"
+  printf '%s\n' "${text//;/; }"
+  return "$rc"
+}
+
+# ---------------------------------------------------------------- preflight
+
+if lock_free "$AGENT/.lock"; then
+  ok "no other agent window (agent/.lock free)"
+else
+  skip "another agent window is running (agent/.lock held)"
+fi
+branch=$(git symbolic-ref --short -q HEAD) || branch="(detached HEAD)"
+if [ "$branch" = main ]; then ok "on main"; else skip "branch is $branch, not main"; fi
+dirty=$(git status --porcelain --untracked-files=no) || { echo "agent: git status failed" >&2; exit 1; }
+if [ -z "$dirty" ]; then
+  ok "no tracked file modified"
+  # Everything the WIP sweep after an item commits must have come from the window.
+  untracked=$(git status --porcelain --untracked-files=normal) \
+    || { echo "agent: git status failed" >&2; exit 1; }
+  if [ -z "$untracked" ]; then
+    ok "no untracked file"
+  else
+    first=$(printf '%s\n' "$untracked" | head -n 3 | cut -c4- | paste -sd ' ')
+    skip "untracked files in the checkout: $first"
+  fi
+else
+  skip "tracked files are modified"
+fi
+for lock in "${LOCKS[@]}"; do
+  if lock_free "$lock"; then ok "lock free: $lock"; else skip "lock held: $lock"; fi
+done
+if pgrep -f "$PROVER_RE" > /dev/null; then
+  skip "the prover is running (equiv/guard.py or equiv/check.py)"
+else
+  ok "the prover is not running"
+fi
+if nightly_active; then
+  skip "the nightly is running ($NIGHTLY_UNIT active)"
+else
+  ok "the nightly is not running"
+fi
+if attended=$(attended_session); then
+  skip "an attended Claude session is open in the project (pid ${attended%% *}, cwd ${attended#* })"
+else
+  ok "no attended Claude session in the project"
+fi
+
+# An item's branch is cut from local main: unpushed commits would end up in
+# its pull request. A dry run compares with origin/main as it is locally.
+check_pushed() {
+  local head remote
+  head=$(git rev-parse -q --verify HEAD) || head=""
+  remote=$(git rev-parse -q --verify refs/remotes/origin/main) || remote=""
+  if [ -n "$head" ] && [ "$head" = "$remote" ]; then
+    ok "main is origin/main"
+  else
+    skip "main has commits that are not on origin/main (push first)"
+  fi
+}
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+window="agent/$stamp"
+
+# The command for item N; sets `cmd`.
+claude_cmd() {
+  local n=$1 candidates=$2 left_min=$3 left_usd=$4 session=$5
+  cmd=(timeout --signal=INT --kill-after=120 "${left_min}m"
+    claude -p "Read docs/agent-run-prompt.md and follow it. Candidate issues: $candidates. Files changed by open auto pull requests: $window/$n.open-pr-files (empty file: none)."
+    --model "$MODEL" --permission-mode auto --permission-prompts none
+    --max-budget-usd "$left_usd" --session-id "$session"
+    --output-format stream-json --verbose)
+}
+
+if [ "$dry_run" = 1 ]; then
+  check_pushed
+  if candidates=$(python3 scripts/agent_queue.py --verbose --exclude ""); then
+    read -r -a words <<< "$candidates"
+    candidates="${words[*]}"
+    say "candidates: ${candidates:-(none)}"
+    [ -n "$candidates" ] || skip "queue empty"
+  else
+    skip "queue lookup failed"
+    candidates="(unknown)"
+  fi
+  left_usd=$(awk -v b="$BUDGET" 'BEGIN { printf "%.2f", b }')
+  claude_cmd 1 "$candidates" "$WINDOW_MIN" "$left_usd" "<uuidgen>"
+  printf 'agent: would run:'
+  printf ' %q' "${cmd[@]}"
+  printf ' < /dev/null > %q 2> %q\n' "$window/1.jsonl" "$window/1.stderr"
+  exit 0
+fi
+
+mkdir -p "$AGENT" || exit 1
+exec 9> "$AGENT/.lock" || exit 1
+flock -n 9 || skip "another agent window is running (agent/.lock held)"
+
+if ! GIT_TERMINAL_PROMPT=0 timeout 300 git fetch --quiet --prune origin < /dev/null; then
+  skip "git fetch failed"
+fi
+git merge --quiet --ff-only origin/main || skip "main cannot be fast-forwarded to origin/main"
+check_pushed
+
+# --------------------------------------------------------------- the window
+
+n=0
+tried=""
+spent=0
+stop=""
+add_tried() {
+  [[ $1 =~ ^[0-9]+$ ]] || return 0
+  [[ " $tried " == *" $1 "* ]] && return 0
+  tried="${tried:+$tried }$1"
+}
+while :; do
+  n=$((n + 1))
+  left_min=$(( WINDOW_MIN - SECONDS / 60 ))
+  left_usd=$(awk -v b="$BUDGET" -v s="$spent" 'BEGIN { printf "%.2f", b - s }')
+  if [ "$MAX_ITEMS" -gt 0 ] && [ "$n" -gt "$MAX_ITEMS" ]; then
+    stop="item limit"
+    break
+  fi
+  if { [ "$n" -gt 1 ] && { [ "$left_min" -lt "$MIN_LEFT_MIN" ] || less "$left_usd" "$MIN_LEFT_USD"; }; } \
+     || [ "$left_min" -lt 1 ] || ! less 0 "$left_usd"; then
+    stop="too little left: $left_min min, \$$left_usd"
+    break
+  fi
+  if [ "$n" -gt 1 ]; then
+    busy=0
+    nightly_active && busy=1
+    for lock in "${LOCKS[@]}"; do lock_free "$lock" || busy=1; done
+    if [ "$busy" = 1 ]; then
+      stop="nightly or gate running"
+      break
+    fi
+  fi
+  if ! candidates=$(python3 scripts/agent_queue.py --verbose --exclude "$tried"); then
+    stop="queue lookup failed"
+    break
+  fi
+  read -r -a words <<< "$candidates"
+  candidates="${words[*]}"
+  if [ -z "$candidates" ]; then
+    stop="queue empty"
+    break
+  fi
+  mkdir -p "$window" || exit 1
+  if ! python3 scripts/agent_queue.py --open-pr-files > "$window/$n.open-pr-files"; then
+    say "item $n: open pull request files unknown (agent_queue.py failed)"
+    : > "$window/$n.open-pr-files"
+  fi
+  before=$(auto_branches)
+  session=$(uuidgen) || session=$(cat /proc/sys/kernel/random/uuid)
+  claude_cmd "$n" "$candidates" "$left_min" "$left_usd" "$session"
+  say "item $n: candidates $candidates; $left_min min, \$$left_usd left; session $session"
+  # 9>&-: nothing the item leaves running keeps agent/.lock held.
+  "${cmd[@]}" < /dev/null > "$window/$n.jsonl" 2> "$window/$n.stderr" 9>&-
+  rc=$?
+  cleanup=$(back_to_main "$n")
+  clean=$?
+  cleanup=${cleanup//$'\n'/ }
+  say "item $n: claude exit $rc${cleanup:+; cleanup: $cleanup}"
+  {
+    echo "exit=$rc"
+    echo "candidates=$candidates"
+    [ -z "$cleanup" ] || echo "cleanup=$cleanup"
+  } > "$window/$n.meta" || exit 1
+  if ! line=$(python3 scripts/agent_report.py --item "$window/$n.jsonl"); then
+    stop="item $n could not be read (agent_report.py --item failed)"
+    break
+  fi
+  say "item $n: $line"
+  cost=0 trouble=1 outcome=none issue=-
+  read -r -a words <<< "$line"
+  for kv in "${words[@]}"; do
+    case $kv in
+      cost=*) cost=${kv#cost=} ;;
+      trouble=*) trouble=${kv#trouble=} ;;
+      outcome=*) outcome=${kv#outcome=} ;;
+      issue=*) issue=${kv#issue=} ;;
+    esac
+  done
+  [[ $cost =~ ^[0-9]+([.][0-9]+)?$ ]] || { cost=0; trouble=1; }
+  spent=$(awk -v s="$spent" -v c="$cost" 'BEGIN { printf "%.4f", s + c }')
+  add_tried "$issue"
+  while IFS= read -r b; do
+    [ -n "$b" ] || continue
+    printf '%s\n' "$before" | command grep -qxF -- "$b" && continue
+    [[ $b =~ ^auto/([0-9]+)- ]] && add_tried "${BASH_REMATCH[1]}"
+  done < <(auto_branches)
+  if [ "$clean" != 0 ]; then
+    stop="the checkout is not back on a clean main after item $n"
+    break
+  fi
+  if [ "$trouble" != 0 ]; then
+    stop="trouble in item $n"
+    break
+  fi
+  case $outcome in
+    nothing|none) stop="item $n did nothing"; break ;;
+  esac
+done
+
+# No item started: nothing to report but the skip.
+[ -d "$window" ] || skip "$stop"
+say "window $window stopped: $stop"
+prefixed python3 scripts/agent_report.py "$window" --stop "$stop" || exit 1
+
+# Retention: all but the newest $KEEP stamp-named window directories go.
+stamps=()
+for path in "$AGENT"/*; do
+  name=${path##*/}
+  [ -d "$path" ] && [[ $name =~ $STAMP_RE ]] && stamps+=("$name")
+done
+[ "${#stamps[@]}" -gt 0 ] || exit 0
+mapfile -t stamps < <(printf '%s\n' "${stamps[@]}" | sort -u)
+old=$(( ${#stamps[@]} - KEEP ))
+for (( i = 0; i < old; i++ )); do
+  s=${stamps[i]}
+  [[ $s =~ $STAMP_RE ]] || continue
+  rm -rf -- "${AGENT:?}/$s" || exit 1
+done
+exit 0

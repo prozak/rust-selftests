@@ -2,7 +2,8 @@
 # nightly-run.sh: the scheduled nightly's entry point (systemd user unit
 # rust-selftests-nightly.service, docs/ci-nightly.md "Scheduled run").
 # Runs `make ci-nightly` into nightly/<UTC stamp>/ when the checkout is a
-# clean `main` and nothing else holds the gate or runs the prover, re-proves
+# clean `main` and nothing else holds the gate, runs the prover or runs an
+# unattended agent window (agent/.lock, scripts/agent-run.sh), re-proves
 # alone the objects whose proof verdict moved between two non-proof verdicts
 # (scripts/nightly_recheck.py), then hands the summary to
 # scripts/nightly_report.py, which files or updates the `nightly` issue only
@@ -38,7 +39,7 @@ STAMP_RE='^[0-9]{8}T[0-9]{6}Z$'
 # SELFTESTS_OUTPUT as equiv/paths.py and so ci_nightly.py's C_DIR see it.
 # shellcheck source=paths.sh
 . "$REPO/scripts/paths.sh"
-LOCKS=("$NIGHTLY/.lock" "$SELFTESTS_OUTPUT/.ci-nightly.lock")
+LOCKS=("$NIGHTLY/.lock" "$SELFTESTS_OUTPUT/.ci-nightly.lock" "$REPO/agent/.lock")
 
 report() {
   if [ "$dry_run" = 1 ]; then

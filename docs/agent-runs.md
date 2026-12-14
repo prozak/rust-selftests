@@ -1,0 +1,144 @@
+# Unattended agent windows
+
+A systemd user timer starts an agent window on this machine at 05:00,
+09:00, 13:00, 17:00 and 21:00 local time. A window runs
+`claude -p` once per item of the `auto-ok` queue, one item after another,
+each in a fresh session that follows `docs/agent-run-prompt.md`: take one
+item, work it by the `auto-ok` rule of CLAUDE.md, end with a pull request,
+a parked note or a finding on the issue. Nothing is merged and nothing is
+pushed to `main`. The units are in `systemd/`;
+`scripts/agent-install.sh` links them into the user manager, reloads it and
+enables the timer. The service runs `scripts/agent-run.sh` at `Nice=10`
+with a limit of 4 hours 10 minutes.
+
+## When a window does not start
+
+`agent-run.sh` checks, in this order, and skips the window when:
+
+- `agent/.lock` is held: another window is running;
+- the checkout is not on `main`, or tracked files are modified;
+- the checkout has untracked files that are not ignored, so that the WIP
+  sweep after an item commits only what the window made;
+- `nightly/.lock` or `$SELFTESTS_OUTPUT/.ci-nightly.lock` is held (the
+  nightly or a gate), or `equiv/guard.py` or `equiv/check.py` runs;
+- `rust-selftests-nightly.service` is active;
+- an attended Claude session is open in the project: a `claude` process
+  whose working directory is the directory above the repository or
+  anything below it. The runner's own ancestors do not count, so a window
+  started by hand from inside an attended session runs.
+
+It then takes `agent/.lock` for the whole window, runs
+`git fetch --prune origin` and `git merge --ff-only origin/main` (a failure
+of either is a skip), skips when `main` is then not exactly `origin/main`
+(an item's branch is cut from the local `main`, so unpushed commits would
+end up in its pull request; push first), and asks `scripts/agent_queue.py` for the queue: the
+open `auto-ok` issues that have no open pull request from an `auto/<N>-*`
+branch. An empty queue, or a failed lookup, is a skip too. A skip prints
+`agent: skipped: <reason>` in the journal and appends a row to
+`agent/runs.tsv`; nothing is posted and nothing is spent.
+
+`scripts/agent-run.sh --dry-run` makes the same checks and the queue
+lookup, prints each check's result, `would skip: <reason>` for every check
+that would skip, the candidates and the exact `claude` command for the
+first item. It fetches nothing, takes no lock, creates no file and reports
+nothing.
+
+## The loop and its limits
+
+Each item gets what is left of the window: `timeout --signal=INT` with the
+minutes left (the run gets SIGINT, which ends its turn cleanly, and is
+killed two minutes later) and `--max-budget-usd` with the money left. The
+candidates exclude the issues already tried in this window: the issue an
+item reported, and every issue for which it created a local `auto/<N>-*`
+branch. The prompt also names a file listing the paths changed by open
+`auto/*` pull requests, so that an item whose change would conflict with
+one is passed over.
+
+The window stops before the next item when the queue is empty, when
+fewer than 45 minutes or $8 are left, when the item limit is reached, or
+when the nightly service became active or one of the two locks above is
+held. It stops after an item that is in trouble (see below) or that did
+nothing (`OUTCOME: nothing`, or no OUTCOME line). A cleanly parked item does
+not stop it.
+
+The limits come from the environment of the service or of a hand start:
+
+| variable | default | meaning |
+|---|---|---|
+| `AGENT_BUDGET_USD` | 40 | the window's budget |
+| `AGENT_WINDOW_MIN` | 230 | the window's minutes, counted from the start of the script |
+| `AGENT_MIN_LEFT_MIN` | 45 | no new item with fewer minutes left |
+| `AGENT_MIN_LEFT_USD` | 8 | no new item with less money left |
+| `AGENT_MAX_ITEMS` | 0 | at most this many items (0: no limit) |
+| `AGENT_KEEP` | 30 | window directories kept |
+| `AGENT_MODEL` | fable | the `--model` of every item |
+
+230 minutes leave ten before the next firing.
+
+## What a run may do
+
+The prompt is `docs/agent-run-prompt.md`; read it for the exact rules. A
+run starts with `--permission-mode auto --permission-prompts none`: an
+action that would ask for approval is refused and recorded, never
+approved. It works from the repository root, so the versioned settings and
+the guard hook in `.claude/` apply; it may not edit anything in
+`scripts/protected-files`, merge, push to `main`, run `rm`, `mv`, `curl`,
+`wget`, `sudo`, `git stash` or install a swap. `ANTHROPIC_API_KEY` is
+removed from its environment, so it always uses the subscription login.
+
+After each item the runner puts the checkout back on a clean `main`. When
+the tree is dirty it commits everything, untracked files included, as
+`WIP: interrupted unattended run <stamp>/<n>` on the branch the item ended
+on, or on a new `auto/wip-<stamp>-<n>` when that was `main`; it never
+pushes that commit. A gate or prover still running is noted, not stopped.
+Any of this is written to the item's `cleanup=` line and makes the item
+trouble.
+
+## Where things land
+
+- `agent/<stamp>/<n>.jsonl`: item n's stream-json output; `<n>.stderr`
+  its standard error; `<n>.meta` the runner's `exit=`, `candidates=` and,
+  when something had to be cleaned up, `cleanup=`; `<n>.open-pr-files` the
+  file list the item was given.
+- `agent/runs.tsv`: one row per item and per skipped window.
+- Issue #31: one dated comment per window, a line per item (outcome, time,
+  spend, refused actions) and the totals.
+- The one open issue labelled `agent-run`: one comment per item in trouble
+  (a non-zero exit or timeout, an error result, a refused action, a missing
+  agent type, no OUTCOME line, a cleanup).
+- `journalctl --user -u rust-selftests-agent`: the runner's own lines, each
+  starting with `agent: `.
+
+The newest 30 stamped window directories are kept; `runs.tsv`,
+`issues.json`, `.lock` and directories under `agent/` with any other name
+are never deleted.
+
+To read an item's whole transcript, take its session id from the `result`
+line of the stream, the trouble comment or `runs.tsv` and run
+`claude --resume <session id>` from the repository root.
+
+## By hand, and how to stop it
+
+Start one item by hand, from a clean `main`:
+
+    AGENT_MAX_ITEMS=1 scripts/agent-run.sh
+
+Stop everything: `scripts/agent-install.sh --uninstall` (disables the timer
+and removes both links), or only the timer with
+`systemctl --user disable --now rust-selftests-agent.timer`. A window
+that is running is stopped with
+`systemctl --user stop rust-selftests-agent.service`. A window stopped
+that way is killed without the back-to-main step and without a report;
+afterwards check `git status -sb` in the checkout and `git checkout main`
+if needed. The next window skips until the checkout is a clean `main`.
+
+## Apart from the nightly
+
+The nightly fires at 03:00, outside the windows' hours. Each side skips
+while the other runs: a window skips, and stops before its next item, when
+the nightly service is active or the nightly's locks are held, and
+`scripts/nightly-run.sh` skips while `agent/.lock` is held. Every item
+ends on a clean `main`, which the nightly needs to run.
+
+Limits: a timer fires only while WSL and the user manager are up, and a
+missed window is not caught up (`Persistent=false`).

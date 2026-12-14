@@ -141,6 +141,19 @@ Tags `scripts/btf_test_tags.py` accepts (same spelling as `bpf_misc.h`):
   log), and a guest-side script file beyond ~1.5 KB of command (2048-byte
   kernel command line).
 
+## Unattended agent windows (stage 3)
+
+`rust-selftests-agent.timer` starts `scripts/agent-run.sh` at 05, 09, 13, 17
+and 21 o'clock: one fresh `claude -p` per `auto-ok` item (prompt:
+`docs/agent-run-prompt.md`), up to 230 min and $40 a window, never merging or
+pushing `main` (docs/agent-runs.md). A window skips while this or any other
+Claude session has its cwd in the project (a hand start from inside it
+passes), the nightly or a gate runs, or the checkout is not a clean `main`.
+Files: `agent/<stamp>/<n>.{jsonl,meta,stderr}`, `agent/runs.tsv`; report: one
+comment on #31 per window, trouble on the open `agent-run` issue. Stop it all:
+`scripts/agent-install.sh --uninstall`; a running window:
+`systemctl --user stop rust-selftests-agent.service`.
+
 ## Machine
 
 WSL2, 32 CPUs, 23 GB RAM, ~600 GB free on `/`. `gate.py --workers` caps at 8

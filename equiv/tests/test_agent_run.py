@@ -1,0 +1,559 @@
+"""scripts/agent-run.sh: skips, the window's loop, cleanup, retention, in a
+throwaway checkout with fakes for claude, the queue and the reporter."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+STAMP = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+UUID = "00000000-0000-4000-8000-000000000001"
+DEFAULT_LINE = "cost=1.0000 minutes=1.0 trouble=0 outcome=pr issue=-"
+
+# FAKE_ITEMS: a JSON list, one dict per call: `line` (the stream's first line,
+# which the fake reporter answers --item with), `branch` (create it),
+# `commit` (commit a file there), `back` (check out main again), `dirty`
+# (leave an untracked file), `touch` (files to create under $HOME), `exit`.
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+home = os.environ["HOME"]
+calls = os.path.join(home, "claude-calls")
+n = sum(1 for _ in open(calls)) if os.path.exists(calls) else 0
+with open(calls, "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(),
+                        "api_key": os.environ.get("ANTHROPIC_API_KEY"),
+                        "stdin": sys.stdin.read()}) + "\\n")
+items = json.loads(os.environ.get("FAKE_ITEMS", "[]"))
+item = items[n] if n < len(items) else {}
+def git(*args):
+    subprocess.run(["git", *args], check=True, capture_output=True)
+if item.get("branch"):
+    git("checkout", "-q", "-b", item["branch"])
+    if item.get("commit"):
+        with open(item["branch"].replace("/", "-") + ".txt", "w") as f:
+            f.write("work")
+        git("add", ".")
+        git("commit", "-q", "-m", "work")
+    if item.get("back"):
+        git("checkout", "-q", "main")
+if item.get("dirty"):
+    with open("dirty.txt", "w") as f:
+        f.write("dirty")
+for name in item.get("touch", []):
+    open(os.path.join(home, name), "w").close()
+print(item.get("line", "%s"))
+print("claude noise", file=sys.stderr)
+sys.exit(item.get("exit", 0))
+""" % DEFAULT_LINE
+
+FAKE_QUEUE = """import json, os, sys
+home = os.environ["HOME"]
+calls = os.path.join(home, "calls")
+before = 0
+if os.path.exists(calls):
+    before = sum(1 for line in open(calls) if json.loads(line)[:1] == ["queue"]
+                 and "--open-pr-files" not in json.loads(line))
+with open(calls, "a") as f:
+    f.write(json.dumps(["queue", *sys.argv[1:]]) + "\\n")
+if "--open-pr-files" in sys.argv:
+    print(os.environ.get("FAKE_PR_FILES", "scripts/translint.py\\t#7"))
+    sys.exit(0)
+answers = json.loads(os.environ.get("FAKE_QUEUE", '["12 34"]'))
+answer = answers[before] if before < len(answers) else ""
+if answer is None:
+    sys.exit(1)
+print(answer)
+"""
+
+FAKE_REPORT = """import json, os, sys
+home = os.environ["HOME"]
+with open(os.path.join(home, "calls"), "a") as f:
+    f.write(json.dumps(["report", *sys.argv[1:]]) + "\\n")
+if sys.argv[1] == "--item":
+    stream = sys.argv[2]
+    line = open(stream).readline().strip()
+    meta = open(stream[:-len(".jsonl")] + ".meta").read()
+    # As the real reporter: a cleanup makes the item trouble.
+    if ("\\n" + meta).count("\\ncleanup="):
+        line = line.replace("trouble=0", "trouble=1")
+    print(line)
+    sys.exit(0)
+print("reported")
+sys.exit(int(os.environ.get("FAKE_REPORT_EXIT", "0")))
+"""
+
+FAKES = {
+    "claude": FAKE_CLAUDE,
+    "pgrep": '#!/bin/sh\n[ -e "$HOME/pgrep-hit" ]\n',
+    "systemctl": '#!/bin/sh\n[ "$*" = "--user is-active --quiet rust-selftests-nightly.service" ]'
+                 ' && [ -e "$HOME/nightly-active" ]\n',
+    "uuidgen": f"#!/bin/sh\necho {UUID}\n",
+}
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          text=True).stdout
+
+
+def commit_on_origin(tmp_path, origin, name):
+    """Push a commit to ORIGIN's main from a second clone; return its hash."""
+    clone = tmp_path / f"clone-{name}"
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    (clone / f"{name}.txt").write_text(name)
+    git(clone, "-c", "user.name=o", "-c", "user.email=o@o", "add", ".")
+    git(clone, "-c", "user.name=o", "-c", "user.email=o@o", "commit", "-q", "-m", name)
+    git(clone, "push", "-q", "origin", "main")
+    return git(clone, "rev-parse", "HEAD").strip()
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    for name in ["agent-run.sh", "paths.sh"]:
+        shutil.copy(ROOT / "scripts" / name, repo / "scripts" / name)
+    (repo / "scripts/agent_queue.py").write_text(FAKE_QUEUE)
+    (repo / "scripts/agent_report.py").write_text(FAKE_REPORT)
+    (repo / ".gitignore").write_text("agent/\nnightly/\n")
+    (repo / "README").write_text("readme\n")
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    git(repo.parent, "init", "-q", "-b", "main", str(repo))
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    home = tmp_path / "home"
+    bin_dir = home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name, body in FAKES.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    output = tmp_path / "selftests"
+    output.mkdir()
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"BUILD_DIR", "SELFTESTS_OUTPUT", "ANTHROPIC_API_KEY"}
+           and not k.startswith("AGENT_")}
+    env.update(HOME=str(home), SELFTESTS_OUTPUT=str(output), AGENT_PROC_ROOT=str(proc_root),
+               GIT_CONFIG_NOSYSTEM="1")
+
+    def run(*args, **extra):
+        if "FAKE_ITEMS" in extra:
+            extra["FAKE_ITEMS"] = json.dumps(extra["FAKE_ITEMS"])
+        if "FAKE_QUEUE" in extra:
+            extra["FAKE_QUEUE"] = json.dumps(extra["FAKE_QUEUE"])
+        proc = subprocess.run(["bash", str(repo / "scripts/agent-run.sh"), *args],
+                              env=dict(env, **extra), capture_output=True, text=True)
+        for line in proc.stdout.splitlines():
+            assert line.startswith("agent: "), line
+        calls = home / "calls"
+        calls = [json.loads(c) for c in calls.read_text().splitlines()] if calls.exists() else []
+        claude = home / "claude-calls"
+        claude = [json.loads(c) for c in claude.read_text().splitlines()] \
+            if claude.exists() else []
+        return proc, calls, claude
+    run.repo, run.home, run.output, run.proc, run.origin = repo, home, output, proc_root, origin
+    run.tmp = tmp_path
+    return run
+
+
+def windows(repo):
+    agent = repo / "agent"
+    if not agent.exists():
+        return []
+    return sorted(p.name for p in agent.iterdir() if p.is_dir() and STAMP.match(p.name))
+
+
+def branch_of(repo):
+    return git(repo, "symbolic-ref", "--short", "HEAD").strip()
+
+
+def clean_main(repo):
+    assert branch_of(repo) == "main"
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def fake_process(proc_root, pid, cwd, comm="claude", exe=None):
+    d = proc_root / str(pid)
+    d.mkdir()
+    (d / "comm").write_text(comm + "\n")
+    (d / "cwd").symlink_to(Path(cwd).resolve())
+    if exe:
+        (d / "exe").symlink_to(exe)
+
+
+def skipped(proc, calls, claude, reason):
+    assert proc.returncode == 0, proc.stderr
+    assert f"agent: skipped: {reason}" in proc.stdout.splitlines()
+    assert calls[-1] == ["report", "--skipped", reason]
+    assert [c for c in calls if c[0] == "report"] == [calls[-1]]
+    assert claude == []
+
+
+def test_untracked_files_skip(checkout):
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"]:
+        (checkout.repo / name).write_text("scratch")
+    skipped(*checkout(), "untracked files in the checkout: a.txt b.txt c.txt")
+    proc, calls, claude = checkout("--dry-run")
+    assert "agent: would skip: untracked files in the checkout: a.txt b.txt c.txt" \
+        in proc.stdout.splitlines()
+
+
+# ---------------------------------------------------------------- preflight
+
+def test_not_main_skips(checkout):
+    git(checkout.repo, "checkout", "-q", "-b", "work")
+    skipped(*checkout(), "branch is work, not main")
+
+
+def test_modified_tracked_file_skips(checkout):
+    (checkout.repo / "README").write_text("changed")
+    skipped(*checkout(), "tracked files are modified")
+
+
+@pytest.mark.parametrize("which", ["nightly", "output"])
+def test_held_lock_skips(checkout, which):
+    if which == "nightly":
+        (checkout.repo / "nightly").mkdir()
+        lock = checkout.repo / "nightly/.lock"
+    else:
+        lock = checkout.output / ".ci-nightly.lock"
+    with lock.open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        skipped(*checkout(), f"lock held: {lock}")
+
+
+def test_held_agent_lock_skips(checkout):
+    (checkout.repo / "agent").mkdir()
+    with (checkout.repo / "agent/.lock").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        proc, calls, claude = checkout()
+    skipped(proc, calls, claude, "another agent window is running (agent/.lock held)")
+    assert windows(checkout.repo) == []
+
+
+def test_prover_running_skips(checkout):
+    (checkout.home / "pgrep-hit").touch()
+    skipped(*checkout(), "the prover is running (equiv/guard.py or equiv/check.py)")
+
+
+def test_nightly_service_active_skips(checkout):
+    (checkout.home / "nightly-active").touch()
+    skipped(*checkout(), "the nightly is running (rust-selftests-nightly.service active)")
+
+
+@pytest.mark.parametrize("where, comm, exe", [
+    ("top", "claude", None),
+    ("repo", "claude", None),
+    ("other", "node", "/home/u/.local/share/claude/versions/2.1.346"),
+])
+def test_attended_session_skips(checkout, where, comm, exe):
+    cwd = {"top": checkout.tmp, "repo": checkout.repo, "other": checkout.tmp / "other"}[where]
+    cwd.mkdir(exist_ok=True)
+    fake_process(checkout.proc, 999999999, cwd, comm, exe)
+    skipped(*checkout(), "an attended Claude session is open in the project "
+            f"(pid 999999999, cwd {cwd.resolve()})")
+
+
+def test_attended_session_check_passes_ancestors_and_others(checkout, tmp_path):
+    # The runner's parent is this test process: a start by hand from inside
+    # an attended session. A claude elsewhere and a non-claude here do not count.
+    fake_process(checkout.proc, os.getpid(), checkout.repo)
+    fake_process(checkout.proc, 999999998, "/")
+    fake_process(checkout.proc, 999999997, checkout.repo, comm="bash")
+    skipped(*checkout(FAKE_QUEUE=[""]), "queue empty")
+
+
+def test_dry_run_shows_every_skip_and_writes_nothing(checkout):
+    git(checkout.repo, "checkout", "-q", "-b", "work")
+    (checkout.home / "nightly-active").touch()
+    fake_process(checkout.proc, 999999999, checkout.repo)
+    proc, calls, claude = checkout("--dry-run", FAKE_QUEUE=[""])
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout.splitlines()
+    assert "agent: would skip: branch is work, not main" in out
+    assert "agent: would skip: the nightly is running " \
+        "(rust-selftests-nightly.service active)" in out
+    assert any(line.startswith("agent: would skip: an attended Claude session") for line in out)
+    assert "agent: would skip: queue empty" in out
+    assert "agent: ok: no tracked file modified" in out
+    assert calls == [["queue", "--verbose", "--exclude", ""]] and claude == []
+    assert not (checkout.repo / "agent").exists()
+
+
+# ------------------------------------------------------------- the window
+
+def test_dry_run_prints_the_command_and_fetches_nothing(checkout, tmp_path):
+    before = git(checkout.repo, "rev-parse", "origin/main")
+    commit_on_origin(tmp_path, checkout.origin, "new")
+    proc, calls, claude = checkout("--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout.splitlines()
+    assert "agent: ok: no attended Claude session in the project" in out
+    assert "agent: candidates: 12 34" in out
+    cmd = [line for line in out if line.startswith("agent: would run: ")]
+    assert len(cmd) == 1
+    assert "timeout --signal=INT --kill-after=120 230m claude -p" in cmd[0]
+    assert "--model fable --permission-mode auto --permission-prompts none " \
+        "--max-budget-usd 40.00 --session-id \\<uuidgen\\> " \
+        "--output-format stream-json --verbose < /dev/null > agent/" in cmd[0]
+    assert "Candidate\\ issues:\\ 12\\ 34." in cmd[0]
+    assert not any("would skip" in line for line in out)
+    assert calls == [["queue", "--verbose", "--exclude", ""]] and claude == []
+    assert not (checkout.repo / "agent").exists()
+    assert git(checkout.repo, "rev-parse", "origin/main") == before
+
+
+def test_queue_empty_at_first_item_reports_a_skip_only(checkout):
+    proc, calls, claude = checkout(FAKE_QUEUE=[""])
+    skipped(proc, calls, claude, "queue empty")
+    assert calls[0] == ["queue", "--verbose", "--exclude", ""]
+    assert windows(checkout.repo) == []
+
+
+def test_failed_queue_at_first_item_is_a_skip(checkout):
+    proc, calls, claude = checkout(FAKE_QUEUE=[None])
+    skipped(proc, calls, claude, "queue lookup failed")
+    assert windows(checkout.repo) == []
+
+
+def test_fetch_failure_skips(checkout, tmp_path):
+    git(checkout.repo, "remote", "set-url", "origin", str(tmp_path / "absent.git"))
+    skipped(*checkout(), "git fetch failed")
+
+
+def test_main_is_fast_forwarded(checkout, tmp_path):
+    head = commit_on_origin(tmp_path, checkout.origin, "merged")
+    proc, calls, claude = checkout(FAKE_QUEUE=[""])
+    assert proc.returncode == 0, proc.stderr
+    assert git(checkout.repo, "rev-parse", "main").strip() == head
+
+
+def test_diverged_main_skips(checkout, tmp_path):
+    commit_on_origin(tmp_path, checkout.origin, "theirs")
+    (checkout.repo / "ours.txt").write_text("ours")
+    git(checkout.repo, "add", ".")
+    git(checkout.repo, "commit", "-q", "-m", "ours")
+    skipped(*checkout(), "main cannot be fast-forwarded to origin/main")
+
+
+def test_unpushed_main_skips(checkout):
+    (checkout.repo / "ours.txt").write_text("ours")
+    git(checkout.repo, "add", ".")
+    git(checkout.repo, "commit", "-q", "-m", "ours")
+    reason = "main has commits that are not on origin/main (push first)"
+    skipped(*checkout(), reason)
+    assert windows(checkout.repo) == []
+    proc, calls, claude = checkout("--dry-run")
+    assert f"agent: would skip: {reason}" in proc.stdout.splitlines()
+    git(checkout.repo, "push", "-q", "origin", "main")
+    proc, calls, claude = checkout("--dry-run")
+    assert "agent: ok: main is origin/main" in proc.stdout.splitlines()
+    assert reason not in proc.stdout
+
+
+def test_two_items_until_the_queue_is_empty(checkout):
+    items = [
+        # Item 1 opens a pull request from auto/12-foo and goes back to main.
+        {"line": "cost=5.5000 minutes=30.0 trouble=0 outcome=pr issue=-",
+         "branch": "auto/12-foo", "commit": True, "back": True},
+        {"line": "cost=2.2500 minutes=10.0 trouble=0 outcome=parked issue=34"},
+    ]
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34", ""], FAKE_ITEMS=items,
+                                   ANTHROPIC_API_KEY="sk-should-not-pass",
+                                   FAKE_PR_FILES="scripts/translint.py\t#7")
+    assert proc.returncode == 0, proc.stderr
+    [stamp] = windows(checkout.repo)
+    window = f"agent/{stamp}"
+    assert calls == [
+        ["queue", "--verbose", "--exclude", ""],
+        ["queue", "--open-pr-files"],
+        ["report", "--item", f"{window}/1.jsonl"],
+        ["queue", "--verbose", "--exclude", "12"],
+        ["queue", "--open-pr-files"],
+        ["report", "--item", f"{window}/2.jsonl"],
+        ["queue", "--verbose", "--exclude", "12 34"],
+        ["report", window, "--stop", "queue empty"],
+    ]
+    assert len(claude) == 2
+    for n, (call, candidates, budget) in enumerate(
+            zip(claude, ["12 34", "34"], ["40.00", "34.50"]), start=1):
+        assert call["argv"] == [
+            "-p", "Read docs/agent-run-prompt.md and follow it. Candidate issues: "
+            f"{candidates}. Files changed by open auto pull requests: "
+            f"{window}/{n}.open-pr-files (empty file: none).",
+            "--model", "fable", "--permission-mode", "auto", "--permission-prompts", "none",
+            "--max-budget-usd", budget, "--session-id", UUID,
+            "--output-format", "stream-json", "--verbose"]
+        assert call["cwd"] == str(checkout.repo.resolve())
+        assert call["api_key"] is None and call["stdin"] == ""
+    w = checkout.repo / window
+    assert (w / "1.meta").read_text() == "exit=0\ncandidates=12 34\n"
+    assert (w / "2.meta").read_text() == "exit=0\ncandidates=34\n"
+    assert (w / "1.open-pr-files").read_text() == "scripts/translint.py\t#7\n"
+    assert (w / "1.jsonl").read_text().startswith("cost=5.5000")
+    assert (w / "1.stderr").read_text() == "claude noise\n"
+    assert f"agent: window {window} stopped: queue empty" in proc.stdout.splitlines()
+    assert "agent: reported" in proc.stdout.splitlines()
+    clean_main(checkout.repo)
+
+
+def test_trouble_stops_the_window(checkout):
+    items = [{"line": "cost=1.0000 minutes=1.0 trouble=1 outcome=pr issue=-"}]
+    proc, calls, claude = checkout(FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert calls[-1][-2:] == ["--stop", "trouble in item 1"]
+
+
+@pytest.mark.parametrize("outcome", ["nothing", "none"])
+def test_an_item_that_did_nothing_stops_the_window(checkout, outcome):
+    items = [{"line": f"cost=1.0000 minutes=1.0 trouble=0 outcome={outcome} issue=-"}]
+    proc, calls, claude = checkout(FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert calls[-1][-2:] == ["--stop", "item 1 did nothing"]
+
+
+def test_parked_item_does_not_stop_the_window(checkout):
+    items = [{"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=12"}]
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 2
+    assert calls[-1][-2:] == ["--stop", "queue empty"]
+
+
+def test_item_limit(checkout):
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert [c for c in calls if c[0] == "queue" and "--open-pr-files" not in c] == \
+        [["queue", "--verbose", "--exclude", ""]]
+    assert calls[-1][-2:] == ["--stop", "item limit"]
+
+
+def test_too_little_time_left(checkout):
+    proc, calls, claude = checkout(AGENT_WINDOW_MIN="44")
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert claude[0]["argv"][claude[0]["argv"].index("--max-budget-usd") + 1] == "40.00"
+    assert calls[-1][-2:] == ["--stop", "too little left: 44 min, $39.00"]
+
+
+def test_too_little_money_left(checkout):
+    items = [{"line": "cost=2.5000 minutes=1.0 trouble=0 outcome=pr issue=-"}]
+    proc, calls, claude = checkout(AGENT_BUDGET_USD="10", FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert claude[0]["argv"][claude[0]["argv"].index("--max-budget-usd") + 1] == "10.00"
+    assert calls[-1][-2:] == ["--stop", "too little left: 230 min, $7.50"]
+
+
+def test_nightly_starting_stops_the_window(checkout):
+    items = [{"touch": ["nightly-active"]}]
+    proc, calls, claude = checkout(FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert calls[-1][-2:] == ["--stop", "nightly or gate running"]
+
+
+def test_failed_item_exit_goes_into_the_meta(checkout):
+    items = [{"exit": 3, "line": "cost=1.0000 minutes=1.0 trouble=1 outcome=none issue=-"}]
+    proc, calls, claude = checkout(FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    [stamp] = windows(checkout.repo)
+    assert (checkout.repo / "agent" / stamp / "1.meta").read_text() == \
+        "exit=3\ncandidates=12 34\n"
+    assert "agent: item 1: claude exit 3" in proc.stdout.splitlines()
+
+
+# ----------------------------------------------------------------- cleanup
+
+def meta_of(repo):
+    [stamp] = windows(repo)
+    return stamp, (repo / "agent" / stamp / "1.meta").read_text()
+
+
+def test_dirty_auto_branch_is_committed_as_wip(checkout):
+    items = [{"branch": "auto/12-foo", "dirty": True}]
+    proc, calls, claude = checkout(FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    clean_main(checkout.repo)
+    stamp, meta = meta_of(checkout.repo)
+    assert meta == ("exit=0\ncandidates=12 34\ncleanup=the run ended on auto/12-foo; "
+                    "uncommitted changes committed to auto/12-foo as WIP (not pushed); "
+                    "checked out main\n")
+    assert git(checkout.repo, "log", "-1", "--format=%s", "auto/12-foo").strip() == \
+        f"WIP: interrupted unattended run {stamp}/1"
+    assert "dirty.txt" in git(checkout.repo, "show", "--name-only", "auto/12-foo")
+    assert "auto/12-foo" not in git(checkout.origin, "branch", "--list")
+    assert calls[-1][-2:] == ["--stop", "trouble in item 1"]
+
+
+def test_dirty_main_goes_to_a_wip_branch(checkout):
+    proc, calls, claude = checkout(FAKE_ITEMS=[{"dirty": True}])
+    assert proc.returncode == 0, proc.stderr
+    clean_main(checkout.repo)
+    stamp, meta = meta_of(checkout.repo)
+    wip = f"auto/wip-{stamp}-1"
+    assert meta.endswith(f"cleanup=uncommitted changes committed to {wip} as WIP "
+                         "(not pushed); checked out main\n")
+    assert "dirty.txt" in git(checkout.repo, "show", "--name-only", wip)
+    assert git(checkout.repo, "log", "-1", "--format=%s", "main").strip() == "init"
+
+
+def test_clean_branch_left_checked_out(checkout):
+    items = [{"branch": "auto/12-foo", "commit": True}]
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    clean_main(checkout.repo)
+    _, meta = meta_of(checkout.repo)
+    assert meta.endswith("cleanup=the run ended on auto/12-foo; checked out main\n")
+    assert len(claude) == 1 and calls[-1][-2:] == ["--stop", "trouble in item 1"]
+
+
+def test_running_gate_is_noted_not_killed(checkout):
+    items = [{"touch": ["pgrep-hit"]}]
+    proc, calls, claude = checkout(FAKE_ITEMS=items)
+    assert proc.returncode == 0, proc.stderr
+    _, meta = meta_of(checkout.repo)
+    assert meta.endswith("cleanup=a gate or prover is still running (left alone)\n")
+
+
+# --------------------------------------------------------- report, retention
+
+def test_failing_report_fails_the_unit(checkout):
+    proc, calls, claude = checkout(FAKE_ITEMS=[{}], AGENT_MAX_ITEMS="1", FAKE_REPORT_EXIT="3")
+    assert proc.returncode == 1
+
+
+def test_retention_keeps_the_newest_windows(checkout):
+    agent = checkout.repo / "agent"
+    old = [f"2020{m:02}01T050000Z" for m in range(1, 13)] + \
+        [f"202101{d:02}T050000Z" for d in range(1, 21)]
+    for stamp in old:
+        (agent / stamp).mkdir(parents=True)
+    hand = ["20261214-trial", "20200101T050000Z-old"]
+    for name in hand:
+        (agent / name).mkdir()
+    (agent / "runs.tsv").write_text("rows\n")
+    (agent / "issues.json").write_text("{}\n")
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
+    assert proc.returncode == 0, proc.stderr
+    stamps = windows(checkout.repo)
+    assert len(stamps) == 30
+    # 32 old + the new one: the three oldest went.
+    assert stamps[:-1] == old[3:]
+    assert all((agent / name).is_dir() for name in hand)
+    assert (agent / "runs.tsv").read_text() == "rows\n"
+    assert (agent / "issues.json").exists() and (agent / ".lock").exists()

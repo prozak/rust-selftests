@@ -4,6 +4,7 @@ qemu/gate/logs/
 qemu/phase3/*.log
 kernel-gap-report/
 nightly/
+agent/
 /.build
 /.venv
 qemu/logs/

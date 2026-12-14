@@ -1,0 +1,12 @@
+# One unattended agent window (docs/agent-runs.md); started by
+# rust-selftests-agent.timer, installed by scripts/agent-install.sh.
+# The window ends its last item by 230 minutes; the limit leaves room for the
+# item's two-minute kill grace and the report.
+[Unit]
+Description=rust-selftests unattended agent window (auto-ok queue)
+
+[Service]
+Type=oneshot
+ExecStart=%h/sources/heimdall_experiment/rust-selftests/scripts/agent-run.sh
+Nice=10
+TimeoutStartSec=4h10min

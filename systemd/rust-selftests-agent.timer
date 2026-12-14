@@ -1,0 +1,12 @@
+# Starts rust-selftests-agent.service at 05, 09, 13, 17 and 21 o'clock local
+# time while the user manager runs (none in the 03:00 nightly's slot); a
+# missed window is not caught up (Persistent=false).
+[Unit]
+Description=rust-selftests unattended agent windows at 05, 09, 13, 17 and 21
+
+[Timer]
+OnCalendar=*-*-* 05,09,13,17,21:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

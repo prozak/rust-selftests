@@ -206,6 +206,8 @@ committed state without disturbing other work. It skips the night when:
   or another nightly is using the shared selftests output (the lock path
   comes from `scripts/paths.sh`, as `ci_nightly.py` takes it from
   `equiv/paths.py`);
+- `agent/.lock` is held: an unattended agent window (`scripts/agent-run.sh`,
+  docs/agent-runs.md) is working in the checkout;
 - `equiv/guard.py` or `equiv/check.py` is running: the prover reads the C
   objects from the shared output, which the nightly restores and checks.
 

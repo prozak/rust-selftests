@@ -88,11 +88,12 @@ def test_modified_tracked_file_skips(checkout):
     skipped(*checkout(), "tracked files are modified on main")
 
 
-@pytest.mark.parametrize("which", ["nightly", "output"])
+@pytest.mark.parametrize("which", ["nightly", "agent", "output"])
 def test_held_lock_skips(checkout, which):
-    if which == "nightly":
-        (checkout.repo / "nightly").mkdir()
-        lock = checkout.repo / "nightly/.lock"
+    if which in ("nightly", "agent"):
+        # agent/.lock: an unattended agent window (scripts/agent-run.sh).
+        (checkout.repo / which).mkdir()
+        lock = checkout.repo / which / ".lock"
     else:
         lock = checkout.output / ".ci-nightly.lock"
     with lock.open("a") as f:
@@ -104,6 +105,7 @@ def test_absent_lock_dirs_are_not_created(checkout, tmp_path):
     proc, calls = checkout("--dry-run", SELFTESTS_OUTPUT=str(tmp_path / "absent"))
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "absent").exists() and not (checkout.repo / "nightly").exists()
+    assert not (checkout.repo / "agent").exists()
 
 
 def test_prover_running_skips(checkout):

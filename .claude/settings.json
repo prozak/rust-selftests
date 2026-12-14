@@ -1,4 +1,10 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(git push -u origin auto/*)",
+      "Bash(git push origin auto/*)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {

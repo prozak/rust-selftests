@@ -58,7 +58,8 @@ inline or after an Opus agent failed twice on one item. Rules for the lead:
 to anything in `scripts/protected-files`, refuses edits to hash-relevant files
 and a second gate or prover while one runs, and refuses `pkill -f` and
 `git stash`. Sessions started one directory up load it through
-`../.claude/settings.json`, and the agents through links in `../.claude/agents/`.
+`../.claude/settings.json`, and the agents through copies in `../.claude/agents/` (links were not
+discovered; after editing an agent file here, copy it there).
 
 ## Where things are
 

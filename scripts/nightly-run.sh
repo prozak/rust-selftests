@@ -2,9 +2,12 @@
 # nightly-run.sh: the scheduled nightly's entry point (systemd user unit
 # rust-selftests-nightly.service, docs/ci-nightly.md "Scheduled run").
 # Runs `make ci-nightly` into nightly/<UTC stamp>/ when the checkout is a
-# clean `main` and nothing else holds the gate or runs the prover, then hands
-# the summary to scripts/nightly_report.py, which files or updates the
-# `nightly` issue only when the results differ from the committed baselines.
+# clean `main` and nothing else holds the gate or runs the prover, re-proves
+# alone the objects whose proof verdict moved between two non-proof verdicts
+# (scripts/nightly_recheck.py), then hands the summary to
+# scripts/nightly_report.py, which files or updates the `nightly` issue only
+# when the results differ from the committed baselines, and the
+# `nightly-unstable` issue for those moves.
 # A night that does not run is recorded with nightly_report.py --skipped.
 # Keeps the newest 14 stamped runs; hand-named directories under nightly/
 # are never deleted.
@@ -80,12 +83,16 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 out="nightly/$stamp"
 if [ "$dry_run" = 1 ]; then
   echo "would run: make ci-nightly NIGHTLY_OUT=$out > $out.log 2>&1"
+  echo "would run: .venv/bin/python scripts/nightly_recheck.py $out >> $out.log 2>&1"
   report "$out"
 else
   mkdir -p "$NIGHTLY" || exit 1
   make ci-nightly NIGHTLY_OUT="$out" > "$out.log" 2>&1
   echo "nightly: $out finished, make exit $?"
   if [ -f "$out/summary.json" ]; then
+    # A failed recheck leaves its objects "not rechecked" in the report.
+    "$REPO/.venv/bin/python" scripts/nightly_recheck.py "$out" >> "$out.log" 2>&1 \
+      || echo "nightly: recheck failed, exit $?; see $out.log"
     report "$out" || exit 1
   else
     report --skipped "no summary: see $out.log" || exit 1

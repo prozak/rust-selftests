@@ -19,6 +19,11 @@ for a in "$@"; do case $a in NIGHTLY_OUT=*) out=${a#NIGHTLY_OUT=} ;; esac; done
 mkdir -p "$out" && echo '{"status": "FAIL"}' > "$out/summary.json"
 exit 1
 """
+FAKE_RECHECK = """#!/bin/sh
+echo "recheck $*" >> "$HOME/calls"
+echo "recheck output"
+exit "${FAKE_RECHECK_EXIT:-0}"
+"""
 FAKE_REPORT = """import sys, os
 with open(os.path.join(os.environ["HOME"], "calls"), "a") as f:
     f.write("report " + " ".join(sys.argv[1:]) + "\\n")
@@ -38,7 +43,11 @@ def checkout(tmp_path):
         shutil.copy(ROOT / "scripts" / name, repo / "scripts" / name)
     (repo / "scripts/ci_nightly.py").write_text("")
     (repo / "scripts/nightly_report.py").write_text(FAKE_REPORT)
-    (repo / ".gitignore").write_text("nightly/\n")
+    (repo / ".gitignore").write_text("nightly/\n.venv/\n")
+    venv_python = repo / ".venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text(FAKE_RECHECK)
+    venv_python.chmod(0o755)
     git(repo, "init", "-q", "-b", "main")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "init")
@@ -105,6 +114,7 @@ def test_dry_run_runs_nothing(checkout):
     proc, calls = checkout("--dry-run")
     assert proc.returncode == 0, proc.stderr
     assert "would run: make ci-nightly NIGHTLY_OUT=nightly/" in proc.stdout
+    assert "would run: .venv/bin/python scripts/nightly_recheck.py nightly/" in proc.stdout
     assert calls == [] and not (checkout.repo / "nightly").exists()
 
 
@@ -118,9 +128,12 @@ def test_run_reports_and_prunes(checkout):
         (nightly / name).mkdir()
     proc, calls = checkout()
     assert proc.returncode == 0, proc.stderr
-    make, report = calls
+    make, recheck, report = calls
     out = make.split("NIGHTLY_OUT=")[1]
+    assert recheck == f"recheck scripts/nightly_recheck.py {out}"
     assert report == f"report {out}"
+    assert "recheck output" in (checkout.repo / f"{out}.log").read_text()
+    assert "recheck failed" not in proc.stdout
     assert json.loads((checkout.repo / out / "summary.json").read_text())["status"] == "FAIL"
     assert (checkout.repo / f"{out}.log").exists()
     kept = sorted(p.name for p in nightly.iterdir() if p.is_dir())
@@ -135,7 +148,16 @@ def test_missing_summary_is_reported_as_skip(checkout):
     proc, calls = checkout(FAKE_NO_SUMMARY="1")
     assert proc.returncode == 0, proc.stderr
     out = calls[0].split("NIGHTLY_OUT=")[1]
-    assert calls[1] == f"report --skipped no summary: see {out}.log"
+    assert calls[1:] == [f"report --skipped no summary: see {out}.log"]
+
+
+def test_failing_recheck_does_not_stop_the_report(checkout):
+    proc, calls = checkout(FAKE_RECHECK_EXIT="2")
+    assert proc.returncode == 0, proc.stderr
+    make, recheck, report = calls
+    out = make.split("NIGHTLY_OUT=")[1]
+    assert recheck.startswith("recheck ") and report == f"report {out}"
+    assert f"nightly: recheck failed, exit 2; see {out}.log" in proc.stdout
 
 
 def test_failing_report_fails_the_unit(checkout):

@@ -1,6 +1,7 @@
 """The nightly reporter files one issue only when results leave the baselines."""
 import json
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -14,7 +15,9 @@ STAGES_OK = [dict(name=n, exit=0, seconds=1.0) for n in
 
 
 class Gh:
-    """Stands in for gh: the open issues (REST list shape), every call recorded."""
+    """Stands in for gh: the open issues (REST list shape; an issue's "label"
+    key, default `nightly`, decides which label query lists it), every call
+    recorded."""
 
     def __init__(self, issues=()):
         self.issues = list(issues)
@@ -26,13 +29,18 @@ class Gh:
             body = Path(args[args.index("--body-file") + 1]).read_text()
         self.calls.append((list(args), body))
         if args[0] == "api":
-            return json.dumps(self.issues)
+            label = re.search(r"labels=([^&]+)", args[1]).group(1)
+            return json.dumps([{k: v for k, v in i.items() if k != "label"}
+                               for i in self.issues if i.get("label", nr.LABEL) == label])
         if args[:2] == ["issue", "create"]:
             return "https://github.com/o/r/issues/7\n"
         return ""
 
     def writes(self):
         return [(a, b) for a, b in self.calls if a[0] != "api"]
+
+    def writes_to(self, number):
+        return [(a, b) for a, b in self.writes() if str(number) in a[2:3]]
 
 
 @pytest.fixture
@@ -95,9 +103,13 @@ def test_same_finding_writes_nothing(env, capsys):
 
 
 def test_lookup_uses_rest_list_not_search(env):
+    main = ["api", "repos/{owner}/{repo}/issues?labels=nightly&state=open&per_page=30"]
+    unstable = ["api",
+                "repos/{owner}/{repo}/issues?labels=nightly-unstable&state=open&per_page=30"]
     fake = env([str(summary(env.repo))])
-    [(args, _)] = fake.calls
-    assert args == ["api", "repos/{owner}/{repo}/issues?labels=nightly&state=open&per_page=30"]
+    assert [a for a, _ in fake.calls] == [main, unstable]
+    fake = env([str(summary(env.repo, name="flaky", proof_changes=FLAKY))])
+    assert [a for a, _ in fake.calls if a[0] == "api"] == [main, unstable]
 
 
 def test_pull_request_with_label_is_ignored(env, capsys):
@@ -175,10 +187,12 @@ def test_tables_are_capped():
 FLAKY = [dict(name="slow", before="BAIL", after="TIMEOUT", regression=False)]
 
 
-def test_nonproof_move_alone_is_quiet(env, capsys):
+def test_nonproof_move_alone_leaves_the_main_issue_quiet(env, capsys):
     fake = env([str(summary(env.repo, proof_changes=FLAKY))])
-    assert fake.writes() == []
-    assert "quiet, nothing filed" in capsys.readouterr().out
+    [(args, _)] = fake.writes()
+    assert args[:2] == ["issue", "create"] and nr.LABEL not in args
+    assert "nightly-report: quiet, nothing filed; unstable: created issue #7" in \
+        capsys.readouterr().out
     for before, after in [("TIMEOUT", "BAIL"), ("UNKNOWN", "NOPROGS")]:
         rows = [dict(name="x", before=before, after=after, regression=False)]
         assert nr.finding_of(dict(proof_changes=rows)) == []
@@ -186,13 +200,14 @@ def test_nonproof_move_alone_is_quiet(env, capsys):
 
 def test_nonproof_move_is_counted_outside_the_fingerprint(env):
     fake = env([str(summary(env.repo, proof_changes=FLAKY + CHANGE))])
-    [(args, body)] = fake.writes()
-    assert args[:2] == ["issue", "create"]
+    (args, body), (unstable, _) = fake.writes()
+    assert args[:2] == ["issue", "create"] and nr.LABEL in args
+    assert nr.UNSTABLE_LABEL in unstable and nr.LABEL not in unstable
     assert f"<!-- nightly-fingerprint: {fp_of(proof_changes=CHANGE)} -->" in body
     assert fp_of(proof_changes=FLAKY + CHANGE) == fp_of(proof_changes=CHANGE)
     assert "| a | EQUIV | BAIL | yes |" in body and "| slow |" not in body
     assert ("1 proof row moved between non-proof verdicts (BAIL/TIMEOUT/UNKNOWN/NOPROGS) "
-            "and is not listed; see REPORT.md in the run directory.") in body
+            "and is not listed here; see the open `nightly-unstable` issue.") in body
     fake = env([str(summary(env.repo, name="plain", proof_changes=CHANGE))])
     [(_, body)] = fake.writes()
     assert "non-proof" not in body
@@ -249,3 +264,140 @@ def test_dry_run_writes_nothing(env, capsys):
 def test_missing_summary_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(nr, "gh", Gh())
     assert nr.main([str(tmp_path / "nope"), "--repo-dir", str(tmp_path)]) == 2
+
+
+# The `nightly-unstable` issue: non-proof moves and their solo recheck.
+SOLO = [dict(verdict="BAIL", seconds=171.2), dict(verdict="BAIL", seconds=169.0),
+        dict(verdict="BAIL", seconds=174.4)]
+SLOW_ROW = "| slow | BAIL | TIMEOUT | BAIL 171s, BAIL 169s, BAIL 174s | load-dependent |"
+
+
+def recheck(run_dir, conclusion="load-dependent", runs=SOLO, name="slow"):
+    obj = dict(name=name, before="BAIL", after="TIMEOUT", runs=runs, conclusion=conclusion)
+    (run_dir / "recheck.json").write_text(json.dumps(dict(objects=[obj], not_rechecked=[])))
+    return run_dir
+
+
+def unstable_fp(conclusion="load-dependent"):
+    return nr.fingerprint([["slow", "BAIL", "TIMEOUT", conclusion]])
+
+
+def unstable_issue(fp, number=20, extra="old unstable table"):
+    return dict(number=number, label=nr.UNSTABLE_LABEL,
+                body=f"{extra}\n<!-- nightly-unstable-fingerprint: {fp} -->\n")
+
+
+def test_unstable_set_creates_its_own_issue(env, capsys):
+    fake = env([str(recheck(summary(env.repo, proof_changes=FLAKY)))])
+    [(args, body)] = fake.writes()
+    assert args == ["issue", "create", "--label", "nightly-unstable", "--label", "auto-ok",
+                    "--title", "Nightly: unstable proof verdicts", "--body-file", args[-1]]
+    assert SLOW_ROW in body
+    assert "| object | baseline | nightly | solo runs | conclusion |" in body
+    assert "- commit: `abc123`" in body and "- kernel pin: `pin`" in body
+    assert "- run directory: `nightly/run`" in body
+    for word in ["load-dependent:", "changed:", "unstable-alone:", "other:"]:
+        assert f"- {word}" in body
+    done = body.split("## Done when\n\n", 1)[1]
+    assert done.startswith(nr.DONE_WHEN) and "judge change" in done
+    assert body.rstrip().endswith(f"<!-- nightly-unstable-fingerprint: {unstable_fp()} -->")
+    assert "nightly-fingerprint" not in body
+    assert "quiet, nothing filed; unstable: created issue #7" in capsys.readouterr().out
+
+
+def test_same_unstable_set_writes_nothing(env, capsys):
+    slower = [dict(verdict="BAIL", seconds=179.0)] * 3
+    run_dir = recheck(summary(env.repo, proof_changes=FLAKY), runs=slower)
+    fake = env([str(run_dir)], issues=[unstable_issue(unstable_fp())])
+    assert fake.writes() == []
+    assert "unstable: unchanged (#20)" in capsys.readouterr().out
+
+
+def test_changed_conclusion_edits_and_comments(env, capsys):
+    runs = [dict(verdict="BAIL", seconds=170.0), dict(verdict="TIMEOUT", seconds=180.1)]
+    run_dir = recheck(summary(env.repo, proof_changes=FLAKY), "unstable-alone", runs)
+    fake = env([str(run_dir)], issues=[issue("none"), unstable_issue(unstable_fp())])
+    (edit, body), (comment, note) = fake.writes()
+    assert edit[:3] == ["issue", "edit", "20"] and comment[:3] == ["issue", "comment", "20"]
+    assert f"nightly-unstable-fingerprint: {unstable_fp('unstable-alone')}" in body
+    assert "| slow | BAIL | TIMEOUT | BAIL 170s, TIMEOUT 180s | unstable-alone |" in note
+    assert "fingerprint" not in note
+    assert "unstable: updated #20" in capsys.readouterr().out
+
+
+def test_empty_unstable_set_comments_once_and_resets_marker(env, capsys):
+    fake = env([str(summary(env.repo))], issues=[unstable_issue(unstable_fp())])
+    (comment, note), (edit, body) = fake.writes()
+    assert comment[:3] == ["issue", "comment", "20"] and edit[:3] == ["issue", "edit", "20"]
+    assert "No unstable proof verdicts at abc123 (run nightly/run)" in note
+    assert "<!-- nightly-unstable-fingerprint: none -->" in body and unstable_fp() not in body
+    assert "old unstable table" in body
+    assert "quiet, nothing filed; unstable: none, marked #20" in capsys.readouterr().out
+    fake = env([str(summary(env.repo, name="again"))], issues=[unstable_issue("none")])
+    assert fake.writes() == []
+    assert "unstable: none\n" in capsys.readouterr().out
+
+
+def test_missing_recheck_is_not_rechecked(env):
+    fake = env([str(summary(env.repo, proof_changes=FLAKY))])
+    [(_, body)] = fake.writes()
+    assert "| slow | BAIL | TIMEOUT | - | not rechecked |" in body
+    assert nr.fingerprint([["slow", "BAIL", "TIMEOUT", "not rechecked"]]) in body
+
+
+def test_recheck_of_another_move_is_not_used():
+    rows = nr.unstable_of(dict(proof_changes=FLAKY),
+                          dict(objects=[dict(name="slow", before="TIMEOUT", after="BAIL",
+                                             runs=SOLO, conclusion="changed")]))
+    assert rows == [["slow", "BAIL", "TIMEOUT", "not rechecked", []]]
+
+
+def test_main_and_unstable_issues_are_independent(env, capsys):
+    run_dir = recheck(summary(env.repo, proof_changes=FLAKY + CHANGE))
+    fake = env([str(run_dir)], issues=[issue(fp_of(proof_changes=CHANGE), number=5),
+                                       unstable_issue("0123456789abcdef")])
+    assert fake.writes_to(5) == []
+    assert [a[:3] for a, _ in fake.writes_to(20)] == [["issue", "edit", "20"],
+                                                      ["issue", "comment", "20"]]
+    assert "unchanged (#5); unstable: updated #20" in capsys.readouterr().out
+    fake = env([str(run_dir)], issues=[issue("none", number=5)])
+    (edit, body), (comment, _), (create, other) = fake.writes()
+    assert [edit[:3], comment[:3]] == [["issue", "edit", "5"], ["issue", "comment", "5"]]
+    assert f"nightly-fingerprint: {fp_of(proof_changes=CHANGE)}" in body
+    assert "| slow |" not in body and nr.UNSTABLE_LABEL in create
+    assert SLOW_ROW in other and "| a | EQUIV" not in other
+
+
+def test_summary_mode_reads_recheck_next_to_it_or_named(env, tmp_path):
+    run_dir = recheck(summary(env.repo, proof_changes=FLAKY))
+    fake = env(["--summary", str(run_dir / "summary.json")])
+    assert SLOW_ROW in fake.writes()[0][1]
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    recheck(other, "changed")
+    fake = env(["--summary", str(run_dir / "summary.json"),
+                "--recheck", str(other / "recheck.json")])
+    assert "| changed |" in fake.writes()[0][1]
+    fake = env(["--summary", str(run_dir / "summary.json"),
+                "--recheck", str(tmp_path / "absent.json")])
+    assert "| not rechecked |" in fake.writes()[0][1]
+
+
+def test_unreadable_recheck_counts_as_missing(env, capsys):
+    run_dir = summary(env.repo, proof_changes=FLAKY)
+    (run_dir / "recheck.json").write_text("{not json")
+    fake = env([str(run_dir)])
+    assert "| not rechecked |" in fake.writes()[0][1]
+    assert "cannot read" in capsys.readouterr().err
+
+
+def test_unstable_dry_run_writes_nothing(env, capsys):
+    run_dir = recheck(summary(env.repo, proof_changes=FLAKY))
+    assert env([str(run_dir), "--dry-run"]).writes() == []
+    out = capsys.readouterr().out
+    assert ("would run: gh issue create --label nightly-unstable --label auto-ok "
+            "--title 'Nightly: unstable proof verdicts' --body-file '<body>'") in out
+    assert "    " + SLOW_ROW in out and "unstable: would create an issue" in out
+    assert env([str(summary(env.repo, name="quiet")), "--dry-run"],
+               issues=[unstable_issue(unstable_fp())]).writes() == []
+    assert "unstable: none, would mark #20" in capsys.readouterr().out

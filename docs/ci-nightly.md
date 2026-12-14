@@ -227,10 +227,39 @@ a status of ERROR, INTERRUPTED or RUNNING, or a failed stage other than
 `proof` and `qemu-verifier-runtime`. A proof verdict that moves between
 two non-proof verdicts (BAIL, TIMEOUT, UNKNOWN, NOPROGS) is not a finding:
 neither side is a proof or a disproof, and an object whose proof ends near
-the 180 s limit gets BAIL or TIMEOUT depending on machine load. When there
-is a finding for another reason, the issue body counts such rows in one
-line that is not part of the fingerprint. A quiet night writes nothing to
-GitHub. A finding opens the one open issue labelled `nightly`, or, when
+the 180 s limit can get BAIL or TIMEOUT depending on machine load. When
+there is a finding for another reason, the issue body counts such rows in
+one line that is not part of the fingerprint. A quiet night writes nothing
+to GitHub.
+
+Those moves are not dropped, though. Between `make ci-nightly` and the
+report, `scripts/nightly_recheck.py` proves each of them again alone
+(at most 10 objects, three runs each, one at a time, with the nightly's
+`check.py` command, environment and 180 s limit), logs the runs to
+`recheck/` in the run directory and writes `recheck.json` there. It
+refuses to start while `equiv/guard.py` or `equiv/check.py` runs or
+`nightly/.lock` is held, and its failure only puts a line in the unit's
+journal. Each object gets one of four conclusions:
+
+- `load-dependent`: every solo run gives the baseline verdict, so the
+  nightly verdict came from the load of eight proofs at once;
+- `changed`: every solo run gives the nightly verdict, so the baseline row
+  is stale;
+- `unstable-alone`: the solo runs disagree with each other;
+- `other`: the solo runs agree on a verdict that is neither of the two.
+
+An object the recheck did not reach is listed as "not rechecked". The
+reporter puts these rows, with the solo verdicts and timings, in a second
+issue labelled `nightly-unstable` and `auto-ok`, independent of the
+`nightly` one: its own single open issue, its own fingerprint marker over
+the names, verdicts and conclusions (not the timings), and the same rules
+for an unchanged, a changed or an empty set (an empty set gets one "No
+unstable proof verdicts" comment and the issue stays open). The `auto-ok`
+label covers the investigation only: the issue is done when each object's
+cause is named and a remedy is proposed in a comment. The remedy itself,
+a different timeout, a baseline row or a waiver, is a judge change and
+needs the maintainer's approval. The label `nightly-unstable` must exist
+in the repository; the reporter does not create it. A finding opens the one open issue labelled `nightly`, or, when
 that issue exists, replaces its body and adds the new tables as a comment.
 The lookup uses the REST issue list rather than `gh issue list --label`,
 because the label search lags by seconds and a run that had just created
@@ -242,7 +271,8 @@ consecutive skip (3, 6, 9, ...) is reported through the same issue as "no
 nightly run for N scheduled nights"; a night that runs resets the count.
 `nightly_report.py --dry-run RUN_DIR` prints the `gh` commands it would
 run, and `--summary FILE` reports on any `summary.json` without touching
-the skip count.
+the skip count; both read the `recheck.json` next to the summary, or the
+one named with `--recheck FILE`.
 
 Limits:
 

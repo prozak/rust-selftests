@@ -5,6 +5,8 @@ differs from the committed baselines; a quiet night writes nothing.
     nightly_report.py RUN_DIR          a finished scheduled run (resets nightly/skips)
     nightly_report.py --summary FILE   any summary.json (leaves nightly/skips alone)
     nightly_report.py --skipped REASON a night the run did not start
+    --recheck FILE                     the solo recheck (default: recheck.json
+                                       next to the summary)
 
 The finding is the list of proof verdict changes, runtime verdict changes, an
 unfinished status and the failed stages other than `proof` and
@@ -15,6 +17,11 @@ that end near the per-object time limit get BAIL or TIMEOUT by machine load.
 The issue body counts such rows in one line, outside the fingerprint. The
 fingerprint sits in the issue body as a hidden marker, so the same finding
 night after night writes nothing.
+
+Those rows go to a second, independent issue labelled `nightly-unstable`
+(and `auto-ok`), joined with what scripts/nightly_recheck.py found when it
+proved each of them alone (recheck.json); it has its own fingerprint marker
+over (name, before, after, conclusion) and follows the same rules.
 Every gh call goes through gh(), which the tests replace.
 """
 import argparse
@@ -32,8 +39,10 @@ import tempfile
 REPO = Path(__file__).resolve().parents[1]
 LABEL = "nightly"
 TITLE = "Nightly: results differ from the baselines"
-MARKER = "<!-- nightly-fingerprint: {} -->"
-MARKER_RE = re.compile(r"<!-- nightly-fingerprint: (\S+) -->")
+UNSTABLE_LABEL = "nightly-unstable"
+UNSTABLE_LABELS = [UNSTABLE_LABEL, "auto-ok"]
+UNSTABLE_TITLE = "Nightly: unstable proof verdicts"
+NOT_RECHECKED = "not rechecked"
 QUIET = "none"
 # These two stages exit 1 whenever the run holds a known INEQUIV or a
 # runtime FAIL; their content is in proof_changes / runtime_changes.
@@ -85,6 +94,15 @@ def finding_of(summary):
     return sorted(items, key=lambda item: json.dumps(item))
 
 
+def marker(fp, label=LABEL):
+    """The hidden fingerprint marker of the issue labelled LABEL."""
+    return f"<!-- {label}-fingerprint: {fp} -->"
+
+
+def marker_re(label=LABEL):
+    return re.compile(rf"<!-- {re.escape(label)}-fingerprint: (\S+) -->")
+
+
 def fingerprint(items):
     if not items:
         return QUIET
@@ -116,14 +134,78 @@ def describe(items, summary, run_dir):
     if moves:
         rows, are = ("row", "is") if moves == 1 else ("rows", "are")
         lines += ["", f"{moves} proof {rows} moved between non-proof verdicts "
-                  f"(BAIL/TIMEOUT/UNKNOWN/NOPROGS) and {are} not listed; "
-                  "see REPORT.md in the run directory."]
+                  f"(BAIL/TIMEOUT/UNKNOWN/NOPROGS) and {are} not listed here; "
+                  f"see the open `{UNSTABLE_LABEL}` issue."]
     lines += ["", "### Runtime verdict changes", ""]
     lines += table(["object", "before", "after"], runtime)
     lines += ["", "### Failed stages", ""]
     lines += table(["stage", "exit"], stages)
     if summary.get("error"):
         lines += ["", "### Error", "", "```", str(summary["error"]), "```"]
+    return "\n".join(lines) + "\n"
+
+
+def unstable_of(summary, recheck):
+    """The non-proof moves of SUMMARY as sorted [name, before, after, conclusion,
+    runs], joined by name with RECHECK (recheck.json's content, or None)."""
+    found = {o.get("name"): o for o in (recheck or {}).get("objects") or []}
+    rows = []
+    for row in summary.get("proof_changes") or []:
+        if not nonproof_move(row):
+            continue
+        name, before, after = row.get("name"), row.get("before"), row.get("after")
+        solo = found.get(name)
+        if solo and (solo.get("before"), solo.get("after")) == (before, after):
+            rows.append([name, before, after, solo.get("conclusion") or NOT_RECHECKED,
+                         solo.get("runs") or []])
+        else:
+            rows.append([name, before, after, NOT_RECHECKED, []])
+    return sorted(rows, key=lambda row: json.dumps(row[:4]))
+
+
+def unstable_fingerprint(rows):
+    """Over (name, before, after, conclusion): the solo timings do not count."""
+    return fingerprint([row[:4] for row in rows])
+
+
+def solo_runs(runs):
+    """`BAIL 171s, BAIL 169s`; `-` without runs."""
+    def one(run):
+        seconds = run.get("seconds")
+        took = f" {seconds:.0f}s" if isinstance(seconds, (int, float)) else ""
+        return text(run.get("verdict")) + took
+    return ", ".join(one(r) for r in runs) or "-"
+
+
+DONE_WHEN = ("For each object: the cause of the flip is named (which programs or solver "
+             "queries sit at the limit, with timings from `equiv/check.py <name>`), and a "
+             "remedy is PROPOSED in a comment. Changing a timeout, a baseline row or a "
+             "waiver is a judge change and needs the maintainer's approval; do not make it.")
+
+
+def describe_unstable(rows, summary, run_dir):
+    """The unstable set as Markdown, without the marker (used for the comment too)."""
+    jobs = (summary.get("configuration") or {}).get("jobs")
+    at_once = f" ({jobs} objects proved at once)" if jobs else ""
+    lines = [f"- commit: `{text(summary.get('commit'))}`",
+             f"- kernel pin: `{text(summary.get('kernel_pin'))}`",
+             f"- run directory: `{run_dir}`", "",
+             "Proof verdicts that moved between two non-proof verdicts "
+             f"(BAIL/TIMEOUT/UNKNOWN/NOPROGS) in the nightly sweep{at_once}, and what "
+             "`scripts/nightly_recheck.py` got proving each object alone afterwards with "
+             "the same limits (logs in `recheck/` in the run directory).", ""]
+    lines += table(["object", "baseline", "nightly", "solo runs", "conclusion"],
+                   [[name, before, after, solo_runs(runs), conclusion]
+                    for name, before, after, conclusion, runs in rows])
+    lines += ["", "Conclusions:", "",
+              "- load-dependent: every solo run gives the baseline verdict; the nightly "
+              "verdict came from machine load.",
+              "- changed: every solo run gives the nightly verdict; the baseline row is stale.",
+              "- unstable-alone: the solo runs disagree with each other.",
+              "- other: the solo runs agree on a verdict that is neither of the two.",
+              f"- {NOT_RECHECKED}: no solo run (the recheck failed, did not run, or the "
+              "object was over its --max-objects limit).",
+              "", "## Done when", "", DONE_WHEN]
     return "\n".join(lines) + "\n"
 
 
@@ -135,14 +217,14 @@ def describe_skips(count, reasons):
     return "\n".join(lines) + "\n"
 
 
-def open_issue():
-    """(number, body) of the open `nightly` issue with the lowest number, or None.
+def open_issue(label=LABEL):
+    """(number, body) of the open issue labelled LABEL with the lowest number, or None.
 
     The REST issue list reads the database; `gh issue list --label` goes
     through the search index, which lags by seconds, so a run that has just
     created the issue would not see it. The list also holds pull requests.
     """
-    out = gh(["api", f"repos/{{owner}}/{{repo}}/issues?labels={LABEL}&state=open&per_page=30"])
+    out = gh(["api", f"repos/{{owner}}/{{repo}}/issues?labels={label}&state=open&per_page=30"])
     issues = [i for i in json.loads(out or "[]") if "pull_request" not in i]
     if not issues:
         return None
@@ -150,8 +232,8 @@ def open_issue():
     return issue["number"], issue.get("body") or ""
 
 
-def marker_of(body):
-    match = MARKER_RE.search(body)
+def marker_of(body, label=LABEL):
+    match = marker_re(label).search(body)
     return match.group(1) if match else None
 
 
@@ -170,41 +252,71 @@ def post(args, body, dry_run):
         os.unlink(path)
 
 
-def report_finding(title, fp, details, dry_run):
-    """Create, leave or update the issue for a non-empty finding."""
-    body = f"{details}\n{MARKER.format(fp)}\n"
-    issue = open_issue()
+def report_finding(title, fp, details, dry_run, label=LABEL, labels=None):
+    """Create, leave or update the issue labelled LABEL for a non-empty finding;
+    a created issue gets LABELS (default: just LABEL)."""
+    body = f"{details}\n{marker(fp, label)}\n"
+    issue = open_issue(label)
     if issue is None:
-        out = post(["issue", "create", "--label", LABEL, "--title", title], body, dry_run)
+        flags = [arg for name in labels or [label] for arg in ("--label", name)]
+        out = post(["issue", "create", *flags, "--title", title], body, dry_run)
         if dry_run:
             return "would create an issue"
         return f"created issue #{out.strip().rstrip('/').rsplit('/', 1)[-1]}"
     number, old = issue
-    if marker_of(old) == fp:
+    if marker_of(old, label) == fp:
         return f"unchanged (#{number})"
     post(["issue", "edit", str(number), "--title", title], body, dry_run)
     post(["issue", "comment", str(number)], details, dry_run)
     return f"{'would update' if dry_run else 'updated'} #{number}"
 
 
-def report_quiet(summary, run_dir, dry_run):
-    issue = open_issue()
+def mark_quiet(label, note, dry_run):
+    """Comment NOTE on the open issue labelled LABEL and set its marker to none.
+    Returns None without an open issue, else (number, whether it wrote)."""
+    issue = open_issue(label)
     if issue is None:
-        return "quiet, nothing filed"
+        return None
     number, old = issue
-    if marker_of(old) == QUIET:
-        return f"quiet, nothing filed (#{number} already back to baseline)"
-    note = f"Back to the baselines at {text(summary.get('commit'))} (run {run_dir})"
+    if marker_of(old, label) == QUIET:
+        return number, False
     post(["issue", "comment", str(number)], note + "\n", dry_run)
-    if MARKER_RE.search(old):
-        body = MARKER_RE.sub(MARKER.format(QUIET), old, count=1)
+    pattern = marker_re(label)
+    if pattern.search(old):
+        body = pattern.sub(lambda _: marker(QUIET, label), old, count=1)
     else:
-        body = old.rstrip("\n") + "\n\n" + MARKER.format(QUIET) + "\n"
+        body = old.rstrip("\n") + "\n\n" + marker(QUIET, label) + "\n"
     body = body.rstrip("\n") + f"\n\n{note}.\n"
     post(["issue", "edit", str(number)], body, dry_run)
+    return number, True
+
+
+def report_quiet(summary, run_dir, dry_run):
+    note = f"Back to the baselines at {text(summary.get('commit'))} (run {run_dir})"
+    marked = mark_quiet(LABEL, note, dry_run)
+    if marked is None:
+        return "quiet, nothing filed"
+    number, wrote = marked
+    if not wrote:
+        return f"quiet, nothing filed (#{number} already back to baseline)"
     if dry_run:
         return f"would mark #{number} back to baseline"
     return f"back to baseline (#{number})"
+
+
+def report_unstable(summary, recheck, run_dir, dry_run):
+    """The `nightly-unstable` issue: the non-proof moves and their solo recheck."""
+    rows = unstable_of(summary, recheck)
+    if not rows:
+        note = (f"No unstable proof verdicts at {text(summary.get('commit'))} "
+                f"(run {run_dir})")
+        marked = mark_quiet(UNSTABLE_LABEL, note, dry_run)
+        if marked is None or not marked[1]:
+            return "none"
+        return f"none, {'would mark' if dry_run else 'marked'} #{marked[0]}"
+    return report_finding(UNSTABLE_TITLE, unstable_fingerprint(rows),
+                          describe_unstable(rows, summary, run_dir), dry_run,
+                          label=UNSTABLE_LABEL, labels=UNSTABLE_LABELS)
 
 
 def shown(path, repo_dir):
@@ -215,12 +327,31 @@ def shown(path, repo_dir):
         return str(path)
 
 
-def run_summary(summary, run_dir, dry_run):
+def run_summary(summary, run_dir, dry_run, recheck=None):
     items = finding_of(summary)
     fp = fingerprint(items)
     if fp == QUIET:
-        return report_quiet(summary, run_dir, dry_run)
-    return report_finding(TITLE, fp, describe(items, summary, run_dir), dry_run)
+        done = report_quiet(summary, run_dir, dry_run)
+    else:
+        done = report_finding(TITLE, fp, describe(items, summary, run_dir), dry_run)
+    return f"{done}; unstable: {report_unstable(summary, recheck, run_dir, dry_run)}"
+
+
+def read_recheck(path, explicit):
+    """recheck.json's content; None when it is absent (an explicit --recheck
+    that is absent, and an unreadable file, are reported on stderr)."""
+    try:
+        data = json.loads(Path(path).read_text())
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        return data
+    except FileNotFoundError:
+        if explicit:
+            print(f"nightly-report: no recheck file {path}", file=sys.stderr)
+        return None
+    except (OSError, ValueError) as exc:
+        print(f"nightly-report: cannot read {path}: {exc}", file=sys.stderr)
+        return None
 
 
 def skipped(reason, skips, dry_run):
@@ -249,6 +380,8 @@ def main(argv=None):
     mode.add_argument("run_dir", nargs="?", help="a scheduled run's output directory")
     mode.add_argument("--summary", help="a summary.json (does not touch nightly/skips)")
     mode.add_argument("--skipped", metavar="REASON", help="record a night without a run")
+    ap.add_argument("--recheck", help="the solo recheck's recheck.json "
+                    "(default: the one next to the summary, when it exists)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the gh writes instead of running them; write no state")
     ap.add_argument("--repo-dir", type=Path, default=REPO,
@@ -269,7 +402,8 @@ def main(argv=None):
         # A real run happened: the next skip starts a new count.
         skips.parent.mkdir(parents=True, exist_ok=True)
         skips.write_text("")
-    result = run_summary(summary, shown(path.parent, args.repo_dir), args.dry_run)
+    recheck = read_recheck(args.recheck or path.parent / "recheck.json", bool(args.recheck))
+    result = run_summary(summary, shown(path.parent, args.repo_dir), args.dry_run, recheck)
     print(prefix + result)
     return 0
 

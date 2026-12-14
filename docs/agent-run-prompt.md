@@ -50,6 +50,8 @@ the work" and "Standing constraints".
   or anything that installs a swap; never edit a protected file; never retry
   an action that was refused: park the item instead.
 - A full gate or a full prover sweep only when `accept.sh` itself demands it.
+- Just before your last message, send ONE push notification with the
+  PushNotification tool, if it is offered: the OUTCOME line and the item's name.
 - Your LAST message must begin with exactly one of these lines, then at most
   ten lines on what was done and what it cost in attempts:
   `OUTCOME: pr <url>` / `OUTCOME: parked #N` / `OUTCOME: commented #N` /

@@ -37,7 +37,7 @@ extern "C" fn trigger(_ctx: *const u64) -> i32 {
     0
 }
 
-#[inline(never)]
+#[inline(always)]
 fn check_cookie(ctx: *mut c_void, val: u64, result: *mut u64) -> i32 {
     if bpf_get_current_pid_tgid() >> 32 != unsafe { pid } as u64 {
         return 1;

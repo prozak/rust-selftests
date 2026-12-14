@@ -14,14 +14,51 @@ the part that was being re-derived at the start of every session.
    `~/sources/heimdall_experiment/next-session-prompt-*.md`; `git status -sb`,
    push first if "ahead".
 2. Before any other tool call print the task in simple words (what, why, what
-   done looks like; no paths, no jargon), then `EnterPlanMode`. The plan file
-   opens with an "## In simple words" section; implement only after approval.
-3. Commit locally as work lands; ONE `git push` of all commits at session end
-   (the permission prompt is the approval). Then update memory
+   done looks like; no paths, no jargon). Then, by the kind of work:
+   - **`auto-ok` issue** (the queue: `gh issue list --label auto-ok`, oldest
+     dated roadmap order on #31 decides ties): post the plan as a comment on
+     the issue, opening with "In simple words", and start. No approval. Work
+     on a branch `auto/<issue>-<slug>`; when `scripts/accept.sh <names>` exits
+     0, open ONE pull request whose body is the accept report plus what was
+     tried and parked. Never merge it, never push to `main`.
+   - **`needs-user` issue, any change to a judge** (anything in
+     `scripts/protected-files`, a waiver, a known-bad entry, a baseline
+     reseed), **a pin bump, or anything sent upstream**: `EnterPlanMode`; the
+     plan file opens with an "## In simple words" section; implement only
+     after approval.
+3. Attended sessions: commit locally as work lands; ONE `git push` of all
+   commits at session end (the permission prompt is the approval). Then update
+   memory
    (`~/.claude/projects/-home-prozak-sources-heimdall-experiment/memory/`),
    write the next resume prompt and delete the previous one.
 4. Report progress every ~5 minutes during long runs. Add follow-up tasks to
    the GitHub issues yourself; never say interactive work cost "$0".
+
+## Who does the work (user's rule, 2026-12-13)
+
+The main session runs on Fable and plans, briefs and judges; it does not write
+translations or scripts. Hands-on work goes to the agents in `.claude/agents/`:
+`translator` (one object: write/repair, build, translint), `toolsmith`
+(scripts, lints, Makefile from a written plan), `investigator` (read-only
+diagnosis), all on Opus; `planner` (Fable) only for a design too large to plan
+inline or after an Opus agent failed twice on one item. Rules for the lead:
+
+- Only the lead runs the gate, the prover and `scripts/accept.sh`, one heavy
+  run at a time. An agent's report is a claim; the accept exit status is the
+  result.
+- Two failed attempts on one item: re-plan (`planner`) or park it with a note
+  on the issue. The lead does not take over the editing.
+- Agents share this checkout (a git worktree has no `.build/`, `bld/` or
+  `config.mk`): one object per agent, never two agents on one file.
+- A brief says: the goal in one sentence; the object or files; the C source
+  path; the done criterion; which TRANSLATING.md sections apply; the files not
+  to touch; what was already tried, with the error text; what to report.
+
+`.claude/hooks/guard.py` (PreToolUse, also inside agents) asks before an edit
+to anything in `scripts/protected-files`, refuses edits to hash-relevant files
+and a second gate or prover while one runs, and refuses `pkill -f` and
+`git stash`. Sessions started one directory up load it through
+`../.claude/settings.json`, and the agents through links in `../.claude/agents/`.
 
 ## Where things are
 
@@ -46,6 +83,7 @@ python3 scripts/translint.py <name>                 # mechanical lints; test-tag
 .venv/bin/python scripts/gate.py --workers 8 <names>   # QEMU gate, per name, ~12 s a batch; writes baseline rows
 .venv/bin/python equiv/guard.py --jobs 8 <names>     # prover (positives only; negatives never load)
 .venv/bin/python equiv/check.py <name>               # one object's bail reason / proof detail
+scripts/accept.sh [--base REF] <names>               # THE acceptance check: protected files, baseline discipline, ci-fast, translint, gate, prover, freshness, verdicts; exit 0 = may open a PR
 make ci-fast                                         # hermetic: pytest equiv/tests, compileall, SEMANTICS.md freshness
 ```
 

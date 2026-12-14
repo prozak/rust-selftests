@@ -1,0 +1,43 @@
+# Paths an unattended change may not touch: scripts/accept.py rejects any
+# path matching one of these globs whose content differs between the base
+# (the merge base with --base) and the working tree. `*` and `?` stay inside
+# one path component, `**` crosses them. One glob per line; `#` comments.
+# The list is read from the base, so editing it here protects nothing until
+# it is merged.
+
+# The judges' exemptions and their own rules
+equiv/waivers.tsv
+scripts/known-bad-tests
+scripts/non-targets.tsv
+scripts/extra-consumers
+scripts/protected-files
+scripts/accept.py
+scripts/accept.sh
+
+# The gate's environment (qemu_gate.ENV_FILES, env_hash) and its drivers
+scripts/swap-and-test.sh
+scripts/affected_tests.py
+scripts/qemu-test-progs
+scripts/gate-overlay.sh
+scripts/gate-record-filter
+scripts/gate-guest-loop
+scripts/gate-serial
+scripts/bench-consumers
+scripts/gate-bench-run
+scripts/paths.sh
+scripts/gate.py
+scripts/qemu_gate.py
+scripts/ci_nightly.py
+
+# The pins
+kernel-commit
+rustbpf-commit
+pahole-commit
+rust-toolchain.toml
+
+# The prover (guard.TOOL_FILES and everything check.py imports)
+equiv/*.py
+
+patches/**
+.claude/**
+.github/**

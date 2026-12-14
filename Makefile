@@ -382,6 +382,13 @@ clean:
            $(BLDDIR)/%-opt.bc $(BLDDIR)/%-ksyms.bc $(BLDDIR)/%.keep \
            $(SELFTESTS_OUTPUT)/%.bpf.o.corig
 
+# A recipe that fails removes its half-made target. The object rule runs its
+# BTF post-passes in place: a failed pass left the object without it, and the
+# next make took it as up to date (issue #37). The .bc intermediates in
+# .PRECIOUS above stay; a .keep (a static pattern rule, so not covered by the
+# pattern in .PRECIOUS) is removed and made again.
+.DELETE_ON_ERROR:
+
 .PHONY: all rustbpf-deps verify status check-kernel-commit clean
 
 # --- equivalence regression guard + translation linter ---

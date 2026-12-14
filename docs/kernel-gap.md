@@ -30,6 +30,8 @@ as `already_applied`. Missing inputs are errors, not successful checks.
   defined through `__test_tag` in either version of `bpf_misc.h`.
 - Diffs for changed translations, all selftest headers, `test_loader`,
   and C test consumers. JSON also retains every changed object's diff.
+- Translations whose C source includes, directly or transitively, a
+  selftests header that changed (`header_drift`).
 - Ordered x86 patch results and SHA-256 hashes of the checked patches.
 
 Tag counts are textual review hints, not a substitute for preprocessing,
@@ -39,6 +41,17 @@ annotations defined outside `bpf_misc.h` require reviewing the full diff.
 Renames appear as removals and additions; no similarity threshold hides
 the old translation name. Coverage includes explicitly listed non-targets
 in the raw upstream denominator, consistently with the bump analysis.
+
+The header list names every translated object whose `progs/<name>.c`
+reaches a changed, added or removed header. Quoted includes are followed
+textually through the selftests tree in both snapshots, resolved against
+the including file's directory, then `progs/`, then the selftests root.
+A conditional include therefore counts, and headers outside the tree
+(vmlinux.h, libbpf) never do. At a bump this list, not only the
+modified-objects list, is what gets reviewed: its `unchanged` rows are
+translations whose own .c did not change, which used to be missed (the
+`strobemeta.h` twins of issue #91). The JSON key is `header_drift`; it is
+additive, so the schema version stays 1.
 
 Exit status: **0** for a complete report with applicable/already-applied
 patches, **1** for patch conflicts (the report is still written), **2**

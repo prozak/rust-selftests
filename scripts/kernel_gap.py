@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -88,6 +89,34 @@ def delta(path, before, after, tags):
     }
 
 
+INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+
+
+def includes(tree, path, memo=None):
+    """Tree paths reachable from path through quoted includes, followed
+    textually (conditional ones count). Each name resolves, first hit wins,
+    against the including file's directory, progs/ and the selftests root;
+    a name found nowhere in the tree (vmlinux.h, libbpf) is dropped."""
+    memo = {} if memo is None else memo
+    seen, todo = set(), [path]
+    while todo:
+        current = todo.pop()
+        if current not in memo:
+            found = []
+            for name in INCLUDE.findall(tree[current].decode(errors="replace")):
+                for directory in (posixpath.dirname(current), BPF + "/progs", BPF):
+                    candidate = posixpath.normpath(posixpath.join(directory, name))
+                    if candidate in tree:
+                        found.append(candidate)
+                        break
+            memo[current] = found
+        for header in memo[current]:
+            if header not in seen:
+                seen.add(header)
+                todo.append(header)
+    return seen
+
+
 def compare(before, after, translations, exclusions):
     tags = tag_pattern(before, after)
     prefix = BPF + "/progs/"
@@ -114,6 +143,22 @@ def compare(before, after, translations, exclusions):
             loaders.append(row)
         if path.startswith(BPF + "/prog_tests/") and path.endswith(".c"):
             consumers.append(row)
+    # A translation whose own .c is unchanged still drifts when a header it
+    # reaches changed (issue #91: the strobemeta.h twins).
+    changed_headers = {p for p in before.keys() | after.keys()
+                       if p.endswith(".h") and before.get(p) != after.get(p)}
+    drift, memo_before, memo_after = [], {}, {}
+    for name in sorted((old | new) & translations):
+        source = prefix + name + ".c"
+        reached = set()
+        if source in before:
+            reached |= includes(before, source, memo_before)
+        if source in after:
+            reached |= includes(after, source, memo_after)
+        if reached & changed_headers:
+            drift.append({"name": name,
+                          "source_changed": before.get(source) != after.get(source),
+                          "headers": sorted(reached & changed_headers)})
     return {
         "coverage": {
             "base_objects": len(old), "candidate_objects": len(new),
@@ -124,7 +169,7 @@ def compare(before, after, translations, exclusions):
             "candidate_non_targets": {n: exclusions[n] for n in sorted(new & exclusions.keys())},
         },
         "objects": changes, "headers": headers, "test_loader": loaders,
-        "consumers": consumers,
+        "consumers": consumers, "header_drift": drift,
     }
 
 
@@ -182,6 +227,16 @@ def markdown(report):
             ", ".join(coverage["translations_absent_at_candidate"]) or "None.", "",
             "## Candidate non-targets", ""]
     out += [f"- {name}: {reason}" for name, reason in coverage["candidate_non_targets"].items()] or ["None."]
+    drift = report["header_drift"]
+    out += ["", f"## Translations including a changed header ({len(drift)})", "",
+            "Rows whose own .c is unchanged are twins the changed-object lists above do not show.", ""]
+    if drift:
+        out += ["| Translation | Own .c | Changed headers |", "|---|---|---|"]
+        for row in drift:
+            shown = ", ".join(f"`{posixpath.relpath(h, BPF)}`" for h in row["headers"])
+            out.append(f"| {row['name']} | {'changed' if row['source_changed'] else 'unchanged'} | {shown} |")
+    else:
+        out.append("None.")
     out += ["", "## x86 patch stack", ""]
     for row in report["patches"]:
         out += [f"- `{row['name']}`: **{row['status']}**", "", "```text", row["detail"], "```", ""]

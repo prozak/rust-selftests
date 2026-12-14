@@ -165,3 +165,81 @@ def test_failing_report_fails_the_unit(checkout):
     git(checkout.repo, "commit", "-qam", "failing reporter")
     proc, _ = checkout()
     assert proc.returncode != 0
+
+
+def branches(repo):
+    out = subprocess.run(["git", "-C", str(repo), "for-each-ref", "--format=%(refname:short)",
+                          "refs/heads", "refs/remotes"], check=True, capture_output=True, text=True)
+    return set(out.stdout.split())
+
+
+@pytest.fixture
+def merged(checkout, tmp_path):
+    """A local bare origin; auto/x and work merged into origin/main, auto/y
+    not. auto/x was pushed with an upstream that origin has since deleted, as
+    GitHub does on merge."""
+    repo, origin = checkout.repo, tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    git(repo, "remote", "add", "origin", str(origin))
+    for name in ["auto/x", "work", "auto/y"]:
+        git(repo, "checkout", "-q", "-b", name, "main")
+        (repo / f"{name.replace('/', '-')}.txt").write_text(name)
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", name)
+    git(repo, "push", "-q", "-u", "origin", "auto/x")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "auto/x", "work")
+    git(repo, "push", "-q", "origin", "main")
+    git(origin, "branch", "-q", "-D", "auto/x")
+    return checkout
+
+
+def test_merged_auto_branch_is_deleted(merged):
+    proc, calls = merged()
+    assert proc.returncode == 0, proc.stderr
+    assert "nightly: deleted merged branch auto/x" in proc.stdout
+    assert "auto/y" not in proc.stdout and "work" not in proc.stdout
+    left = branches(merged.repo)
+    assert "auto/x" not in left and "origin/auto/x" not in left
+    assert {"main", "auto/y", "work", "origin/main"} <= left
+    assert [c.split()[0] for c in calls] == ["make", "recheck", "report"]
+
+
+def test_dry_run_deletes_no_branch(merged):
+    before = branches(merged.repo)
+    proc, calls = merged("--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    assert "would delete merged branch auto/x" in proc.stdout.splitlines()
+    assert "auto/y" not in proc.stdout and "work" not in proc.stdout
+    assert "deleted merged branch" not in proc.stdout
+    # No fetch either: the pruned origin/auto/x is still there.
+    assert branches(merged.repo) == before and "origin/auto/x" in before
+    assert calls == []
+
+
+def test_failing_fetch_does_not_change_the_run(merged, tmp_path):
+    git(merged.repo, "remote", "set-url", "origin", str(tmp_path / "absent.git"))
+    proc, calls = merged()
+    assert proc.returncode == 0, proc.stderr
+    assert "nightly: branch cleanup skipped: fetch failed" in proc.stdout
+    assert "auto/x" in branches(merged.repo)
+    make, recheck, report = calls
+    assert report == f"report {make.split('NIGHTLY_OUT=')[1]}"
+
+
+def test_refused_delete_does_not_change_the_run(merged):
+    # Local main is behind origin/main: auto/z is an ancestor of origin/main
+    # but not of main, so `git branch -d` refuses it.
+    repo = merged.repo
+    git(repo, "checkout", "-q", "-b", "auto/z", "main")
+    (repo / "z.txt").write_text("z")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "z")
+    git(repo, "push", "-q", "origin", "auto/z:main")
+    git(repo, "checkout", "-q", "main")
+    proc, calls = merged()
+    assert proc.returncode == 0, proc.stderr
+    assert "nightly: deleted merged branch auto/x" in proc.stdout
+    assert "deleted merged branch auto/z" not in proc.stdout
+    assert "auto/z" in proc.stderr and "auto/z" in branches(repo)
+    assert [c.split()[0] for c in calls] == ["make", "recheck", "report"]

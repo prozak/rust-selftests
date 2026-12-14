@@ -214,6 +214,23 @@ A skip prints `nightly: skipped: <reason>` and is appended to
 and prints what it would run, without running, reporting or deleting
 anything.
 
+On a night that runs, before `make ci-nightly`, the script runs
+`git fetch --quiet --prune origin` and deletes with `git branch -d` each
+local branch named `auto/*` that is an ancestor of `origin/main`, printing
+`nightly: deleted merged branch <name>`. Unmerged `auto/*` branches, any
+other branch, the current branch and every remote branch are left alone;
+a branch whose pull request was squash- or rebase-merged is not an
+ancestor and stays too. `git branch -d` checks the branch against its
+upstream or, when that is gone, the local `main`, so a branch merged on
+GitHub but not yet in a pulled `main` is refused with git's message and
+tried again the next night. The remote branch is deleted by GitHub itself
+(the repository setting "Automatically delete head branches"). A failed
+fetch prints `nightly: branch cleanup skipped: fetch failed` and the night
+goes on; a refused deletion does not change the run either.
+`--dry-run` fetches nothing, deletes nothing and prints
+`would delete merged branch <name>` for each branch that qualifies
+against the local `origin/main`.
+
 A run writes `nightly/<UTC stamp>/` and its make output to
 `nightly/<UTC stamp>.log`; the unit's own lines are in
 `journalctl --user -u rust-selftests-nightly`. The newest 14 stamped runs
@@ -284,5 +301,6 @@ Limits:
   no journal entry.
 - A missed night is not caught up (`Persistent=false`); the next run is
   the following 03:00.
-- The run judges the local `main` as checked out. It does not fetch, so
-  commits pushed from elsewhere are judged only after a local pull.
+- The run judges the local `main` as checked out. It fetches only for the
+  branch cleanup and never pulls, so commits pushed from elsewhere are
+  judged only after a local pull.

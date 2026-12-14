@@ -9,10 +9,13 @@
 # when the results differ from the committed baselines, and the
 # `nightly-unstable` issue for those moves.
 # A night that does not run is recorded with nightly_report.py --skipped.
+# Before the run, deletes the local auto/* branches already merged into
+# origin/main (after a `git fetch --prune origin`; never fails the night).
 # Keeps the newest 14 stamped runs; hand-named directories under nightly/
 # are never deleted.
 # Usage: scripts/nightly-run.sh [--dry-run]   (--dry-run: the checks only;
-#        prints what would run, runs no make, reports nothing, deletes nothing)
+#        prints what would run, runs no make, reports nothing, fetches and
+#        deletes nothing)
 set -u
 export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
 
@@ -67,6 +70,33 @@ lock_free() {
   exit 1
 }
 
+# Delete the local auto/* branches that are ancestors of origin/main: their
+# pull request was merged and GitHub already deleted the remote branch. Only
+# `git branch -d`, only auto/*; nothing here fails or skips the night.
+# --dry-run: no fetch, judged against origin/main as it is locally.
+prune_merged_branches() {
+  local b
+  if [ "$dry_run" = 0 ] \
+     && ! GIT_TERMINAL_PROMPT=0 timeout 300 git fetch --quiet --prune origin < /dev/null; then
+    echo "nightly: branch cleanup skipped: fetch failed"
+    return 0
+  fi
+  if ! git rev-parse --verify -q refs/remotes/origin/main > /dev/null; then
+    echo "nightly: branch cleanup skipped: no origin/main"
+    return 0
+  fi
+  while IFS= read -r b; do
+    [ -n "$b" ] && [ "$b" != "$branch" ] || continue
+    git merge-base --is-ancestor "refs/heads/$b" refs/remotes/origin/main 2> /dev/null || continue
+    if [ "$dry_run" = 1 ]; then
+      echo "would delete merged branch $b"
+    elif git branch -d "$b" > /dev/null; then
+      echo "nightly: deleted merged branch $b"
+    fi
+  done < <(git for-each-ref --format='%(refname:short)' 'refs/heads/auto/*')
+  return 0
+}
+
 branch=$(git symbolic-ref --short -q HEAD) || branch="(detached HEAD)"
 [ "$branch" = main ] || skip "branch is $branch, not main"
 dirty=$(git status --porcelain --untracked-files=no) || { echo "nightly: git status failed" >&2; exit 1; }
@@ -78,6 +108,7 @@ done
 if pgrep -f 'equiv/[g]uard\.py|equiv/[c]heck\.py' > /dev/null; then
   skip "the prover is running (equiv/guard.py or equiv/check.py)"
 fi
+prune_merged_branches
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 out="nightly/$stamp"

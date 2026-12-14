@@ -782,7 +782,11 @@ non-GPL. A C global the Rust object lacks is reported as a warning today
 and is to become an error once the corpus hits listed on issue #70 are
 fixed (`GLOBAL_SET_MISSING_LEVEL` in translint.py); the message says when
 it is the license. An extra Rust global is a warning (the skeleton gets a
-member the C object has not). Where a shared name sits is left to
+member the C object has not). A shared name is compared for section only
+when the C has it in `license`: a `LICENSE` that lost its
+`#[link_section = "license"]` keeps its name but lands in `.data` or
+`.rodata`, and the object loads as non-GPL; that is reported at the level
+of a missing global. Where any other shared name sits is left to
 `private-layout` and `maps-sections`.
 
 When the C consumer requires a plain `char` array (for example a string

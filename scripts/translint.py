@@ -23,9 +23,11 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  the C object's global names, so a license spelled
                  `_license` where the C says `LICENSE` is dropped and the
                  object loads as non-GPL. An extra Rust global is a WARN
-                 (the skeleton gets a member the C object has not). Where
-                 a shared name sits is not compared (private-layout,
-                 maps-sections).
+                 (the skeleton gets a member the C object has not). A
+                 shared name is compared for section only when the C has
+                 it in `license` (same level as a missing one: a license
+                 in .data loads as non-GPL); where any other shared name
+                 sits is left to private-layout and maps-sections.
   test-tags      [ERROR] the C object's test_loader decl tags (__failure /
                  __msg / ...) must be mirrored by a test_tags! declaration,
                  which scripts/btf_test_tags.py appends to the built object.
@@ -368,15 +370,18 @@ def global_set(obj_path):
 def compare_global_sets(want, got, got_sections):
     """[(level, text)] for the C object's global data symbols `want` against
     the Rust object's `got` (both name -> section), `got_sections` being the
-    Rust object's section names. A name in both is not compared further:
-    where it sits is the layout classes' business."""
+    Rust object's section names. A name in both is compared for section
+    only when the C has it in `license` (a license moved to .data or
+    .rodata loads as non-GPL); where any other shared name sits is the
+    layout classes' business. Missing and misplaced C globals come first,
+    sorted by name, then the extra Rust globals."""
     level = GLOBAL_SET_MISSING_LEVEL
-    out = []
-    for n in sorted(set(want) - set(got)):
+    first = []
+    for n in set(want) - set(got):
         sec = want[n]
         if sec != "license":
-            out.append((level, f"C global '{n}' ({sec}) is missing from the "
-                               f"Rust object"))
+            first.append((n, f"C global '{n}' ({sec}) is missing from the "
+                             f"Rust object"))
             continue
         instead = sorted(m for m, s in got.items() if s == "license")
         if instead:
@@ -386,8 +391,18 @@ def compare_global_sets(want, got, got_sections):
             why = "the Rust object's license section has no global symbol"
         else:
             why = "the Rust object has no license and loads as non-GPL"
-        out.append((level, f"C global '{n}' (license section) is missing: "
-                           f"{why}"))
+        first.append((n, f"C global '{n}' (license section) is missing: "
+                         f"{why}"))
+    for n in set(want) & set(got):
+        if want[n] != "license" or got[n] == "license":
+            continue
+        if "license" in got_sections:
+            why = "outside the Rust object's license section"
+        else:
+            why = "the Rust object has no license and loads as non-GPL"
+        first.append((n, f"C global '{n}' (license section) is in {got[n]}: "
+                         f"{why}"))
+    out = [(level, text) for _n, text in sorted(first)]
     for n in sorted(set(got) - set(want)):
         out.append(("WARN", f"extra global '{n}' ({got[n]}): the skeleton "
                             f"gets a member the C object has not"))

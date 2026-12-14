@@ -1,7 +1,8 @@
 """Hermetic tests for translint's global-set class: the Rust object must
 define the C object's global data symbols. The internalize pass keeps only
 the C object's global names, so a license spelled `_license` where the C
-says `LICENSE` vanishes and the object loads as non-GPL (issue #70).
+says `LICENSE` vanishes and the object loads as non-GPL (issue #70); a
+`LICENSE` that keeps its name but leaves the license section does too.
 
 No build tree: the comparison is a pure function over name -> section
 dicts, the symbol filter runs on a stand-in for a parsed object, and the
@@ -84,14 +85,49 @@ def test_an_extra_rust_global_is_only_a_warning():
                  "the C object has not")]
 
 
-def test_a_shared_name_in_another_section_is_not_reported():
-    assert compare({"cfg": ".rodata"}, {"cfg": ".data"}) == []
+def test_a_shared_non_license_name_in_another_section_is_not_reported():
+    # private-layout and maps-sections own where these sit
+    assert compare({"cfg": ".rodata", "m": ".maps"},
+                   {"cfg": ".data", "m": ".bss"}) == []
+
+
+@pytest.mark.parametrize("sec", [".data", ".rodata"])
+def test_a_license_with_the_c_name_outside_license_loads_as_non_gpl(sec):
+    # a LICENSE that lost #[link_section = "license"] keeps its name (the
+    # internalize pass keeps it) but the object has no license section
+    (level, text), = compare({"LICENSE": "license", "x": ".bss"},
+                             {"LICENSE": sec, "x": ".bss"},
+                             {sec, ".bss", ".text"})
+    assert level == MISSING
+    assert text == (f"C global 'LICENSE' (license section) is in {sec}: the "
+                    f"Rust object has no license and loads as non-GPL")
+
+
+def test_a_misplaced_license_beside_a_license_section_is_not_non_gpl():
+    (level, text), = compare({"LICENSE": "license"}, {"LICENSE": ".data"},
+                             {".data", "license"})
+    assert level == MISSING
+    assert text == ("C global 'LICENSE' (license section) is in .data: "
+                    "outside the Rust object's license section")
+    assert "non-GPL" not in text
+
+
+def test_a_license_in_license_on_both_sides_is_clean():
+    assert compare({"LICENSE": "license"}, {"LICENSE": "license"},
+                   {"license", ".text"}) == []
 
 
 def test_findings_are_missing_first_then_extra_each_sorted_by_name():
     got = compare({"b": ".bss", "a": ".bss"}, {"z": ".bss", "y": ".data"})
     assert [(lvl, t.split("'")[1]) for lvl, t in got] == [
         (MISSING, "a"), (MISSING, "b"), ("WARN", "y"), ("WARN", "z")]
+
+
+def test_a_misplaced_license_sorts_with_the_missing_globals():
+    got = compare({"c": ".bss", "LICENSE": "license", "a": ".bss"},
+                  {"LICENSE": ".rodata", "z": ".bss"})
+    assert [(lvl, t.split("'")[1]) for lvl, t in got] == [
+        (MISSING, "LICENSE"), (MISSING, "a"), (MISSING, "c"), ("WARN", "z")]
 
 
 def fake_elf(symbols):

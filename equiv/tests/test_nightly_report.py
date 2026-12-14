@@ -14,14 +14,21 @@ STAGES_OK = [dict(name=n, exit=0, seconds=1.0) for n in
              ["restore-before", "ci-fast", "rebuild", "translint", "codegen"]]
 
 
+HIDDEN = {"label", "state", "listed"}
+
+
 class Gh:
-    """Stands in for gh: the open issues (REST list shape; an issue's "label"
-    key, default `nightly`, decides which label query lists it), every call
-    recorded."""
+    """Stands in for gh: the issues (REST shape; an issue's "label" key,
+    default `nightly`, decides which label query lists it and the labels a
+    fetch by number shows, "state" defaults to open, and "listed": False
+    keeps it out of the label-filtered list as the lagging list does). A
+    created issue gets the next number from 7 and stays unlisted. Every call
+    is recorded; a fetch of an unknown number fails like gh on a 404."""
 
     def __init__(self, issues=()):
         self.issues = list(issues)
         self.calls = []
+        self.next_number = 7
 
     def __call__(self, args, input=None):
         body = None
@@ -29,11 +36,25 @@ class Gh:
             body = Path(args[args.index("--body-file") + 1]).read_text()
         self.calls.append((list(args), body))
         if args[0] == "api":
+            one = re.fullmatch(r"repos/\{owner\}/\{repo\}/issues/(\d+)", args[1])
+            if one:
+                for i in self.issues:
+                    if i["number"] == int(one.group(1)):
+                        shown = {k: v for k, v in i.items() if k not in HIDDEN}
+                        return json.dumps(dict(shown, state=i.get("state", "open"),
+                                               labels=[{"name": i.get("label", nr.LABEL)}]))
+                raise RuntimeError(f"gh {' '.join(args)}: exit 1: HTTP 404: Not Found")
             label = re.search(r"labels=([^&]+)", args[1]).group(1)
-            return json.dumps([{k: v for k, v in i.items() if k != "label"}
-                               for i in self.issues if i.get("label", nr.LABEL) == label])
+            return json.dumps([{k: v for k, v in i.items() if k not in HIDDEN}
+                               for i in self.issues
+                               if i.get("label", nr.LABEL) == label
+                               and i.get("state", "open") == "open"
+                               and i.get("listed", True)])
         if args[:2] == ["issue", "create"]:
-            return "https://github.com/o/r/issues/7\n"
+            number, self.next_number = self.next_number, self.next_number + 1
+            self.issues.append(dict(number=number, label=args[args.index("--label") + 1],
+                                    body=body, listed=False))
+            return f"https://github.com/o/r/issues/{number}\n"
         return ""
 
     def writes(self):
@@ -45,13 +66,14 @@ class Gh:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    def run(argv, issues=()):
-        fake = Gh(issues)
+    def run(argv, issues=(), fake=None):
+        fake = fake or Gh(issues)
         monkeypatch.setattr(nr, "gh", fake)
         assert nr.main([*argv, "--repo-dir", str(tmp_path)]) == 0
         return fake
     run.repo = tmp_path
     run.skips = tmp_path / "nightly" / "skips"
+    run.state = tmp_path / "nightly" / "issues.json"
     return run
 
 
@@ -259,6 +281,7 @@ def test_dry_run_writes_nothing(env, capsys):
     for n in range(3):
         assert env(["--skipped", "r", "--dry-run"]).writes() == []
     assert not env.skips.exists()
+    assert not env.state.exists()
 
 
 def test_missing_summary_fails(tmp_path, monkeypatch):
@@ -401,3 +424,77 @@ def test_unstable_dry_run_writes_nothing(env, capsys):
     assert env([str(summary(env.repo, name="quiet")), "--dry-run"],
                issues=[unstable_issue(unstable_fp())]).writes() == []
     assert "unstable: none, would mark #20" in capsys.readouterr().out
+
+
+# nightly/issues.json: the numbers of the issues the reporter created.
+def fetch(number):
+    return ["api", f"repos/{{owner}}/{{repo}}/issues/{number}"]
+
+
+def test_created_issue_is_found_while_the_list_lags(env, capsys):
+    run_dir = str(summary(env.repo, proof_changes=CHANGE))
+    fake = env([run_dir])
+    assert "created issue #7" in capsys.readouterr().out
+    assert json.loads(env.state.read_text()) == {"nightly": 7}
+    env([run_dir], fake=fake)
+    [(create, _)] = fake.writes()
+    assert create[:2] == ["issue", "create"]
+    assert fetch(7) in [a for a, _ in fake.calls]
+    assert "unchanged (#7)" in capsys.readouterr().out
+
+
+def test_both_labels_are_remembered_independently(env, capsys):
+    run_dir = str(recheck(summary(env.repo, proof_changes=FLAKY + CHANGE)))
+    fake = env([run_dir])
+    assert "created issue #7; unstable: created issue #8" in capsys.readouterr().out
+    assert json.loads(env.state.read_text()) == {"nightly": 7, "nightly-unstable": 8}
+    env([run_dir], fake=fake)
+    assert len(fake.writes()) == 2
+    assert "unchanged (#7); unstable: unchanged (#8)" in capsys.readouterr().out
+    lookups = [a for a, _ in fake.calls if a[0] == "api"][-2:]
+    assert lookups == [fetch(7), fetch(8)]
+
+
+@pytest.mark.parametrize("gone", [dict(state="closed"), dict(label="other")])
+def test_closed_or_relabelled_issue_is_forgotten(env, capsys, gone):
+    run_dir = str(summary(env.repo, proof_changes=CHANGE))
+    env.state.parent.mkdir(parents=True, exist_ok=True)
+    env.state.write_text(json.dumps({"nightly": 3}))
+    old = dict(issue(fp_of(proof_changes=CHANGE), number=3), **gone)
+    fake = env([run_dir], issues=[old, issue(fp_of(proof_changes=CHANGE), number=9)])
+    assert fake.writes() == [] and "unchanged (#9)" in capsys.readouterr().out
+    assert json.loads(env.state.read_text()) == {"nightly": 9}
+    env.state.write_text(json.dumps({"nightly": 3}))
+    fake = env([run_dir], issues=[old])
+    [(create, _)] = fake.writes()
+    assert create[:2] == ["issue", "create"]
+    assert [a for a, _ in fake.calls if a[0] == "api"][0] == fetch(3)
+    assert json.loads(env.state.read_text()) == {"nightly": 7}
+
+
+def test_failed_fetch_falls_back_to_the_list(env, capsys):
+    env.state.parent.mkdir(parents=True, exist_ok=True)
+    env.state.write_text(json.dumps({"nightly": 404}))
+    fake = env([str(summary(env.repo, proof_changes=CHANGE))],
+               issues=[issue(fp_of(proof_changes=CHANGE), number=5)])
+    assert fake.writes() == [] and "unchanged (#5)" in capsys.readouterr().out
+    assert json.loads(env.state.read_text()) == {"nightly": 5}
+
+
+def test_dry_run_neither_writes_nor_forgets_state(env, capsys):
+    env.state.parent.mkdir(parents=True, exist_ok=True)
+    env.state.write_text(json.dumps({"nightly": 3}))
+    run_dir = str(summary(env.repo, proof_changes=CHANGE))
+    closed = dict(issue("x", number=3), state="closed")
+    assert env([run_dir, "--dry-run"], issues=[closed]).writes() == []
+    assert "would create an issue" in capsys.readouterr().out
+    assert json.loads(env.state.read_text()) == {"nightly": 3}
+
+
+def test_summary_mode_uses_the_state_file(env, capsys):
+    run_dir = summary(env.repo, proof_changes=FLAKY)
+    fake = env(["--summary", str(run_dir / "summary.json")])
+    assert json.loads(env.state.read_text()) == {"nightly-unstable": 7}
+    env(["--summary", str(run_dir / "summary.json")], fake=fake)
+    assert len(fake.writes()) == 1
+    assert "unstable: unchanged (#7)" in capsys.readouterr().out

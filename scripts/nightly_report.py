@@ -22,7 +22,11 @@ Those rows go to a second, independent issue labelled `nightly-unstable`
 (and `auto-ok`), joined with what scripts/nightly_recheck.py found when it
 proved each of them alone (recheck.json); it has its own fingerprint marker
 over (name, before, after, conclusion) and follows the same rules.
-Every gh call goes through gh(), which the tests replace.
+
+Both label-filtered lookups (`gh issue list --label` and the REST issue
+list) lag by seconds, so the number of every issue this script creates is
+kept per label in nightly/issues.json and fetched directly first; the list
+is the fallback. Every gh call goes through gh(), which the tests replace.
 """
 import argparse
 from datetime import datetime, timezone
@@ -217,18 +221,92 @@ def describe_skips(count, reasons):
     return "\n".join(lines) + "\n"
 
 
-def open_issue(label=LABEL):
-    """(number, body) of the open issue labelled LABEL with the lowest number, or None.
+class Remembered:
+    """The numbers of the issues this script created or found, per label, in
+    PATH (nightly/issues.json); a dry run changes only the copy in memory."""
 
-    The REST issue list reads the database; `gh issue list --label` goes
-    through the search index, which lags by seconds, so a run that has just
-    created the issue would not see it. The list also holds pull requests.
-    """
-    out = gh(["api", f"repos/{{owner}}/{{repo}}/issues?labels={label}&state=open&per_page=30"])
-    issues = [i for i in json.loads(out or "[]") if "pull_request" not in i]
-    if not issues:
+    def __init__(self, path, dry_run):
+        self.path, self.dry_run = path, dry_run
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        self.numbers = {label: number for label, number in data.items()
+                        if isinstance(number, int) and not isinstance(number, bool)}
+
+    def get(self, label):
+        return self.numbers.get(label)
+
+    def set(self, label, number):
+        if self.numbers.get(label) != number:
+            self.numbers[label] = number
+            self.save()
+
+    def forget(self, label):
+        if self.numbers.pop(label, None) is not None:
+            self.save()
+
+    def save(self):
+        if self.dry_run:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".issues-", suffix=".json", dir=self.path.parent)
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(self.numbers, indent=1, sort_keys=True) + "\n")
+            os.replace(tmp, self.path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+
+
+def labels_of(issue):
+    return {label.get("name") if isinstance(label, dict) else label
+            for label in issue.get("labels") or []}
+
+
+def remembered_issue(label, issues):
+    """(number, body) of the issue ISSUES remembers for LABEL when it is still an
+    open issue with that label; a closed or relabelled one is forgotten, a
+    failed fetch (deleted, network) leaves the entry for the list to replace."""
+    number = issues.get(label)
+    if number is None:
         return None
-    issue = min(issues, key=lambda i: i["number"])
+    try:
+        issue = json.loads(gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}"]) or "{}")
+    except (RuntimeError, ValueError):
+        return None
+    if not isinstance(issue, dict):
+        return None
+    if (issue.get("state") == "open" and "pull_request" not in issue
+            and label in labels_of(issue)):
+        return issue.get("number", number), issue.get("body") or ""
+    issues.forget(label)
+    return None
+
+
+def open_issue(label=LABEL, issues=None):
+    """(number, body) of the open issue labelled LABEL, or None: the one ISSUES
+    remembers, else the listed one with the lowest number (then remembered).
+
+    `gh issue list --label` goes through the search index and the REST list
+    with `labels=` lags too: seconds after a create, both can miss the new
+    issue, while a fetch by number sees it at once. The list also holds pull
+    requests.
+    """
+    if issues is not None:
+        found = remembered_issue(label, issues)
+        if found is not None:
+            return found
+    out = gh(["api", f"repos/{{owner}}/{{repo}}/issues?labels={label}&state=open&per_page=30"])
+    listed = [i for i in json.loads(out or "[]") if "pull_request" not in i]
+    if not listed:
+        return None
+    issue = min(listed, key=lambda i: i["number"])
+    if issues is not None:
+        issues.set(label, issue["number"])
     return issue["number"], issue.get("body") or ""
 
 
@@ -252,17 +330,20 @@ def post(args, body, dry_run):
         os.unlink(path)
 
 
-def report_finding(title, fp, details, dry_run, label=LABEL, labels=None):
+def report_finding(title, fp, details, dry_run, label=LABEL, labels=None, issues=None):
     """Create, leave or update the issue labelled LABEL for a non-empty finding;
-    a created issue gets LABELS (default: just LABEL)."""
+    a created issue gets LABELS (default: just LABEL) and ISSUES remembers it."""
     body = f"{details}\n{marker(fp, label)}\n"
-    issue = open_issue(label)
+    issue = open_issue(label, issues)
     if issue is None:
         flags = [arg for name in labels or [label] for arg in ("--label", name)]
         out = post(["issue", "create", *flags, "--title", title], body, dry_run)
         if dry_run:
             return "would create an issue"
-        return f"created issue #{out.strip().rstrip('/').rsplit('/', 1)[-1]}"
+        number = out.strip().rstrip("/").rsplit("/", 1)[-1]
+        if issues is not None and number.isdigit():
+            issues.set(label, int(number))
+        return f"created issue #{number}"
     number, old = issue
     if marker_of(old, label) == fp:
         return f"unchanged (#{number})"
@@ -271,10 +352,10 @@ def report_finding(title, fp, details, dry_run, label=LABEL, labels=None):
     return f"{'would update' if dry_run else 'updated'} #{number}"
 
 
-def mark_quiet(label, note, dry_run):
+def mark_quiet(label, note, dry_run, issues=None):
     """Comment NOTE on the open issue labelled LABEL and set its marker to none.
     Returns None without an open issue, else (number, whether it wrote)."""
-    issue = open_issue(label)
+    issue = open_issue(label, issues)
     if issue is None:
         return None
     number, old = issue
@@ -291,9 +372,9 @@ def mark_quiet(label, note, dry_run):
     return number, True
 
 
-def report_quiet(summary, run_dir, dry_run):
+def report_quiet(summary, run_dir, dry_run, issues=None):
     note = f"Back to the baselines at {text(summary.get('commit'))} (run {run_dir})"
-    marked = mark_quiet(LABEL, note, dry_run)
+    marked = mark_quiet(LABEL, note, dry_run, issues)
     if marked is None:
         return "quiet, nothing filed"
     number, wrote = marked
@@ -304,19 +385,19 @@ def report_quiet(summary, run_dir, dry_run):
     return f"back to baseline (#{number})"
 
 
-def report_unstable(summary, recheck, run_dir, dry_run):
+def report_unstable(summary, recheck, run_dir, dry_run, issues=None):
     """The `nightly-unstable` issue: the non-proof moves and their solo recheck."""
     rows = unstable_of(summary, recheck)
     if not rows:
         note = (f"No unstable proof verdicts at {text(summary.get('commit'))} "
                 f"(run {run_dir})")
-        marked = mark_quiet(UNSTABLE_LABEL, note, dry_run)
+        marked = mark_quiet(UNSTABLE_LABEL, note, dry_run, issues)
         if marked is None or not marked[1]:
             return "none"
         return f"none, {'would mark' if dry_run else 'marked'} #{marked[0]}"
     return report_finding(UNSTABLE_TITLE, unstable_fingerprint(rows),
                           describe_unstable(rows, summary, run_dir), dry_run,
-                          label=UNSTABLE_LABEL, labels=UNSTABLE_LABELS)
+                          label=UNSTABLE_LABEL, labels=UNSTABLE_LABELS, issues=issues)
 
 
 def shown(path, repo_dir):
@@ -327,14 +408,16 @@ def shown(path, repo_dir):
         return str(path)
 
 
-def run_summary(summary, run_dir, dry_run, recheck=None):
+def run_summary(summary, run_dir, dry_run, recheck=None, issues=None):
     items = finding_of(summary)
     fp = fingerprint(items)
     if fp == QUIET:
-        done = report_quiet(summary, run_dir, dry_run)
+        done = report_quiet(summary, run_dir, dry_run, issues)
     else:
-        done = report_finding(TITLE, fp, describe(items, summary, run_dir), dry_run)
-    return f"{done}; unstable: {report_unstable(summary, recheck, run_dir, dry_run)}"
+        done = report_finding(TITLE, fp, describe(items, summary, run_dir), dry_run,
+                              issues=issues)
+    unstable = report_unstable(summary, recheck, run_dir, dry_run, issues)
+    return f"{done}; unstable: {unstable}"
 
 
 def read_recheck(path, explicit):
@@ -354,7 +437,7 @@ def read_recheck(path, explicit):
         return None
 
 
-def skipped(reason, skips, dry_run):
+def skipped(reason, skips, dry_run, issues=None):
     lines = skips.read_text().splitlines() if skips.exists() else []
     lines = [line for line in lines if line.strip()]
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -371,7 +454,8 @@ def skipped(reason, skips, dry_run):
     items = ["skipped", count, *reasons]
     title = f"Nightly: no nightly run for {count} scheduled nights"
     return done + ", " + report_finding(title, fingerprint([items]),
-                                        describe_skips(count, reasons), dry_run)
+                                        describe_skips(count, reasons), dry_run,
+                                        issues=issues)
 
 
 def main(argv=None):
@@ -385,12 +469,14 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true",
                     help="print the gh writes instead of running them; write no state")
     ap.add_argument("--repo-dir", type=Path, default=REPO,
-                    help="the checkout whose nightly/skips is used (default: this one)")
+                    help="the checkout whose nightly/skips and nightly/issues.json "
+                    "are used (default: this one)")
     args = ap.parse_args(argv)
     skips = args.repo_dir / "nightly" / "skips"
+    issues = Remembered(args.repo_dir / "nightly" / "issues.json", args.dry_run)
     prefix = "nightly-report: " + ("dry run: " if args.dry_run else "")
     if args.skipped is not None:
-        print(prefix + skipped(args.skipped, skips, args.dry_run))
+        print(prefix + skipped(args.skipped, skips, args.dry_run, issues))
         return 0
     path = Path(args.summary) if args.summary else Path(args.run_dir) / "summary.json"
     try:
@@ -403,7 +489,8 @@ def main(argv=None):
         skips.parent.mkdir(parents=True, exist_ok=True)
         skips.write_text("")
     recheck = read_recheck(args.recheck or path.parent / "recheck.json", bool(args.recheck))
-    result = run_summary(summary, shown(path.parent, args.repo_dir), args.dry_run, recheck)
+    result = run_summary(summary, shown(path.parent, args.repo_dir), args.dry_run, recheck,
+                         issues)
     print(prefix + result)
     return 0
 

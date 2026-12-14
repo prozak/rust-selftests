@@ -115,8 +115,8 @@ scripts/pin_gap.py --from-json pins.json # render a saved report, no network
 
 The workflow keeps one open issue labelled `upstream-gap`, titled
 "Upstream gap: pins versus upstream", and creates it when none is open.
-The lookup uses the REST issue list rather than `gh issue list --label`,
-because the label search lags by seconds. Every run rewrites its body: the pin table, then the kernel drift report
+The workflow's list lookup can lag by seconds, which does not matter for
+runs a week apart. Every run rewrites its body: the pin table, then the kernel drift report
 (folded in a `<details>` block when longer than 200 lines, and truncated
 with a pointer to the run's artifact when the body would exceed 60000
 characters). Editing a body sends no notification. The body ends with a

@@ -262,7 +262,41 @@ def test_attended_session_skips(checkout, where, comm, exe):
     cwd.mkdir(exist_ok=True)
     fake_process(checkout.proc, 999999999, cwd, comm, exe)
     skipped(*checkout(), "an attended Claude session is open in the project "
-            f"(pid 999999999, cwd {cwd.resolve()})")
+            f"(pid 999999999, cwd {cwd.resolve()}) (touch agent/observer-ok to allow "
+            "windows beside an observing session)")
+
+
+def test_observer_marker_lets_the_window_run(checkout):
+    fake_process(checkout.proc, 999999999, checkout.repo)
+    (checkout.repo / "agent").mkdir()
+    (checkout.repo / "agent/observer-ok").touch()
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
+    assert proc.returncode == 0, proc.stderr
+    assert ("agent: an attended Claude session is open (pid 999999999, cwd "
+            f"{checkout.repo.resolve()}); agent/observer-ok is present, going on"
+            in proc.stdout.splitlines())
+    assert len(claude) == 1 and calls[-1][-2:] == ["--stop", "item limit"]
+    assert (checkout.repo / "agent/observer-ok").exists()
+
+
+@pytest.mark.parametrize("marker", [True, False])
+def test_observer_marker_in_dry_run(checkout, marker):
+    fake_process(checkout.proc, 999999999, checkout.repo)
+    if marker:
+        (checkout.repo / "agent").mkdir()
+        (checkout.repo / "agent/observer-ok").touch()
+    proc, calls, claude = checkout("--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout.splitlines()
+    allowed = "agent: ok: attended Claude session (pid 999999999) allowed by agent/observer-ok"
+    if marker:
+        assert allowed in out and "would skip" not in proc.stdout
+    else:
+        assert allowed not in out
+        assert any(line.startswith("agent: would skip: an attended Claude session")
+                   and line.endswith("(touch agent/observer-ok to allow windows beside "
+                                     "an observing session)") for line in out)
+    assert claude == [] and not any(c[0] == "report" for c in calls)
 
 
 def test_attended_session_check_passes_ancestors_and_others(checkout, tmp_path):
@@ -548,6 +582,7 @@ def test_retention_keeps_the_newest_windows(checkout):
         (agent / name).mkdir()
     (agent / "runs.tsv").write_text("rows\n")
     (agent / "issues.json").write_text("{}\n")
+    (agent / "observer-ok").touch()
     proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
     assert proc.returncode == 0, proc.stderr
     stamps = windows(checkout.repo)
@@ -557,3 +592,4 @@ def test_retention_keeps_the_newest_windows(checkout):
     assert all((agent / name).is_dir() for name in hand)
     assert (agent / "runs.tsv").read_text() == "rows\n"
     assert (agent / "issues.json").exists() and (agent / ".lock").exists()
+    assert (agent / "observer-ok").exists()

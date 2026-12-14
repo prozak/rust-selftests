@@ -148,7 +148,8 @@ and 21 o'clock: one fresh `claude -p` per `auto-ok` item (prompt:
 `docs/agent-run-prompt.md`), up to 230 min and $40 a window, never merging or
 pushing `main` (docs/agent-runs.md). A window skips while this or any other
 Claude session has its cwd in the project (a hand start from inside it
-passes), the nightly or a gate runs, or the checkout is not a clean `main`.
+passes; `agent/observer-ok` allows windows beside a session that only reads),
+the nightly or a gate runs, or the checkout is not a clean `main`.
 Files: `agent/<stamp>/<n>.{jsonl,meta,stderr}`, `agent/runs.tsv`; report: one
 comment on #31 per window, trouble on the open `agent-run` issue. Stop it all:
 `scripts/agent-install.sh --uninstall`; a running window:

@@ -229,8 +229,17 @@ if nightly_active; then
 else
   ok "the nightly is not running"
 fi
+# agent/observer-ok (git-ignored, never deleted here): the user's opt-in to
+# windows beside a session that only watches; the other checks still apply.
+OBSERVER_OK="$AGENT/observer-ok"
 if attended=$(attended_session); then
-  skip "an attended Claude session is open in the project (pid ${attended%% *}, cwd ${attended#* })"
+  if [ ! -e "$OBSERVER_OK" ]; then
+    skip "an attended Claude session is open in the project (pid ${attended%% *}, cwd ${attended#* }) (touch agent/observer-ok to allow windows beside an observing session)"
+  elif [ "$dry_run" = 1 ]; then
+    say "ok: attended Claude session (pid ${attended%% *}) allowed by agent/observer-ok"
+  else
+    say "an attended Claude session is open (pid ${attended%% *}, cwd ${attended#* }); agent/observer-ok is present, going on"
+  fi
 else
   ok "no attended Claude session in the project"
 fi

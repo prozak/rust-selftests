@@ -25,7 +25,9 @@ with a limit of 4 hours 10 minutes.
 - an attended Claude session is open in the project: a `claude` process
   whose working directory is the directory above the repository or
   anything below it. The runner's own ancestors do not count, so a window
-  started by hand from inside an attended session runs.
+  started by hand from inside an attended session runs, and the file
+  `agent/observer-ok` turns this check off (see "Observing from an open
+  session").
 
 It then takes `agent/.lock` for the whole window, runs
 `git fetch --prune origin` and `git merge --ff-only origin/main` (a failure
@@ -42,6 +44,17 @@ lookup, prints each check's result, `would skip: <reason>` for every check
 that would skip, the candidates and the exact `claude` command for the
 first item. It fetches nothing, takes no lock, creates no file and reports
 nothing.
+
+## Observing from an open session
+
+To let windows run while a Claude session stays open in the project only
+to watch them, create the marker with `touch agent/observer-ok` (`agent/`
+is git-ignored, and retention never deletes the marker). A window then
+prints `agent: an attended Claude session is open (pid N, cwd X);
+agent/observer-ok is present, going on` instead of skipping; all the other
+checks still apply. The observing session must only read: a window needs
+a clean tree, and its clean-up commits any leftover edit to an
+`auto/wip-*` branch. Delete the marker to go back to skipping.
 
 ## The loop and its limits
 

@@ -366,6 +366,8 @@ extern "C" fn _global_mask_array_rcu(
                 break 'err_exit;
             }
 
+            // Only call clang does not inline; the rest use the _inline() copy.
+            // Swapping either drops the subprog or adds calls the C lacks.
             local = create_cpumask();
             if local.is_null() {
                 err = 9;

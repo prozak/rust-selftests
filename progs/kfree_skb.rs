@@ -14,21 +14,14 @@
 // past it, matching the C original's own split between direct CO-RE field
 // reads and probe-read calls.
 //
-// Each field access chain off a given root is routed through its own
-// #[inline(never)] helper (see btf-chain-merge-across-branches-corrupts-
-// debuginfo in this repo's translation notes for the same underlying LLVM
-// BPFAbstractMemberAccessPass fragility): querying a second field off an
-// already-queried #[btf] root inside the same function crashes `opt` at
-// -O2 (replaceWithGEP segfaults on a preserve_access_index call that
-// SimplifyCFG has partly folded away). Isolating each chain in its own
-// never-inlined function keeps every function's IR to exactly one such
-// call until after the crash-prone pass has already run; the O2 inliner
-// folds the helpers back in afterward.
+// Each field chain is written once, in an #[inline(always)] accessor, so
+// every access is a load (or, for `cb` and `__pkt_type_offset`, an address)
+// with its CO-RE relocation in the program itself, as in the C object.
 //
-// The C source's `dev->ifalias->rcuhead.next`/`->func` chase and the
-// `__pkt_type_offset`/`pkt_type` read only ever feed bpf_printk() calls
-// (stripped here as diagnostic-only, not checked by the userspace test),
-// so both are dropped along with `struct callback_head`/`dev_ifalias`.
+// The C source's bpf_printk() calls are bpf_trace_printk() with the same
+// format strings; the `dev->ifalias->rcuhead.next`/`->func` chase and the
+// `__pkt_type_offset`/`pkt_type` probe read that feed them are kept, as in
+// the C.
 
 use core::ffi::c_void;
 
@@ -94,6 +87,9 @@ struct Meta {
     ifindex: i32,
     cb32_0: u32,
     cb8_0: u8,
+    // C's `struct meta meta = {}` zeroes the tail padding too, and all 12
+    // bytes go to bpf_skb_output().
+    _pad: [u8; 3],
 }
 
 #[inline(always)]
@@ -103,57 +99,57 @@ fn htons(x: u16) -> u16 {
 
 const BPF_F_CURRENT_CPU: u64 = 0xffffffff;
 
-#[inline(never)]
+#[inline(always)]
 fn skb_len(skb: *const sk_buff) -> u32 {
     *unsafe { &*skb }.len().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_users(skb: *const sk_buff) -> i32 {
     *unsafe { &*skb }.users().refs().counter().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_data(skb: *const sk_buff) -> *mut u8 {
     *unsafe { &*skb }.data().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_dev(skb: *const sk_buff) -> *mut net_device {
     *unsafe { &*skb }.dev().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_cb_ptr(skb: *const sk_buff) -> *const u8 {
     unsafe { &*skb }.cb().as_ptr() as *const u8
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_queue_mapping(skb: *const sk_buff) -> u16 {
     *unsafe { &*skb }.queue_mapping().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn skb_pkt_type_offset(skb: *const sk_buff) -> *const c_void {
     unsafe { &*skb }.__pkt_type_offset().as_ptr() as *const c_void
 }
 
-#[inline(never)]
+#[inline(always)]
 fn dev_ifalias_ptr(dev: *const net_device) -> *mut dev_ifalias {
     *unsafe { &*dev }.ifalias().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn ifalias_rcuhead_next(ifalias: *const dev_ifalias) -> *mut callback_head {
     *unsafe { &*ifalias }.rcuhead().next().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn cbhead_func(ptr: *const callback_head) -> *mut u8 {
     *unsafe { &*ptr }.func().get().unwrap()
 }
 
-#[inline(never)]
+#[inline(always)]
 fn dev_ifindex(dev: *const net_device) -> i32 {
     *unsafe { &*dev }.ifindex().get().unwrap()
 }
@@ -174,8 +170,10 @@ extern "C" fn trace_kfree_skb(ctx: *const u64) -> i32 {
 
     let meta = Meta {
         ifindex,
-        cb32_0: unsafe { core::ptr::read_unaligned(cb32.add(2)) },
+        // C's `cb32[2]`: one u32 load (skb->cb is 8-byte aligned).
+        cb32_0: unsafe { *cb32.add(2) },
         cb8_0: unsafe { *cb8.add(8) },
+        _pad: [0; 3],
     };
 
     let mut pkt_type: u8 = 0;

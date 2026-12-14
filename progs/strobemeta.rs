@@ -12,9 +12,14 @@
 // C's. All helpers are always-inlined, as in the C: one function, no
 // bpf-to-bpf calls, no bpf_loop.
 //
-// The C requests a full unroll of every loop (__pragma_loop_unroll); clang
-// unrolls them only partly and keeps real loops. Rust has no per-loop unroll
-// pragma, so the loops stay as written and LLVM's default decides.
+// The C requests a full unroll of every loop (__pragma_loop_unroll), and
+// clang fully unrolls the 20-entry map-entries loop (15056 instructions).
+// Rust has no per-loop unroll pragma and the loops are not unrolled by hand,
+// so this object is the no-unroll form with 100 maps: LLVM unrolls only the
+// 2-iteration ints loop, and the program is that of the nounroll twins
+// except for the immediates derived from STROBE_MAX_MAPS. A gate PASS of
+// verif_scale_strobemeta therefore does not cover the unrolled shape of the
+// C object.
 //
 // The only consumer is bpf_verif_scale.c's scale_test(), which just
 // check_load()s the object (BPF_PROG_TYPE_RAW_TRACEPOINT).

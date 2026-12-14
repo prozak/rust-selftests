@@ -10,8 +10,10 @@
 // maps) with payload_off threaded through read_str_var/read_map_var and
 // returned as &data->payload[payload_off], so on_event's sample_size is the
 // C's. All helpers are always-inlined, as in the C: one function, no
-// bpf-to-bpf calls, no bpf_loop. Rust has no loop pragma; the C's
-// __pragma_loop_no_unroll is left to LLVM's default (it keeps the loops).
+// bpf-to-bpf calls, no bpf_loop. Rust has no loop pragma, so the C's
+// __pragma_loop_no_unroll cannot be expressed: LLVM fully unrolls the
+// 2-iteration ints loop (17 bpf_probe_read_user calls against the C
+// object's 13) and keeps the strs, maps and map-entries loops as loops.
 //
 // The only consumer is bpf_verif_scale.c's scale_test(), which just
 // check_load()s the object (BPF_PROG_TYPE_RAW_TRACEPOINT).
@@ -422,7 +424,8 @@ fn read_strobe_meta(task: *mut c_void, data: *mut StrobemetaPayload) -> *mut u8 
     let tls_base = task;
     let value_p = &mut value as *mut StrobeValueGeneric;
 
-    // The three NO_UNROLL loops of the non-USE_BPF_LOOP branch.
+    // The three loops of the non-USE_BPF_LOOP branch (NO_UNROLL in the C;
+    // here LLVM unrolls the ints loop, see the header).
     for i in 0..STROBE_MAX_INTS as i32 {
         read_int_var(cfg, i as usize, tls_base, value_p, data);
     }

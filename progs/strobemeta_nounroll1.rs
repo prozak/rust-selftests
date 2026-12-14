@@ -6,12 +6,18 @@
 // tools/testing/selftests/bpf/progs/strobemeta_nounroll1.c (strobemeta.h
 // with NO_UNROLL, no USE_BPF_LOOP, no SUBPROGS), bpf-rs-core idiom.
 //
+// read_strobe_meta has the header's three plain counted loops (ints, strs,
+// maps) with payload_off threaded through read_str_var/read_map_var and
+// returned as &data->payload[payload_off], so on_event's sample_size is the
+// C's. All helpers are always-inlined, as in the C: one function, no
+// bpf-to-bpf calls, no bpf_loop. Rust has no loop pragma; the C's
+// __pragma_loop_no_unroll is left to LLVM's default (it keeps the loops).
+//
 // The only consumer is bpf_verif_scale.c's scale_test(), which just
-// check_load()s the object (BPF_PROG_TYPE_RAW_TRACEPOINT) — no runtime
-// behavior is asserted, so the contract is: same maps/globals/section, and
-// the object must pass the kernel verifier.
+// check_load()s the object (BPF_PROG_TYPE_RAW_TRACEPOINT).
 
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 
 use bpf_rs_core::helpers::{
     bpf_get_current_comm, bpf_get_current_pid_tgid, bpf_get_current_task, bpf_get_stackid,
@@ -178,69 +184,65 @@ bpf_map! {
     }
 }
 
-// Bundles the arguments read_int_var/read_str_var/read_map_var share, so
-// each fits the BPF calling convention's 5-register argument limit while
-// being kept as a real (non-inlined) subprogram call — see the comment on
-// calc_location below for why non-inlining matters here.
-struct VarCtx {
-    cfg: *mut StrobemetaCfg,
-    tls_base: *mut c_void,
-    value: *mut StrobeValueGeneric,
-    data: *mut StrobemetaPayload,
-}
-
-// Kept as real BPF subprogram calls (not force-inlined): the verifier
-// proves each subprogram once per argument-type signature and reuses that
-// proof across call sites, instead of re-tracking precise values through
-// every backward branch of the 3 real outer loops in read_strobe_meta —
-// inlining everything blows the 1M processed-insn verifier budget.
-fn calc_location(loc: &StrobeValueLoc, tls_base: *mut c_void) -> *mut c_void {
+// Every helper below is `#[inline(always)]`, as the C's `__always_inline`
+// (no SUBPROGS in this variant): the object has a single function and no
+// bpf-to-bpf calls.
+#[inline(always)]
+fn calc_location(loc: *const StrobeValueLoc, tls_base: *mut c_void) -> *mut c_void {
+    let loc = unsafe { &*loc };
     if loc.tls_mode <= TLS_LOCAL_EXEC {
         let addr = unsafe { (tls_base as *mut u8).offset(loc.offset as isize) } as i64;
         return ((loc.tls_mode + 1) * addr) as *mut c_void;
     }
 
-    let mut tls_index = TlsIndex { module: 0, offset: 0 };
+    // Uninitialized locals, as in the C (bpf_probe_read_user fills them,
+    // zeroing on failure).
+    let mut tls_index = MaybeUninit::<TlsIndex>::uninit();
+    let mut dtv = MaybeUninit::<*mut DtvT>::uninit();
+    let mut tls_ptr = MaybeUninit::<*mut c_void>::uninit();
+
     bpf_probe_read_user(
-        &mut tls_index as *mut TlsIndex as *mut c_void,
+        tls_index.as_mut_ptr() as *mut c_void,
         core::mem::size_of::<TlsIndex>() as u32,
         loc.offset as *const c_void,
     );
-
+    let tls_index = unsafe { tls_index.assume_init() };
+    // valid module index is always positive
     let dtv: *mut DtvT = if tls_index.module > 0 {
-        let mut dtv_raw: *mut DtvT = core::ptr::null_mut();
         let dtv_field = unsafe { core::ptr::addr_of!((*(tls_base as *mut TcbHead)).dtv) };
         bpf_probe_read_user(
-            &mut dtv_raw as *mut *mut DtvT as *mut c_void,
+            dtv.as_mut_ptr() as *mut c_void,
             core::mem::size_of::<*mut DtvT>() as u32,
             dtv_field as *const c_void,
         );
-        unsafe { dtv_raw.add(tls_index.module as usize) }
+        unsafe { dtv.assume_init() }.wrapping_add(tls_index.module as usize)
     } else {
         core::ptr::null_mut()
     };
-
-    let mut tls_ptr: *mut c_void = core::ptr::null_mut();
     bpf_probe_read_user(
-        &mut tls_ptr as *mut *mut c_void as *mut c_void,
+        tls_ptr.as_mut_ptr() as *mut c_void,
         core::mem::size_of::<*mut c_void>() as u32,
         dtv as *const c_void,
     );
+    let tls_ptr = unsafe { tls_ptr.assume_init() };
+    // if pointer has (void *)-1 value, then TLS wasn't initialized yet
 
     if tls_ptr.is_null() || (tls_ptr as i64) == -1 {
         return core::ptr::null_mut();
     }
-    unsafe { (tls_ptr as *mut u8).add(tls_index.offset as usize) as *mut c_void }
+    (tls_ptr as *mut u8).wrapping_add(tls_index.offset as usize) as *mut c_void
 }
 
-fn read_int_var(vctx: &VarCtx, idx: usize) {
-    let cfg = vctx.cfg;
-    let data = vctx.data;
-    let value = vctx.value;
-
+#[inline(always)]
+fn read_int_var(
+    cfg: *mut StrobemetaCfg,
+    idx: usize,
+    tls_base: *mut c_void,
+    value: *mut StrobeValueGeneric,
+    data: *mut StrobemetaPayload,
+) {
     let loc_base = unsafe { core::ptr::addr_of!((*cfg).int_locs) as *const StrobeValueLoc };
-    let loc = unsafe { &*loc_base.add(idx) };
-    let location = calc_location(loc, vctx.tls_base);
+    let location = calc_location(unsafe { loc_base.add(idx) }, tls_base);
     if location.is_null() {
         return;
     }
@@ -250,118 +252,97 @@ fn read_int_var(vctx: &VarCtx, idx: usize) {
         core::mem::size_of::<StrobeValueGeneric>() as u32,
         location as *const c_void,
     );
-
-    let val = unsafe { (*value).u.val };
     let int_vals_base = unsafe { core::ptr::addr_of_mut!((*data).int_vals) as *mut i64 };
-    unsafe { *int_vals_base.add(idx) = val };
-
-    let len = unsafe { (*value).header.len };
-    if len != 0 {
-        unsafe { (*data).int_vals_set_mask |= 1u64 << idx };
+    unsafe { *int_vals_base.add(idx) = (*value).u.val };
+    if unsafe { (*value).header.len } != 0 {
+        // C: `mask |= (1 << idx)`, an int shift widened to uint64_t.
+        unsafe { (*data).int_vals_set_mask |= 1i32.wrapping_shl(idx as u32) as u64 };
     }
 }
 
-// Payload offsets are fixed per-slot functions of `idx` (see the module doc:
-// the only consumer just check_load()s this object, never inspects payload
-// contents) instead of a `off` accumulator threaded as a call return value
-// across the real STROBE_MAX_STRS/STROBE_MAX_MAPS loops in read_strobe_meta.
-// That accumulator — provably bounded, same as C — still forces the
-// verifier to precisely range-track a value threaded through 13-25 backward
-// branches and independently-verified subprogram calls; a fixed offset
-// derived only from the already-bounded loop counter is what lets the
-// verifier prove each access without exploding past the 1M processed-insn
-// budget. The buffer is already sized for full worst-case occupancy
-// (STROBE_MAX_PAYLOAD == STROBE_MAX_STRS*STROBE_MAX_STR_LEN +
-// STROBE_MAX_MAPS*READ_MAP_VAR_PAYLOAD_CAP, i.e. every slot present at max
-// length), so fixed-slot placement never overflows it.
-fn read_str_var(vctx: &VarCtx, idx: usize) {
-    let cfg = vctx.cfg;
-    let data = vctx.data;
-    let value = vctx.value;
-
+#[inline(always)]
+fn read_str_var(
+    cfg: *mut StrobemetaCfg,
+    idx: usize,
+    tls_base: *mut c_void,
+    value: *mut StrobeValueGeneric,
+    data: *mut StrobemetaPayload,
+    off: usize,
+) -> usize {
     let str_lens_base = unsafe { core::ptr::addr_of_mut!((*data).str_lens) as *mut u16 };
     unsafe { *str_lens_base.add(idx) = 0 };
-
     let loc_base = unsafe { core::ptr::addr_of!((*cfg).str_locs) as *const StrobeValueLoc };
-    let loc = unsafe { &*loc_base.add(idx) };
-    let location = calc_location(loc, vctx.tls_base);
-    if location.is_null() {
-        return;
-    }
-
-    bpf_probe_read_user(
+    let location = calc_location(unsafe { loc_base.add(idx) }, tls_base);
+    if bpf_probe_read_user(
         value as *mut c_void,
         core::mem::size_of::<StrobeValueGeneric>() as u32,
         location as *const c_void,
-    );
+    ) != 0
+    {
+        return off;
+    }
 
-    let off = idx * STROBE_MAX_STR_LEN;
     let payload_base = unsafe { core::ptr::addr_of_mut!((*data).payload) as *mut u8 };
-    let ptr = unsafe { (*value).u.ptr };
     let len = bpf_probe_read_user_str(
-        unsafe { payload_base.add(off) } as *mut c_void,
+        payload_base.wrapping_add(off) as *mut c_void,
         STROBE_MAX_STR_LEN as u32,
-        ptr,
+        unsafe { (*value).u.ptr },
     ) as u64;
-
+    // A negative return is a huge u64 here, so this check covers errors too.
     if len > STROBE_MAX_STR_LEN as u64 {
-        return;
+        return off;
     }
 
     unsafe { *str_lens_base.add(idx) = len as u16 };
+    off + len as usize
 }
 
-fn read_map_var(vctx: &VarCtx, idx: usize) {
-    let cfg = vctx.cfg;
-    let data = vctx.data;
-    let value = vctx.value;
-
+#[inline(always)]
+fn read_map_var(
+    cfg: *mut StrobemetaCfg,
+    idx: usize,
+    tls_base: *mut c_void,
+    value: *mut StrobeValueGeneric,
+    data: *mut StrobemetaPayload,
+    off: usize,
+) -> usize {
     let descr = unsafe {
         (core::ptr::addr_of_mut!((*data).map_descrs) as *mut StrobeMapDescr).add(idx)
     };
+    // Uninitialized, as in the C; only read after a successful probe read.
+    let mut map = MaybeUninit::<StrobeMapRaw>::uninit();
+    let mut off = off;
+
     unsafe {
-        (*descr).tag_len = 0;
-        (*descr).cnt = -1;
+        (*descr).tag_len = 0; // presume no tag is set
+        (*descr).cnt = -1; // presume no value is set
     }
 
     let loc_base = unsafe { core::ptr::addr_of!((*cfg).map_locs) as *const StrobeValueLoc };
-    let loc = unsafe { &*loc_base.add(idx) };
-    let location = calc_location(loc, vctx.tls_base);
-    if location.is_null() {
-        return;
-    }
-
-    bpf_probe_read_user(
+    let location = calc_location(unsafe { loc_base.add(idx) }, tls_base);
+    if bpf_probe_read_user(
         value as *mut c_void,
         core::mem::size_of::<StrobeValueGeneric>() as u32,
         location as *const c_void,
-    );
-
-    let mut map = StrobeMapRaw {
-        id: 0,
-        cnt: 0,
-        tag: core::ptr::null(),
-        entries: [StrobeMapEntry {
-            key: core::ptr::null(),
-            val: core::ptr::null(),
-        }; STROBE_MAX_MAP_ENTRIES],
-    };
-
-    let value_ptr = unsafe { (*value).u.ptr };
-    let rc = bpf_probe_read_user(
-        &mut map as *mut StrobeMapRaw as *mut c_void,
-        core::mem::size_of::<StrobeMapRaw>() as u32,
-        value_ptr,
-    );
-    if rc != 0 {
-        return;
+    ) != 0
+    {
+        return off;
     }
+
+    if bpf_probe_read_user(
+        map.as_mut_ptr() as *mut c_void,
+        core::mem::size_of::<StrobeMapRaw>() as u32,
+        unsafe { (*value).u.ptr },
+    ) != 0
+    {
+        return off;
+    }
+    let map = unsafe { map.assume_init_ref() };
 
     unsafe {
         (*descr).id = map.id as u64;
         (*descr).cnt = map.cnt as i16;
     }
-
     if unsafe { (*cfg).req_meta_idx } == idx as i64 {
         unsafe {
             (*data).req_id = map.id;
@@ -369,81 +350,56 @@ fn read_map_var(vctx: &VarCtx, idx: usize) {
         }
     }
 
-    let base = STROBE_MAX_STRS * STROBE_MAX_STR_LEN + idx * READ_MAP_VAR_PAYLOAD_CAP;
     let payload_base = unsafe { core::ptr::addr_of_mut!((*data).payload) as *mut u8 };
-
     let len = bpf_probe_read_user_str(
-        unsafe { payload_base.add(base) } as *mut c_void,
+        payload_base.wrapping_add(off) as *mut c_void,
         STROBE_MAX_STR_LEN as u32,
         map.tag as *const c_void,
     ) as u64;
     if len <= STROBE_MAX_STR_LEN as u64 {
         unsafe { (*descr).tag_len = len as i16 };
+        off += len as usize;
     }
 
-    read_map_entries(&map, descr, payload_base, base + STROBE_MAX_STR_LEN);
-}
-
-// Isolated as its own real (non-inlined) subprogram: the verifier proves
-// this 20-iteration real loop once, independent of read_map_var's own
-// call history (calc_location/tag-copy), instead of re-tracking it inline
-// within the outer per-cfg real loop over STROBE_MAX_MAPS.
-#[inline(never)]
-fn read_map_entries(
-    map: &StrobeMapRaw,
-    descr: *mut StrobeMapDescr,
-    payload_base: *mut u8,
-    entries_off: usize,
-) {
     let key_lens_base = unsafe { core::ptr::addr_of_mut!((*descr).key_lens) as *mut u16 };
     let val_lens_base = unsafe { core::ptr::addr_of_mut!((*descr).val_lens) as *mut u16 };
-    let entries_base = core::ptr::addr_of!(map.entries) as *const StrobeMapEntry;
-
-    // C's __pragma_loop_no_unroll (NO_UNROLL build): a real backward-branching
-    // loop, matching the C original. `slot_off` walks forward by the fixed
-    // per-entry stride (2 * STROBE_MAX_STR_LEN) instead of being a
-    // data-dependent accumulator, so the verifier only needs to range-track
-    // a value bounded by the already-bounded loop counter.
-    let mut i: i32 = 0;
-    let mut slot_off = entries_off;
-    while i < STROBE_MAX_MAP_ENTRIES as i32 {
-        if (i as i64) >= map.cnt {
+    // C: `for (int i = 0; i < STROBE_MAX_MAP_ENTRIES; ++i)` under NO_UNROLL.
+    for i in 0..STROBE_MAX_MAP_ENTRIES as i32 {
+        if i as i64 >= map.cnt {
             break;
         }
+        let entry = &map.entries[i as usize];
 
-        let idx = i as usize;
-        let entry = unsafe { &*entries_base.add(idx) };
-
-        unsafe { *key_lens_base.add(idx) = 0 };
+        unsafe { *key_lens_base.add(i as usize) = 0 };
         let len = bpf_probe_read_user_str(
-            unsafe { payload_base.add(slot_off) } as *mut c_void,
+            payload_base.wrapping_add(off) as *mut c_void,
             STROBE_MAX_STR_LEN as u32,
             entry.key as *const c_void,
         ) as u64;
         if len <= STROBE_MAX_STR_LEN as u64 {
-            unsafe { *key_lens_base.add(idx) = len as u16 };
+            unsafe { *key_lens_base.add(i as usize) = len as u16 };
+            off += len as usize;
         }
-
-        unsafe { *val_lens_base.add(idx) = 0 };
+        unsafe { *val_lens_base.add(i as usize) = 0 };
         let len = bpf_probe_read_user_str(
-            unsafe { payload_base.add(slot_off + STROBE_MAX_STR_LEN) } as *mut c_void,
+            payload_base.wrapping_add(off) as *mut c_void,
             STROBE_MAX_STR_LEN as u32,
             entry.val as *const c_void,
         ) as u64;
         if len <= STROBE_MAX_STR_LEN as u64 {
-            unsafe { *val_lens_base.add(idx) = len as u16 };
+            unsafe { *val_lens_base.add(i as usize) = len as u16 };
+            off += len as usize;
         }
-
-        slot_off += 2 * STROBE_MAX_STR_LEN;
-        i += 1;
     }
+
+    off
 }
 
 /// Returns NULL if no metadata was read; otherwise a pointer right after the
 /// end of the packed payload.
+#[inline(always)]
 fn read_strobe_meta(task: *mut c_void, data: *mut StrobemetaPayload) -> *mut u8 {
     let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
-
     let mut value = StrobeValueGeneric {
         header: StrobeValueHeader {
             len: 0,
@@ -461,37 +417,25 @@ fn read_strobe_meta(task: *mut c_void, data: *mut StrobemetaPayload) -> *mut u8 
         (*data).int_vals_set_mask = 0;
         (*data).req_meta_valid = 0;
     }
+    let mut payload_off: usize = 0;
+    // The C has no task_struct definition either: tls_base is the task.
+    let tls_base = task;
+    let value_p = &mut value as *mut StrobeValueGeneric;
 
-    let vctx = VarCtx {
-        cfg,
-        tls_base: task,
-        value: &mut value as *mut StrobeValueGeneric,
-        data,
-    };
-
-    let mut i: usize = 0;
-    while i < STROBE_MAX_INTS {
-        read_int_var(&vctx, i);
-        i += 1;
+    // The three NO_UNROLL loops of the non-USE_BPF_LOOP branch.
+    for i in 0..STROBE_MAX_INTS as i32 {
+        read_int_var(cfg, i as usize, tls_base, value_p, data);
+    }
+    for i in 0..STROBE_MAX_STRS as i32 {
+        payload_off = read_str_var(cfg, i as usize, tls_base, value_p, data, payload_off);
+    }
+    for i in 0..STROBE_MAX_MAPS as i32 {
+        payload_off = read_map_var(cfg, i as usize, tls_base, value_p, data, payload_off);
     }
 
-    let mut i: usize = 0;
-    while i < STROBE_MAX_STRS {
-        read_str_var(&vctx, i);
-        i += 1;
-    }
-
-    let mut i: usize = 0;
-    while i < STROBE_MAX_MAPS {
-        read_map_var(&vctx, i);
-        i += 1;
-    }
-
-    // Fixed-slot payload layout (see read_str_var/read_map_var): the buffer
-    // is sized for full worst-case occupancy regardless of packing, so its
-    // end is always the fixed end — `dummy_safeguard` is still the 1-byte
-    // margin `on_event` relies on for its `sample_size < sizeof(...)` check.
-    unsafe { (core::ptr::addr_of_mut!((*data).payload) as *mut u8).add(STROBE_MAX_PAYLOAD) }
+    // Pointer right after the end of the payload, so that on_event sends
+    // exactly the useful data.
+    unsafe { core::ptr::addr_of_mut!((*data).payload) as *mut u8 }.wrapping_add(payload_off)
 }
 
 #[link_section = "raw_tracepoint/kfree_skb"]
@@ -499,7 +443,10 @@ fn read_strobe_meta(task: *mut c_void, data: *mut StrobemetaPayload) -> *mut u8 
 extern "C" fn on_event(ctx: *const c_void) -> i32 {
     let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
 
-    let sample = bpf_map_lookup_elem(&sample_heap, &0u32) as *mut StrobelightBpfSample;
+    // A stack key, as the C's `uint32_t zero = 0` (a `&0u32` literal would be
+    // promoted to a .rodata.cst4 constant the C object does not have).
+    let zero: u32 = 0;
+    let sample = bpf_map_lookup_elem(&sample_heap, &zero) as *mut StrobelightBpfSample;
     if sample.is_null() {
         return 0;
     }

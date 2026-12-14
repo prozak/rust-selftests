@@ -50,6 +50,14 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  translation that declares none while the C object does
                  is a WARN: it stands in with a hardcoded value, which is
                  right for at most one kernel config.
+  maps-sections  [ERROR] the built object must have one ELF section per map
+                 section name (`.maps`, `.maps.*`). rustc puts an immutable
+                 `static` map with #[link_section = ".maps"] into a second,
+                 read-only `.maps` (flags A) beside the writable one (WA);
+                 libbpf's linker (bpftool gen object) takes the first section
+                 of that name, fails with "failed to find symbol for variable
+                 '<map>'", and the skeleton, and so the test consumer, is
+                 quietly lost. Make the map `static mut`, use `addr_of!(map)`.
   printk-count   [ERROR] C and Rust must have the same number of trace-log
                  call sites (bpf_printk / log_err / bpf_trace_printk):
                  dropped logging was 62 real INEQUIV sites.
@@ -529,6 +537,58 @@ def check_private_layout(name):
                             f"another size, or more aligned than C's)")
 
 
+SECTION_FLAGS = ((0x1, "W"), (0x2, "A"), (0x4, "X"), (0x10, "M"), (0x20, "S"),
+                 (0x40, "I"), (0x80, "L"), (0x100, "O"), (0x200, "G"),
+                 (0x400, "T"))
+
+
+def flag_letters(flags):
+    """sh_flags in llvm-readelf's letters (`WA`, `A`, `AX`)."""
+    return "".join(c for bit, c in SECTION_FLAGS if flags & bit) or "-"
+
+
+def duplicate_map_sections(elf):
+    """Section name -> [(section index, sh_flags, [symbol names defined in
+    it])] by index, for each map section name (`.maps`, `.maps.*`) that more
+    than one section of a parsed BpfElf carries."""
+    by_name = {}
+    for sec in elf.sections:
+        if sec.name == ".maps" or sec.name.startswith(".maps."):
+            by_name.setdefault(sec.name, []).append(sec)
+    out = {}
+    for sname, secs in sorted(by_name.items()):
+        if len(secs) < 2:
+            continue
+        out[sname] = [(s.idx, s.flags,
+                       [y.name for y in elf.symbols
+                        if y.shndx == s.idx and y.name and y.type != 3])
+                      for s in secs]
+    return out
+
+
+def check_maps_sections(name):
+    obj = os.path.join(REPO, "bld", f"{name}.bpf.o")
+    if not os.path.exists(obj):
+        return []
+    try:
+        dups = duplicate_map_sections(BpfElf(obj))
+    except Exception:
+        return []
+    out = []
+    for sname, secs in dups.items():
+        # the linker's find_src_sec_by_name takes the first section of the
+        # name; the variables in every later one are not found
+        lost = [y for _idx, _flags, syms in secs[1:] for y in syms]
+        out.append(("ERROR",
+                    f"{len(secs)} sections named {sname} (flags "
+                    f"{', '.join(flag_letters(f) for _i, f, _s in secs)}): "
+                    f"libbpf's linker resolves the name to the first one and "
+                    f"will not find {', '.join(lost) or 'the variables in the others'}"
+                    f" — an immutable `static` map lands in a read-only "
+                    f"section; make it `static mut` and take `addr_of!(map)`"))
+    return out
+
+
 def check_naked_verbatim(name, rs_raw):
     names = re.findall(r"^// BPF_NAKED: ([A-Za-z_][A-Za-z_0-9]*)\s*$", rs_raw, re.M)
     if not names:
@@ -578,6 +638,8 @@ def lint(name):
         emit(level, "private-layout", text)
     for level, text in check_kconfig(name):
         emit(level, "kconfig", text)
+    for level, text in check_maps_sections(name):
+        emit(level, "maps-sections", text)
     for level, text in check_naked_verbatim(name, rs_raw):
         emit(level, "naked-verbatim", text)
 

@@ -53,13 +53,17 @@ inline or after an Opus agent failed twice on one item. Rules for the lead:
 - A brief says: the goal in one sentence; the object or files; the C source
   path; the done criterion; which TRANSLATING.md sections apply; the files not
   to touch; what was already tried, with the error text; what to report.
+- Agents start in the session's directory and their files use paths relative
+  to this repository: `cd` here before spawning one, and open every brief with
+  "Work in `~/sources/heimdall_experiment/rust-selftests`".
 
 `.claude/hooks/guard.py` (PreToolUse, also inside agents) asks before an edit
 to anything in `scripts/protected-files`, refuses edits to hash-relevant files
 and a second gate or prover while one runs, and refuses `pkill -f` and
 `git stash`. Sessions started one directory up load it through
-`../.claude/settings.json`, and the agents through copies in `../.claude/agents/` (links were not
-discovered; after editing an agent file here, copy it there).
+`../.claude/settings.json`. The agents are offered in a session started in any
+directory through links in `~/.claude/agents/` to the files here (a session
+that was already running when the links were made does not see them).
 
 ## Where things are
 

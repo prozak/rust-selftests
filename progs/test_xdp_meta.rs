@@ -171,8 +171,17 @@ fn bytes_eq(a: *const u8, b: &[u8; META_SIZE]) -> bool {
     true
 }
 
+// C's `static bool check_metadata()` / `static bool check_skb_metadata()`:
+// clang inlines most uses but keeps both as static .text subprograms, called
+// from the last check in clone_meta_dynptr_rw_before_{data,meta}_dynptr_write
+// (check_metadata) and in helper_skb_{vlan_push_pop,adjust_room,
+// change_head_tail} (check_skb_metadata). The `_inl` bodies are the inlined
+// uses; the `#[inline(never)]` `#[no_mangle]` wrappers are those subprograms
+// (not in the C object's global symbols, so internalize makes them LOCAL like
+// the C's statics). Inside the out-of-line check_skb_metadata, check_metadata
+// is inlined, as in the C object.
 #[inline(always)]
-fn check_metadata(meta_have: *const u8) -> bool {
+fn check_metadata_inl(meta_have: *const u8) -> bool {
     if bytes_eq(meta_have, &META_WANT) {
         return true;
     }
@@ -181,10 +190,22 @@ fn check_metadata(meta_have: *const u8) -> bool {
 }
 
 #[inline(always)]
-fn check_skb_metadata(skb: *const __sk_buff) -> bool {
+fn check_skb_metadata_inl(skb: *const __sk_buff) -> bool {
     let data_meta = vload!((*skb).data_meta) as usize as *const u8;
     let data = vload!((*skb).data) as usize as *const u8;
-    (unsafe { data_meta.add(META_SIZE) } as *const u8) <= data && check_metadata(data_meta)
+    (unsafe { data_meta.add(META_SIZE) } as *const u8) <= data && check_metadata_inl(data_meta)
+}
+
+#[no_mangle]
+#[inline(never)]
+fn check_metadata(meta_have: *const u8) -> bool {
+    check_metadata_inl(meta_have)
+}
+
+#[no_mangle]
+#[inline(never)]
+fn check_skb_metadata(skb: *const __sk_buff) -> bool {
+    check_skb_metadata_inl(skb)
 }
 
 #[inline(always)]
@@ -233,7 +254,7 @@ extern "C" fn ing_cls(ctx: *const __sk_buff) -> i32 {
     let meta_have = vload!((*ctx).data_meta) as usize as *const u8;
     let data = vload!((*ctx).data) as usize as *const u8;
     if (unsafe { meta_have.add(META_SIZE) } as *const u8) <= data {
-        if check_metadata(meta_have) {
+        if check_metadata_inl(meta_have) {
             unsafe {
                 test_pass = true;
             }
@@ -257,7 +278,7 @@ extern "C" fn ing_cls_dynptr_read(ctx: *const __sk_buff) -> i32 {
         0,
         0,
     );
-    if check_metadata(meta_have.as_ptr()) {
+    if check_metadata_inl(meta_have.as_ptr()) {
         unsafe {
             test_pass = true;
         }
@@ -298,7 +319,7 @@ extern "C" fn ing_cls_dynptr_slice(ctx: *const __sk_buff) -> i32 {
     }
     let meta_have =
         unsafe { bpf_dynptr_slice(&meta, 0, core::ptr::null_mut(), META_SIZE as u64) as *const u8 };
-    if !meta_have.is_null() && check_metadata(meta_have) {
+    if !meta_have.is_null() && check_metadata_inl(meta_have) {
         unsafe {
             test_pass = true;
         }
@@ -383,7 +404,7 @@ extern "C" fn ing_cls_dynptr_offset_rd(ctx: *const __sk_buff) -> i32 {
         vcopy(dst, src, CHUNK_LEN);
     }
 
-    if check_metadata(meta_have.as_ptr()) {
+    if check_metadata_inl(meta_have.as_ptr()) {
         unsafe {
             test_pass = true;
         }
@@ -582,7 +603,7 @@ extern "C" fn clone_data_meta_survives_data_write(ctx: *const __sk_buff) -> i32 
     if (unsafe { eth.add(1) } as *const u8) <= data_end
         && is_test_packet_tc(ctx)
         && (unsafe { meta_have.add(META_SIZE) } as *const u8) <= (eth as *const u8)
-        && check_metadata(meta_have)
+        && check_metadata_inl(meta_have)
     {
         unsafe {
             core::ptr::write_unaligned(core::ptr::addr_of_mut!((*eth).h_proto), 42u16);
@@ -602,7 +623,7 @@ extern "C" fn clone_data_meta_survives_meta_write(ctx: *const __sk_buff) -> i32 
     if (unsafe { eth.add(1) } as *const u8) <= data_end
         && is_test_packet_tc(ctx)
         && (unsafe { meta_have.add(META_SIZE) } as *const u8) <= (eth as *const u8)
-        && check_metadata(meta_have)
+        && check_metadata_inl(meta_have)
     {
         unsafe {
             core::ptr::write_volatile(meta_have, 42u8);
@@ -642,7 +663,7 @@ extern "C" fn clone_meta_dynptr_survives_data_slice_write(ctx: *const __sk_buff)
         0,
         0,
     );
-    if check_metadata(meta_have.as_ptr()) {
+    if check_metadata_inl(meta_have.as_ptr()) {
         unsafe {
             test_pass = true;
         }
@@ -668,7 +689,7 @@ extern "C" fn clone_meta_dynptr_survives_meta_slice_write(ctx: *const __sk_buff)
         return TC_ACT_SHOT;
     }
 
-    if check_metadata(meta_have) {
+    if check_metadata_inl(meta_have) {
         unsafe {
             test_pass = true;
         }
@@ -701,7 +722,7 @@ extern "C" fn clone_meta_dynptr_rw_before_data_dynptr_write(ctx: *const __sk_buf
         0,
         0,
     );
-    if err != 0 || !check_metadata(meta_have.as_ptr()) {
+    if err != 0 || !check_metadata_inl(meta_have.as_ptr()) {
         return TC_ACT_SHOT;
     }
 
@@ -758,7 +779,7 @@ extern "C" fn clone_meta_dynptr_rw_before_meta_dynptr_write(ctx: *const __sk_buf
         0,
         0,
     );
-    if err != 0 || !check_metadata(meta_have.as_ptr()) {
+    if err != 0 || !check_metadata_inl(meta_have.as_ptr()) {
         return TC_ACT_SHOT;
     }
 
@@ -824,7 +845,7 @@ extern "C" fn helper_skb_vlan_push_pop(ctx: *const __sk_buff) -> i32 {
     if bpf_skb_vlan_push(ctx as *mut c_void, 0, 207) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 
@@ -851,7 +872,7 @@ extern "C" fn helper_skb_adjust_room(ctx: *const __sk_buff) -> i32 {
     if bpf_skb_adjust_room(ctx as *const c_void, 1, BPF_ADJ_ROOM_MAC, 0) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 
@@ -859,7 +880,7 @@ extern "C" fn helper_skb_adjust_room(ctx: *const __sk_buff) -> i32 {
     if bpf_skb_adjust_room(ctx as *const c_void, -1, BPF_ADJ_ROOM_MAC, 0) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 
@@ -884,7 +905,7 @@ extern "C" fn helper_skb_change_head_tail(ctx: *const __sk_buff) -> i32 {
     if bpf_skb_change_head(ctx as *const c_void, 1, 0) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 
@@ -892,7 +913,7 @@ extern "C" fn helper_skb_change_head_tail(ctx: *const __sk_buff) -> i32 {
     if bpf_skb_change_head(ctx as *const c_void, 256, 0) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 
@@ -917,14 +938,14 @@ extern "C" fn helper_skb_change_proto(ctx: *const __sk_buff) -> i32 {
     if bpf_skb_change_proto(ctx as *const c_void, ETH_P_IPV6.to_be(), 0) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 
     if bpf_skb_change_proto(ctx as *const c_void, ETH_P_IP.to_be(), 0) != 0 {
         return TC_ACT_SHOT;
     }
-    if !check_skb_metadata(ctx) {
+    if !check_skb_metadata_inl(ctx) {
         return TC_ACT_SHOT;
     }
 

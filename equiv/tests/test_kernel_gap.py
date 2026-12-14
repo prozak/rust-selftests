@@ -71,6 +71,47 @@ def test_object_overlap_headers_loader_consumers_and_new_tags(kernel, tmp_path):
     assert "+int new_loader;" in report["test_loader"][0]["diff"]
 
 
+def test_header_drift_follows_quoted_includes_transitively():
+    progs = gap.BPF + "/progs/"
+    tree = {
+        progs + "direct.c": b'#include "shared.h"\n',
+        progs + "shared.h": b"int shared;\n",
+        progs + "chain.c": b'#include "outer.h"\n',
+        progs + "outer.h": b'# include "inner.h"\n',
+        progs + "inner.h": b"int inner;\n",
+        progs + "top.c": b'#ifdef X\n#include "top.h"\n#endif\n',
+        gap.BPF + "/top.h": b"int top;\n",
+        progs + "both.c": b'#include "shared.h"\nint both;\n',
+        progs + "calm.c": b'#include "vmlinux.h"\n#include <bpf/bpf_helpers.h>\n#include "still.h"\n',
+        progs + "still.h": b"int still;\n",
+        progs + "untranslated.c": b'#include "shared.h"\n',
+        progs + "loop.c": b'#include "ping.h"\n',
+        progs + "ping.h": b'#include "pong.h"\n',
+        progs + "pong.h": b'#include "ping.h"\n',
+    }
+    after = dict(tree)
+    after[progs + "shared.h"] = b"int shared = 1;\n"
+    after[progs + "inner.h"] = b"int inner = 1;\n"
+    after[gap.BPF + "/top.h"] = b"int top = 1;\n"
+    after[progs + "both.c"] = b'#include "shared.h"\nint both = 1;\n'
+    assert gap.includes(tree, progs + "loop.c") == {progs + "ping.h", progs + "pong.h"}
+    assert gap.includes(tree, progs + "calm.c") == {progs + "still.h"}
+    assert gap.includes({progs + "up.c": b'#include "../top.h"\n', gap.BPF + "/top.h": b""},
+                        progs + "up.c") == {gap.BPF + "/top.h"}
+    translations = {"direct", "chain", "top", "both", "calm", "loop"}
+    report = gap.compare(tree, after, translations, {})
+    assert report["header_drift"] == [
+        {"name": "both", "source_changed": True, "headers": [progs + "shared.h"]},
+        {"name": "chain", "source_changed": False, "headers": [progs + "inner.h"]},
+        {"name": "direct", "source_changed": False, "headers": [progs + "shared.h"]},
+        {"name": "top", "source_changed": False, "headers": [gap.BPF + "/top.h"]},
+    ]
+    report.update(base_commit="b", candidate_commit="c", patches=[])
+    text = gap.markdown(report)
+    assert "## Translations including a changed header (4)" in text
+    assert "| direct | unchanged | `progs/shared.h` |" in text
+
+
 def patches(repo, directory, count=2):
     directory.mkdir()
     names = []

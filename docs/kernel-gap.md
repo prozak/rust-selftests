@@ -31,7 +31,8 @@ as `already_applied`. Missing inputs are errors, not successful checks.
 - Diffs for changed translations, all selftest headers, `test_loader`,
   and C test consumers. JSON also retains every changed object's diff.
 - Translations whose C source includes, directly or transitively, a
-  selftests header that changed (`header_drift`).
+  selftests file that changed (`header_drift`): a header or any other
+  included file, such as another object's `.c`.
 - Ordered x86 patch results and SHA-256 hashes of the checked patches.
 
 Tag counts are textual review hints, not a substitute for preprocessing,
@@ -43,15 +44,24 @@ the old translation name. Coverage includes explicitly listed non-targets
 in the raw upstream denominator, consistently with the bump analysis.
 
 The header list names every translated object whose `progs/<name>.c`
-reaches a changed, added or removed header. Quoted includes are followed
-textually through the selftests tree in both snapshots, resolved against
-the including file's directory, then `progs/`, then the selftests root.
-A conditional include therefore counts, and headers outside the tree
-(vmlinux.h, libbpf) never do. At a bump this list, not only the
-modified-objects list, is what gets reviewed: its `unchanged` rows are
-translations whose own .c did not change, which used to be missed (the
-`strobemeta.h` twins of issue #91). The JSON key is `header_drift`; it is
-additive, so the schema version stays 1.
+reaches a changed, added or removed file. Any included file counts, not
+only headers: `test_cls_redirect_subprogs.c` includes
+`test_cls_redirect.c`, so a change to the latter lists
+`test_cls_redirect_subprogs` even though its own .c is unchanged. The
+object's own .c never counts as its included file; its change is the
+`Own .c` column (`source_changed`). Includes are followed textually
+through the selftests tree in both snapshots. A quoted name resolves
+against the including file's directory, then `progs/`, then the
+selftests root; an angle-bracket name (`<bpf_sockopt_helpers.h>`, used by
+the `sendmsg*_prog`/`recvmsg*_prog` objects) only against `progs/` and
+the root, the `-I` directories. A conditional include therefore counts,
+and names not found in the tree (vmlinux.h, libbpf, `<linux/bpf.h>`)
+never do. At a bump this list, not only the modified-objects list, is
+what gets reviewed: its `unchanged` rows are translations whose own .c
+did not change, which used to be missed (the `strobemeta.h` twins of
+issue #91). The JSON key is `header_drift`, and each row's `headers` may
+name a `.c`; the key is additive, so the schema version stays 1 and a
+version-1 report written without it still renders.
 
 Exit status: **0** for a complete report with applicable/already-applied
 patches, **1** for patch conflicts (the report is still written), **2**

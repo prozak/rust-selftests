@@ -18,6 +18,9 @@
 
 // BPF_PROGRAM_ORDER: dummy_prog_42_socket dummy_prog_24_socket dummy_prog_loop1_socket dummy_prog_loop2_socket pointers_for_lookup_hash_array pointers_for_lookup_hash_array__1 pointers_for_lookup_hash_array__2 lookup_hash_map_in_map lookup_hash_map_in_map__1 lookup_hash_map_in_map__2 pointers_for_lookup_tail_tail_1 pointers_for_lookup_tail_tail_2
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{bpf_map, bpf_object, test_tags};
 use core::ffi::c_void;
 

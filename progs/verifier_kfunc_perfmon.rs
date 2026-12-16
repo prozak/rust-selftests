@@ -20,6 +20,9 @@
 
 // BPF_PROGRAM_ORDER: rdonly_cast_noperfmon probe_read_kernel_dynptr_noperfmon stream_vprintk_noperfmon get_kmem_cache_noperfmon subprog_untrusted_read arg_untrusted_read_noperfmon
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{arg_tags, bpf_object, test_tags};
 use core::ffi::c_void;
 
@@ -67,7 +70,6 @@ static mut user_ptr: *mut c_void = core::ptr::null_mut();
 #[allow(non_upper_case_globals)]
 static mut kaddr: u64 = 0;
 
-#[link_section = ".rodata.str"]
 #[allow(non_upper_case_globals)]
 #[export_name = "stream_vprintk_noperfmon.___fmt"]
 static stream_vprintk_noperfmon____fmt: [i8; 4] = [37, 112, 66, 0];

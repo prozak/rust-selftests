@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #![no_std]
 #![no_main]
+#![allow(function_casts_as_integer)]
 
 // Translation of tools/testing/selftests/bpf/progs/verifier_kfunc_packet_access.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
@@ -20,6 +21,9 @@
 // the C's anonymous types, named here; scripts/btf_anon.py clears
 // the names in the object's BTF
 // BTF_ANON
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;

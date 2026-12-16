@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #![no_std]
 #![no_main]
+#![allow(function_casts_as_integer)]
 
 // Translation of tools/testing/selftests/bpf/progs/verifier_lsm_init_xattr.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
@@ -18,6 +19,9 @@
 // with the C object instruction by instruction.
 
 // BPF_PROGRAM_ORDER: reject_count_write allow_count_read reject_unchecked_xattrs reject_unchecked_qstr allow_spilled_count reject_forged_count reject_stack_count reject_other_ctx_arg reject_null_count reject_shifted_count reject_var_shifted_count reject_ctx_forged_count claim_via_subprog allow_count_via_subprog reject_shifted_xattrs reject_sleepable reject_lsm_cgroup reject_wrong_hook
+
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
 
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;

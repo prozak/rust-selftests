@@ -17,6 +17,9 @@
 // scripts/translint.py's naked-verbatim check compares the built object
 // with the C object instruction by instruction.
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 // (from the hand file)
 // BTF_TYPE_ID: test_flex_batch_id local struct test_flex_batch
 

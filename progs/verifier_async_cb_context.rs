@@ -20,6 +20,9 @@
 
 // BPF_PROGRAM_ORDER: timer_cb timer_non_sleepable_prog timer_sleepable_prog timer_sys_bpf_cb timer_sys_bpf_prog timer_sys_close_cb timer_sys_close_prog timer_btf_find_cb timer_btf_find_prog syscall_sys_bpf_prog syscall_sys_close_prog syscall_btf_find_prog wq_cb wq_non_sleepable_prog wq_sleepable_prog wq_global_acquire wq_global_rcu_cb wq_global_rcu_prog wq_global_rcu_lock_cb wq_global_rcu_lock_prog wq_global_no_rcu wq_global_no_rcu_cb wq_global_no_rcu_prog task_work_cb task_work_non_sleepable_prog task_work_sleepable_prog
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{bpf_map, bpf_object, btf_type_tags, test_tags};
 use btf_macros::btf;
 use core::ffi::c_void;

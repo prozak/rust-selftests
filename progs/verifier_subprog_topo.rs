@@ -21,6 +21,9 @@
 
 // BPF_PROGRAM_ORDER: linear_b linear_a topo_linear diamond_c diamond_b diamond_a topo_diamond static_leaf global_a topo_mixed shared_leaf global_b topo_shared dup_leaf topo_dup_calls loop_cb topo_loop_cb loop_cb2_leaf loop_cb2 topo_loop_cb_chain topo_no_calls
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;
 

@@ -18,6 +18,9 @@
 
 // BPF_PROGRAM_ORDER: sub main
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{test_tags};
 use core::ffi::c_void;
 

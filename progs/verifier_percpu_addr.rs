@@ -47,6 +47,7 @@ test_tags! {
 
 #[link_section = ".percpu"]
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut percpu_data: i32 = 0;
 
 #[link_section = "raw_tp"]

@@ -21,6 +21,9 @@
 
 // BPF_PROGRAM_ORDER: padding_subprog target_subprog call_large_imm_test
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{test_tags};
 use core::ffi::c_void;
 
@@ -31,6 +34,7 @@ test_tags! {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut call_happened: i32 = 0;
 
 include!("hand/verifier_call_large_imm.rs");

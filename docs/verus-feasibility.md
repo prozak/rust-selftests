@@ -188,14 +188,13 @@ time including discovering the patterns.
 | program | property | proved | trusted wrappers | Verus run | minutes | broken variant rejected |
 |---|---|---|---|---|---|---|
 | `test_sysctl_loop1` (bounded loops over arrays) | `name[i]`, `tcp_mem_name[i]`, `tcp_mem[i]`, `tcp_mem[0..2]` in bounds; every `bpf_strtoul` reads `value[off..off+7]` inside the 196-byte `value` (`off <= 7*i`, 28 iterations), whatever the helpers return and whatever the volatile reloads of `ret` give | 9 items (2 loop invariants + decreases, 1 `requires`, 1 bit-vector lemma) | 4: ctx field load, volatile store, volatile load, `strtoul_at` (pointer arithmetic + helper call) | 0.9 s | ~15 (study) + wiring | `while i <= name.len()`: `precondition not met: index in bounds for this access` at line 105; mask `& 0xf` (study): `precondition not satisfied ... requires off + MAX_ULONG_STR_LEN <= MAX_VALUE_STR_LEN` |
+| `test_stack_var_off` (variable stack offsets) | the write offset `len` and the read offset `last` (both `& 0xf`) are below 16, so the one-byte store and load stay inside the 16-byte `stack_buf`; the 4-byte copy loop reads `input[i]` with `i < 4` and writes `stack_buf[i]` with `i < 16`; whatever `test_pid`, `input` and `bpf_get_current_pid_tgid` give | 5 verified (3 `requires`, on `input_rd`, `stack_wr`, `stack_rd`, checked at 5 call sites; 1 bit-vector lemma `forall x: u64. (x & 0xf) < 16`; no loop invariant: the `for` range gives `i < 4`) | 5: static mut load of `test_pid`, volatile load of `input[i]`, volatile store to `stack_buf[off]`, volatile load of `stack_buf[off]`, static mut store of `probe_res` | 0.9 s | ~10 (study) + ~4 (unattended run) | `last` masked `& 0x1f`: `precondition not satisfied ... requires 0 <= off < STACK_BUF_LEN` at the `stack_rd` call (line 131), 4 verified, 1 errors; copy loop `0..5`: rejected the same way at the `input_rd` call (both from the translator's report, not rerun) |
 
 Studied but not in the repository yet (each proved, same BPF instructions in
-the study's rustc-only comparison): `test_stack_var_off` (variable stack
-offsets stay inside the 16-byte buffer; 6 wrappers, ~10 min), `skb_pkt_end`
-(`ip->protocol`, `tcp->dest`, `tcp->urg_ptr` inside `[data, data_end)`, `data +
-54` cannot overflow; 7 wrappers, ~20 min), `test_btf_newkv` (lookup result
-dereferenced only after the null check, counter wrap intended; 3 wrappers,
-~10 min).
+the study's rustc-only comparison): `skb_pkt_end` (`ip->protocol`,
+`tcp->dest`, `tcp->urg_ptr` inside `[data, data_end)`, `data + 54` cannot
+overflow; 7 wrappers, ~20 min), `test_btf_newkv` (lookup result dereferenced
+only after the null check, counter wrap intended; 3 wrappers, ~10 min).
 
 ## 6. How this relates to the kernel verifier and the Z3 prover
 

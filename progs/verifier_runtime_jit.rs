@@ -18,6 +18,9 @@
 
 // BPF_PROGRAM_ORDER: dummy_prog_42_socket dummy_prog_24_socket dummy_prog_loop1_socket dummy_prog_loop2_socket call_within_bounds_prog_once call_within_bounds_prog_loop call_within_bounds_no_prog call_within_bounds_key_2 _2_key_2_first_branch _2_key_2_second_branch _0_key_2_first_branch _0_key_2_second_branch bounds_different_maps_first_branch bounds_different_maps_second_branch tail_call_out_of_bounds negative_index_to_tail_call _32bit_index_to_tail_call
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{bpf_object, test_tags};
 use core::ffi::c_void;
 

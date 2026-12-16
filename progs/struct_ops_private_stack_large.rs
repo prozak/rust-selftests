@@ -37,6 +37,8 @@ struct bpf_testmod_ops3 {
     test_arena_nullable: *const c_void,
     test_arena_stack: *const c_void,
     test_arena_multislot: *const c_void,
+    test_arena_member: *const c_void,
+    test_nullable: *const c_void,
 }
 
 #[no_mangle]
@@ -46,7 +48,7 @@ static mut val: i64 = 0;
 #[link_section = ".struct_ops"]
 #[no_mangle]
 #[allow(non_upper_case_globals)]
-static mut testmod_1: bpf_testmod_ops3 = bpf_testmod_ops3 { test_1: test_1, test_2: core::ptr::null(), test_arena: core::ptr::null(), test_arena_nullable: core::ptr::null(), test_arena_stack: core::ptr::null(), test_arena_multislot: core::ptr::null() };
+static mut testmod_1: bpf_testmod_ops3 = bpf_testmod_ops3 { test_1: test_1, test_2: core::ptr::null(), test_arena: core::ptr::null(), test_arena_nullable: core::ptr::null(), test_arena_stack: core::ptr::null(), test_arena_multislot: core::ptr::null(), test_arena_member: core::ptr::null(), test_nullable: core::ptr::null() };
 
 #[no_mangle]
 #[inline(never)]

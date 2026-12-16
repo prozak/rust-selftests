@@ -1,0 +1,96 @@
+# Task classes for unattended runs
+
+A task class is a KIND of task the user approved once. Each class has one parent issue
+(labels `auto-ok` + `task-class`) whose body is a checklist of instances, kept up to date by
+`scripts/agent_seed.py` (run by the nightly; `--dry-run` shows what it would change). An
+unattended run (docs/agent-run-prompt.md) takes ONE instance: the first unticked line that
+no open pull request claims (`python3 scripts/agent_queue.py --open-prs` lists them; a
+claim is the instance's name in a branch name or title, or its file among the changed files).
+
+Rules for every class:
+
+- Branch `auto/<parent issue>-<instance name>`; the pull request title starts with the
+  instance's name. The plan comment ("In simple words") goes on the parent issue, one short
+  paragraph, naming the instance.
+- Never edit anything in `scripts/protected-files`. No waiver, no known-bad entry, no
+  baseline reseed, no pin bump, nothing sent upstream. A prover or gate defect found on the
+  way is a finding (class F form), not a fix.
+- Never tick or edit the checklist: the seed script does it. A run reports through the pull
+  request or through one of the two comment forms below, which the script reads.
+- Parking (two failed attempts, or a protected file is needed): a comment on the parent
+  issue that contains ``Parked by an unattended run: `<name>` `` followed by what was
+  tried, the error text and what a person must decide. The label of the parent issue stays.
+  `OUTCOME: parked #<parent>`.
+- A class issue labelled `checklist` may have several open pull requests at once, one per
+  instance. One without it (class A) has one open pull request at a time.
+
+## A. Clean-up that leaves the built object unchanged (#83)
+
+- **Instance:** one translation file, ranked by `agent_seed.py` (copied definitions,
+  `allow` attributes, `unsafe` count). Generated files and `progs/idiomatic/` are not
+  instances.
+- **Work:** shared definitions in place of copies, formatting, fewer `unsafe` blocks,
+  dropped `#![allow]` lines that are no longer needed. Nothing that changes behaviour.
+- **Batch:** ONE pull request per window, with up to 10 files from the top of the list;
+  while it is open the class is passed over.
+- **Done check:** for every file in the batch the md5 of `bld/<name>.bpf.o` after the
+  change equals its `rust_md5` in `qemu/gate/baseline.tsv`, and `scripts/accept.sh <names>`
+  exits 0. No baseline row changes: a pull request of this class that touches a baseline
+  file is wrong.
+- **Never:** keep a file in the batch whose object changed. Take the change back for that
+  file (it stays unticked) or, when the reason is worth a person's look, park it.
+- **A shared definition** goes where TRANSLATING.md says shared code lives; a new shared
+  file used by fewer than three translations is not worth it.
+
+## B. Idiomatic variant (#110): NOT APPROVED YET
+
+Waits for the pilot #122. Instances will come from the survey (#112); done check
+`scripts/accept.sh idiomatic/<n>`; a variant that will not build, load or pass is a finding.
+
+## C. Verus copy (#111): NOT APPROVED YET
+
+Waits for the pilot #123. Done check `make verus-<n>`, one deliberately broken bound
+rejected, a row in the notes.
+
+## D. Lint warnings
+
+- **Instance:** one object with at least one `WARN` from `python3 scripts/translint.py <name>`.
+- **Work:** make the translation match the C so the warning goes; or, when the warning is
+  wrong for this object, a `// translint: allow(<class>)` line with the reason (TRANSLATING.md).
+  Check the C source and the C object before deciding which.
+- **Done check:** the listed warnings no longer print, `scripts/accept.sh <name>` exits 0.
+- **Never:** edit `translint.py` to silence a warning (a wrong lint is a finding).
+
+## E. Translation repairs
+
+- **Instances:** the lists in the existing issues #89 (twins that differ from their C), #69
+  (generated files that drift from `naked_gen.py`) and #86; they are hand-written
+  checklists labelled `checklist`, not generated. One listed item per run.
+- **Done check:** `scripts/accept.sh <name>` exits 0; the pull request says what differed
+  from the C and what the object has now.
+- **Parking** goes on that issue, in the form above.
+
+## F. Findings, no change
+
+- **Instance:** an open `review-finding` issue (`#<n>`), or an object whose prover verdict
+  is BAIL, ERROR, UNKNOWN or TIMEOUT.
+- **Work:** `investigator` only. No branch, no pull request, no file changed.
+- **Done check:** a comment on the parent issue that contains ``Finding: `<name>` ``, then
+  the finding: file and line, what is wrong or why the prover stops, what a fix would
+  touch, and whether an existing issue covers it (#71, #28, #13 for prover bails: add the
+  object's name there too when it is the same cause). For an instance that is an issue,
+  post the finding there as well and replace that issue's `review-finding` label with
+  `needs-user`. `OUTCOME: commented #<parent>`.
+- **Never:** change the label of the parent issue.
+
+## Rebasing a stale `auto/*` pull request
+
+Not a class with a list: `agent_queue.py --open-prs` marks a pull request `conflict` when
+it no longer merges (`unknown` means GitHub has not computed it yet: ask again after a few
+seconds). A run may take that as its item when no candidate instance is ahead
+of it in roadmap order: check the branch out, `git rebase origin/main`; for a conflict in a
+baseline file take main's side and let `scripts/accept.sh <names>` rewrite that pull
+request's own rows; any other conflict that is not obvious: park with a comment on the pull
+request. When accept exits 0: `git push --force-with-lease` to that branch only, and a
+comment on the pull request saying what was rebased. A refused push is a parked item.
+`OUTCOME: pr <url>`.

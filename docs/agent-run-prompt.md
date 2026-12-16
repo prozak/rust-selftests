@@ -21,9 +21,17 @@ the work" and "Standing constraints".
    - is not already noted as parked or done in the issue's comments
      (`gh issue view N --json title,body,comments`), and
    - can be finished without editing a path in that file or anything in
-     `scripts/protected-files`.
-   An issue that lists several independent items (#89): one item of it, not
-   the issue. No such item among the candidates: `OUTCOME: nothing`.
+     `scripts/protected-files`. A line `path[name]` in that file is one row
+     of a baseline (one object): it blocks only an item for that object, not
+     the baseline file.
+   An issue that lists several independent items (label `checklist` or
+   `task-class`): one item of it, not the issue: the first unticked one that
+   no open pull request claims (`python3 scripts/agent_queue.py --open-prs`).
+   For a `task-class` issue the rules of its class in
+   `docs/agent-task-classes.md` apply in full, including how to park and how
+   to report a finding; read that section before you start. A pull request
+   marked `conflict` in that listing can be the item ("Rebasing" there).
+   No such item among the candidates: `OUTCOME: nothing`.
 3. Work it by the `auto-ok` rule of CLAUDE.md: plan as a comment on the issue
    opening with "In simple words"; branch `auto/<issue>-<slug>` from `main`;
    the agents do the hands-on work; only you run the gate, the prover and

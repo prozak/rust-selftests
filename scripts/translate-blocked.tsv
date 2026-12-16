@@ -1,0 +1,115 @@
+# Objects a class G run (docs/agent-task-classes.md) must not try: a written blocker (issue or doc) or no gate oracle.
+# Columns: name<TAB>issue<TAB>reason. Deleting a line unblocks the object.
+aggregate_arg_func	64	aggregate args by value: rustc BPF ABI differs from clang
+aggregate_arg_kfunc	64	aggregate args by value: rustc BPF ABI differs from clang
+arena_data_ptrs	86	naked_gen output wrong: arena addend, alignment, static symbols
+btf__core_reloc_arrays	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___diff_arr_dim	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___diff_arr_val_sz	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___equiv_zero_sz_arr	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___err_bad_signed_arr_elem_sz	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___err_bad_zero_sz_arr	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___err_non_array	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___err_too_shallow	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___err_too_small	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___err_wrong_val_type	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_arrays___fixed_arr	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_bitfields	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_bitfields___bit_sz_change	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_bitfields___bitfield_vs_int	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_bitfields___err_too_big_bitfield	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_bitfields___just_big_enough	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enum64val	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enum64val___diff	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enum64val___err_missing	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enum64val___val3_missing	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enumval	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enumval___diff	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enumval___err_missing	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_enumval___val3_missing	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_existence	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_existence___minimal	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_existence___wrong_field_defs	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_flavors	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_flavors__err_wrong_name	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_ints	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_ints___bool	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_ints___reverse_sign	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_mods	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_mods___mod_swap	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_mods___typedefs	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___anon_embed	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___dup_compat_types	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_array_container	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_array_field	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_dup_incompat_types	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_missing_container	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_missing_field	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_nonstruct_container	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_partial_match_dups	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___err_too_deep	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___extra_nesting	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_nesting___struct_union_mixup	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives___diff_enum_def	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives___diff_func_proto	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives___diff_ptr_type	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives___err_non_enum	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives___err_non_int	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_primitives___err_non_ptr	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_ptr_as_arr	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_ptr_as_arr___diff_sz	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_size	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_size___diff_offs	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_size___diff_sz	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_size___err_ambiguous	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_based	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_based___all_missing	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_based___diff	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_based___diff_sz	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_based___fn_wrong_args	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_based___incompat	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_id	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__core_reloc_type_id___missing_targets	19	CO-RE target BTF only; gate sees no consumer (name built by #name)
+btf__stack_arg_precision	-	no oracle: gate consumer search (scripts/swap-and-test.sh:178) misses __btf_func_path
+btf__verifier_stack_arg_order	-	no oracle: gate consumer search (scripts/swap-and-test.sh:178) misses __btf_func_path
+btf_data	-	no consumer: build-time BTF input of resolve_btfids (Makefile.runner:83)
+btf_dump_test_case_bitfields	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
+btf_dump_test_case_multidim	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
+btf_dump_test_case_namespacing	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
+btf_dump_test_case_ordering	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
+btf_dump_test_case_packing	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
+btf_dump_test_case_padding	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
+compute_live_registers	86	naked_gen: unsigned __int128 return unsupported
+many_progs	86	naked_gen: void-typed __weak ksym extern unsupported
+patch_list	86	naked_gen: non-literal asm template unsupported
+struct_ops_arena_member	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_fail__mismatch	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_fail__mismatch_mem	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_fail__no_arena	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_fail__union	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_fail__write	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_fail__xchg	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_arena_member_render	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_nullable	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_nullable_fail	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_nullable_fail__percpu	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_nullable_probed__plain	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_nullable_probed__scalar	85	test skips in guest: bpf_testmod BTF lacks type tags
+struct_ops_nullable_probed__untrusted	85	test skips in guest: bpf_testmod BTF lacks type tags
+test_core_reloc_arrays	16	array-index CO-RE relocation missing in pipeline
+test_core_reloc_bitfields_direct	90	CO-RE bitfield read relocations not emitted from Rust
+test_core_reloc_bitfields_probed	90	CO-RE bitfield read relocations not emitted from Rust
+test_core_reloc_ptr_as_arr	16	btf crate has no array-index CO-RE relocation
+test_core_reloc_size	16	FIELD_BYTE_SIZE relocation not lowered (only offset/exists)
+test_log_fixup	16	bpf_core_field_size (FIELD_BYTE_SIZE) not lowered; deliberately broken relos
+test_sockhash_kern	-	no consumer: only the standalone test_sockmap binary loads it (test_sockmap.c:47)
+test_sockmap_kern	-	no consumer: only the standalone test_sockmap binary loads it (test_sockmap.c:47)
+tracing_struct_int128_tgt	64	__int128 aggregates passed by value (ABI class, per #16)
+tracing_struct_int128_tracer	64	__int128 aggregates passed by value (ABI class, per #16)
+uptr_map_failure	86	naked_gen BTF_C_VOID marker breaks btf_rename (rustc __uptr BTF)
+verifier_aggregate_arg	64	aggregate args by value: rustc BPF ABI differs from clang
+verifier_aggregate_ret	64	aggregate returns in R0:R2: rustc BPF ABI differs from clang
+verifier_bitfield_write	64	CO-RE bitfield write needs bitfield BTF Rust cannot define
+verifier_loop_need	86	naked_gen: aggregate struct return unsupported (#64)

@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import agent_seed as sd  # noqa: E402
 import nightly_report as nr  # noqa: E402
 
-A, D, F = sd.CLASSES["A"], sd.CLASSES["D"], sd.CLASSES["F"]
+A, D, F, G = sd.CLASSES["A"], sd.CLASSES["D"], sd.CLASSES["F"], sd.CLASSES["G"]
 
 
 class Gh:
@@ -75,7 +75,8 @@ def test_marker_lines_are_exact():
     assert A.marker() == "<!-- agent-seed class=A review=low -->"
     assert D.marker() == "<!-- agent-seed class=D review=low -->"
     assert F.marker() == "<!-- agent-seed class=F -->"
-    for cls in (A, D, F):
+    assert G.marker() == "<!-- agent-seed class=G -->"
+    for cls in (A, D, F, G):
         assert sd.MARKER_RE.match(cls.marker()).group(1) == cls.letter
 
 
@@ -226,18 +227,20 @@ def run(monkeypatch, capsys):
 
 
 SOME = {"A": [("a1", "1 allow attribute")], "D": [("d1", "padding")],
-        "F": [("#7", "a finding"), ("f1", "BAIL: x")]}
+        "F": [("#7", "a finding"), ("f1", "BAIL: x")],
+        "G": [("g1", "12 lines, 1 program, 0 failure tests")]}
 
 
 def test_missing_parents_are_created_with_their_labels(run):
     code, out, err, gh = run(instances=SOME)
     assert code == 0, err
     creates = [(args, body) for args, body in gh.writes if args[1] == "create"]
-    assert len(creates) == 3 and len(gh.writes) == 3
+    assert len(creates) == 4 and len(gh.writes) == 4
     by_title = {args[args.index("--title") + 1]: (args, body) for args, body in creates}
     for cls, labels in [(A, ["auto-ok", "task-class"]),
                         (D, ["auto-ok", "task-class", "checklist"]),
-                        (F, ["auto-ok", "task-class", "checklist"])]:
+                        (F, ["auto-ok", "task-class", "checklist"]),
+                        (G, ["auto-ok", "task-class", "checklist"])]:
         args, body = by_title[cls.title]
         assert [args[i + 1] for i, a in enumerate(args) if a == "--label"] == labels
         assert body.splitlines()[0] == cls.marker()
@@ -328,7 +331,7 @@ def test_disabled_class_asked_explicitly_exits_1(run):
     code, out, err, gh = run(["--class", "B"])
     assert code == 1 and "class B is not approved yet" in err
     assert gh.writes == []
-    assert [c.letter for c in sd.CLASSES.values() if c.enabled] == ["A", "D", "F"]
+    assert [c.letter for c in sd.CLASSES.values() if c.enabled] == ["A", "D", "F", "G"]
     for letter in "BCE":
         with pytest.raises(NotImplementedError):
             sd.CLASSES[letter].instances()
@@ -345,7 +348,7 @@ def test_one_failing_class_does_not_stop_the_others(run):
     assert code == 1
     assert "agent-seed: class A skipped: translint: exit 2" in err
     titles = [args[args.index("--title") + 1] for args, _ in gh.writes]
-    assert titles == [D.title, F.title]
+    assert titles == [D.title, F.title, G.title]
 
 
 def test_gh_failure_exits_1(run):
@@ -500,6 +503,7 @@ def test_class_f_from_baseline_and_issues(monkeypatch, tmp_path):
     assert gh.calls == [["api", "--paginate", sd.REVIEW_FINDINGS]]
     assert "labels=review-finding&state=open" in sd.REVIEW_FINDINGS
     assert F.files is None and A.files is sd.object_files and D.files is sd.object_files
+    assert G.files is sd.object_files and G.review is None and G.multi_pr
 
 
 def test_class_f_missing_baseline_skips_the_class(run, monkeypatch, tmp_path):
@@ -507,3 +511,87 @@ def test_class_f_missing_baseline_skips_the_class(run, monkeypatch, tmp_path):
     code, out, err, gh = run(["--class", "F,D"], instances={"D": SOME["D"]})
     assert code == 1 and "class F skipped" in err and "baseline.tsv" in err
     assert [args[args.index("--title") + 1] for args, _ in gh.writes] == [D.title]
+
+
+# --- class G: new translations ----------------------------------------------
+
+C_DIR = ".build/bpf-next/tools/testing/selftests/bpf/progs"
+
+
+def c_source(repo, name, lines, programs=0, failures=0):
+    """A C program of exactly LINES lines with PROGRAMS `SEC(` lines and
+    FAILURES lines that name __failure."""
+    body = ["SEC(\"tc\")"] * programs + ["__failure __msg(\"x\")"] * failures
+    body += ["// filler"] * (lines - len(body))
+    write(repo, f"{C_DIR}/{name}.c", "".join(line + "\n" for line in body))
+
+
+@pytest.fixture
+def pool(tmp_path):
+    c_source(tmp_path, "translated", 5, 1)
+    write(tmp_path, "progs/translated.rs", "// done\n")
+    c_source(tmp_path, "kasan", 4, 1)
+    write(tmp_path, "scripts/non-targets.tsv",
+          "# name\treason\nkasan\tRequires a KASAN kernel configuration\n")
+    c_source(tmp_path, "blocked", 6, 2)
+    c_source(tmp_path, "mixed", 40, 3, 2)
+    c_source(tmp_path, "one", 2, 1, 1)
+    c_source(tmp_path, "tiny", 1)
+    c_source(tmp_path, "zeta", 7, 2)
+    c_source(tmp_path, "alpha", 7, 0)
+    c_source(tmp_path, "btf__core_reloc_x", 3)
+    c_source(tmp_path, "btf__with_prog", 9, 1)
+    # A sub-directory of progs/idiomatic does not make the object translated.
+    write(tmp_path, "progs/idiomatic/zeta.rs", "// variant\n")
+    return tmp_path
+
+
+def test_class_g_pool_order_and_reasons(pool):
+    write(pool, "scripts/translate-blocked.tsv",
+          "# name\tissue\treason\n\nblocked\t#140\tneeds a build pass\n")
+    assert sd.class_g_instances(pool) == [
+        ("tiny", "1 line, 0 programs, 0 failure tests"),
+        ("one", "2 lines, 1 program, 1 failure test"),
+        ("btf__core_reloc_x", "3 lines, type fixture (batch)"),
+        ("alpha", "7 lines, 0 programs, 0 failure tests"),
+        ("zeta", "7 lines, 2 programs, 0 failure tests"),
+        ("btf__with_prog", "9 lines, 1 program, 0 failure tests"),
+        ("mixed", "40 lines, 3 programs, 2 failure tests"),
+    ]
+
+
+@pytest.mark.parametrize("blocked", [None, "", "# name\tissue\treason\n\n"])
+def test_class_g_missing_or_empty_blocked_file_blocks_nothing(pool, blocked):
+    if blocked is not None:
+        write(pool, "scripts/translate-blocked.tsv", blocked)
+    names = [name for name, _ in sd.class_g_instances(pool)]
+    assert "blocked" in names and "translated" not in names and "kasan" not in names
+
+
+def test_class_g_default_repo_and_missing_c_sources(pool, monkeypatch, tmp_path):
+    monkeypatch.setattr(sd, "REPO", pool)
+    assert [name for name, _ in sd.class_g_instances()][:3] == ["tiny", "one", "btf__core_reloc_x"]
+    with pytest.raises(RuntimeError, match="no C sources at .*a worktree has no .build"):
+        sd.class_g_instances(tmp_path / "worktree")
+
+
+def test_class_g_without_c_sources_skips_the_class(run, monkeypatch, tmp_path):
+    monkeypatch.setattr(sd, "REPO", tmp_path)
+    code, out, err, gh = run(["--class", "G,D"], instances={"D": SOME["D"]})
+    assert code == 1 and "agent-seed: class G skipped: no C sources at" in err
+    assert [args[args.index("--title") + 1] for args, _ in gh.writes] == [D.title]
+
+
+def test_class_g_merged_translation_is_ticked(run):
+    # The merged pull request added progs/g1.rs, so g1 has left the pool too.
+    old = body_of(G, [("g1", "12 lines, 1 program, 0 failure tests"), ("g2", "w")])
+    pulls = [dict(number=60, merged_at="2026-12-20T00:00:00Z", head=dict(ref="auto/160-g1"))]
+    files = {60: ["progs/g1.rs", "qemu/gate/baseline.tsv"]}
+    code, out, err, gh = run(["--class", "G"], instances={"G": [("g2", "w")]},
+                             parents=[parent(160, G, old.split("\n", 1)[1])],
+                             pulls=pulls, files=files)
+    assert code == 0, err
+    (args, body), = gh.writes
+    assert section(body, "Instances") == ["- [ ] `g2`: w"]
+    assert section(body, "Done") == ["- [x] `g1`: 12 lines, 1 program, 0 failure tests "
+                                     "(merged #60)"]

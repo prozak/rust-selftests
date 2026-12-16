@@ -2,7 +2,7 @@
 """Keep one parent issue per approved task class up to date: a checklist of
 the class's open instances, computed from what the tools already report.
 
-    agent_seed.py [--dry-run] [--verbose] [--class A,D,F] [--limit N]
+    agent_seed.py [--dry-run] [--verbose] [--class A,D,F,G] [--limit N]
 
 A task class (docs/agent-task-classes.md) is a kind of work the unattended
 runner may take without a hand-written issue per item. For each class this
@@ -31,7 +31,10 @@ it is when gh fails. --dry-run reads but writes nothing and prints what it
 would do; --verbose also prints the would-be body.
 
 Every gh call goes through nightly_report.gh(), which the tests replace;
-class D's translint run goes through run_translint().
+class D's translint run goes through run_translint(). Class G reads the C
+sources under .build/ (a worktree has none: the class is skipped there) and
+leaves out the names in scripts/non-targets.tsv and
+scripts/translate-blocked.tsv (name, issue, reason; may be missing).
 """
 import argparse
 from collections import Counter
@@ -298,6 +301,54 @@ def class_f_instances(repo=None):
     return out
 
 
+C_PROGS = ".build/bpf-next/tools/testing/selftests/bpf/progs"
+NON_TARGETS = "scripts/non-targets.tsv"
+BLOCKED = "scripts/translate-blocked.tsv"
+SEC_RE = re.compile(r"^SEC\(", re.M)
+
+
+def first_column(path):
+    """The names in column 1 of a tab-separated file (`#` comments and blank
+    lines skipped); an empty set when the file does not exist."""
+    try:
+        text = path.read_text(errors="replace")
+    except FileNotFoundError:
+        return set()
+    names = set()
+    for line in text.splitlines():
+        name = line.split("\t", 1)[0].strip()
+        if name and not name.startswith("#"):
+            names.add(name)
+    return names
+
+
+def class_g_instances(repo=None):
+    """The untranslated pool as scripts/survey.sh sees it: C programs with no
+    progs/<name>.rs, not in scripts/non-targets.tsv nor in
+    scripts/translate-blocked.tsv; smallest first, then by name."""
+    repo = repo or REPO
+    c_dir = repo / C_PROGS
+    if not c_dir.is_dir():
+        raise RuntimeError(f"no C sources at {c_dir} (a worktree has no .build/)")
+    skip = first_column(repo / NON_TARGETS) | first_column(repo / BLOCKED)
+    rows = []
+    for path in sorted(c_dir.glob("*.c")):
+        name = path.stem
+        if name in skip or (repo / "progs" / f"{name}.rs").exists():
+            continue
+        text = path.read_text(errors="replace")
+        lines = text.count("\n")
+        programs = len(SEC_RE.findall(text))
+        failures = sum(1 for line in text.splitlines() if "__failure" in line)
+        if programs == 0 and name.startswith("btf__"):
+            why = f"{plural(lines, 'line')}, type fixture (batch)"
+        else:
+            why = (f"{plural(lines, 'line')}, {plural(programs, 'program')}, "
+                   f"{plural(failures, 'failure test')}")
+        rows.append((lines, name, why))
+    return [(name, why) for _, name, why in sorted(rows)]
+
+
 def not_approved(letter):
     def instances(repo=None):
         raise NotImplementedError(f"class {letter} is not approved yet")
@@ -337,6 +388,15 @@ CLASSES = {c.letter: c for c in [
            "For an instance that is an issue, also post it there and replace that issue's "
            "`review-finding` label by `needs-user`."],
           class_f_instances, None, enabled=True, multi_pr=True),
+    Class("G", "Task class G: new translations",
+          ["One untranslated object per pull request; `btf__*` type fixtures (marked batch) "
+           "go up to 10 to a pull request.",
+           "Done: `scripts/accept.sh <names>` exits 0, each new gate row is PASS and no "
+           "prover row is INEQUIV; the baselines gain the object's rows and change nowhere "
+           "else.",
+           "Park instead of adding a build pass, marker, Makefile, generator, non-target, "
+           "known-bad or waiver change; name the blocker."],
+          class_g_instances, object_files, enabled=True, multi_pr=True),
 ]}
 
 
@@ -557,7 +617,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true",
                     help="read, but write nothing: print what would be created or edited")
     ap.add_argument("--verbose", action="store_true", help="also print each new body")
-    ap.add_argument("--class", dest="classes", type=letters, metavar="A,D,F",
+    ap.add_argument("--class", dest="classes", type=letters, metavar="A,D,F,G",
                     help="the classes to seed (default: every enabled one)")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT, metavar="N",
                     help=f"unticked instances listed per class (default {DEFAULT_LIMIT})")

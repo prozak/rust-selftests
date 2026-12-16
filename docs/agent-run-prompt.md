@@ -25,8 +25,10 @@ the work" and "Standing constraints".
      of a baseline (one object): it blocks only an item for that object, not
      the baseline file.
    An issue that lists several independent items (label `checklist` or
-   `task-class`): one item of it, not the issue: the first unticked one that
-   no open pull request claims (`python3 scripts/agent_queue.py --open-prs`).
+   `task-class`): one item of it (or one batch, where
+   `docs/agent-task-classes.md` allows a batch), not the issue: the first
+   unticked one that no open pull request claims
+   (`python3 scripts/agent_queue.py --open-prs`).
    For a `task-class` issue the rules of its class in
    `docs/agent-task-classes.md` apply in full, including how to park and how
    to report a finding; read that section before you start. A pull request
@@ -53,7 +55,9 @@ the work" and "Standing constraints".
 
 ## Rules
 
-- ONE item, then stop. Do not start a second one.
+- ONE item, then stop. Do not start a second one. A batch that
+  `docs/agent-task-classes.md` allows (one pull request for several listed
+  files) is one item.
 - Never run `rm`, `mv`, `curl`, `wget`, `sudo`, `git stash`, `make test-<name>`
   or anything that installs a swap; never edit a protected file; never retry
   an action that was refused: park the item instead.

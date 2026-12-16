@@ -65,10 +65,18 @@ rejected, a row in the notes.
 
 - **Instances:** the lists in the existing issues #89 (twins that differ from their C), #69
   (generated files that drift from `naked_gen.py`) and #86; they are hand-written
-  checklists labelled `checklist`, not generated. One listed item per run.
+  checklists labelled `checklist`, not generated. One listed item per run for #89 and
+  #86; one batch per run for #69 (below).
 - **Done check:** `scripts/accept.sh <name>` exits 0; the pull request says what differed
   from the C and what the object has now.
 - **Parking** goes on that issue, in the form above.
+- **Batch (#69 only):** one pull request holds up to 10 of the listed files, taken in name
+  order, skipping files an open pull request already has (the open pull request file list
+  the run was given, `python3 scripts/agent_queue.py --open-pr-files`). Branch
+  `auto/69-batch-<first name>`; the title lists the names (or the first name and the count
+  when that is too long). `scripts/accept.sh <all names>` must exit 0. A file that fails
+  leaves the batch (take its change back) and is parked in the usual form; the rest goes
+  ahead. The review level stays the default, because the objects' BTF changes.
 
 ## F. Findings, no change
 
@@ -82,6 +90,29 @@ rejected, a row in the notes.
   post the finding there as well and replace that issue's `review-finding` label with
   `needs-user`. `OUTCOME: commented #<parent>`.
 - **Never:** change the label of the parent issue.
+
+## G. New translation
+
+The list is the untranslated pool of `scripts/survey.sh`, smallest first, less the objects
+in `scripts/translate-blocked.tsv` (tab-separated: name, issue, reason; `#` comments): the
+objects with a known blocker. Deleting a line there unblocks the object at the next seed
+run (a name already ticked on the class issue, for example parked, stays ticked).
+
+- **Instance:** one object from the list (a C program with no `progs/<name>.rs`). `btf__*`
+  type fixtures with no program: up to 10 to a pull request, branch
+  `auto/<parent>-batch-<first name>`.
+- **Work:** one `translator` per object, by TRANSLATING.md; `test_tags!` copied from the C;
+  for a fixture, follow the existing `progs/btf__core_reloc_misc.rs`.
+- **Done check:** `scripts/accept.sh <names>` exits 0; the object's new row in
+  `qemu/gate/baseline.tsv` says PASS (NO-ORACLE or FAIL is not done: park) and its prover
+  row, if it has one, is not INEQUIV. The pull request adds the object's baseline rows and
+  changes no other row.
+- **Allowed besides the translation:** additive bindings in `bpf-rs-core` that leave the
+  md5 of every existing `bld/*.bpf.o` as recorded in the gate baseline.
+- **Park instead:** a new build pass or marker, a Makefile change, a generator change, an
+  entry in non-targets, known-bad or waivers, or two failed attempts. The park note names
+  the blocker, so a person can add the object to `scripts/translate-blocked.tsv`.
+- **Never:** edit `scripts/translate-blocked.tsv`.
 
 ## Rebasing a stale `auto/*` pull request
 

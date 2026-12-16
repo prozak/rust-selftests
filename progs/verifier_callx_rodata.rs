@@ -8,7 +8,7 @@
 // Translation of tools/testing/selftests/bpf/progs/verifier_callx_rodata.c, GENERATED
 // by scripts/naked_gen.py --with-c-bodies (bpf-rs-core idiom), except the
 // function(s) with C bodies, translated by hand in progs/hand/verifier_callx_rodata.rs
-// (include!d below): op_a, op_b, op_c, op_d, op_e, op_f, op_g, op_h, callx_rodata_table_of_ops, global_add3, __kfunc_btf_root, pull_data, calls_pull_data, global_calls_pull_data, op0, op1, op2, op3, op4, op5, op6, op7, op8, op9, op10, op11, op12, op13, op14, op15, callx_c_table, callx_c_table_null_check, use_shape, callx_c_ops_mixed_with_data, callx_c_ops_selected, call_by_switch, callx_c_switch_table, callx_c_packed_struct.
+// (include!d below): op_a, op_b, op_c, op_d, op_e, op_f, op_g, op_h, callx_rodata_table_of_ops, global_add3, pull_data, calls_pull_data, global_calls_pull_data, op0, op1, op2, op3, op4, op5, op6, op7, op8, op9, op10, op11, op12, op13, op14, op15, callx_c_table, callx_c_table_null_check, use_shape, callx_c_ops_mixed_with_data, callx_c_ops_selected, call_by_switch, callx_c_switch_table, callx_c_packed_struct.
 // Every other function in the C
 // source is `__naked` hand-written BPF asm, carried here verbatim as
 // `// BPF_NAKED:` raw asm (scripts/naked_abi.py) with bpf_misc.h's operands
@@ -1549,6 +1549,17 @@ extern "C" fn callx_rodata_recursion() {
             selfcall = sym selfcall,
             options(nostack)
         );
+    }
+}
+
+// __kfunc_btf_root: the C's reference to each kfunc the asm calls, for its
+// BTF prototype (llc emits one only for a real call or address load).
+#[no_mangle]
+#[inline(never)]
+extern "C" fn __kfunc_btf_root() {
+    unsafe {
+        bpf_preempt_disable();
+        bpf_preempt_enable();
     }
 }
 

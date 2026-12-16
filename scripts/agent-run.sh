@@ -11,8 +11,12 @@
 # The window stops on an empty queue, too little time or money left, the
 # nightly or a gate starting, an item in trouble or an item that did
 # nothing. After an item that opened a pull request, a `/code-review` of it
-# posts inline comments and, when there are any, one fix round follows
-# (docs/agent-fix-prompt.md); either step in trouble ends the window too.
+# (at the level the issue's agent-seed marker asks for, else
+# $AGENT_REVIEW_LEVEL) posts inline comments and, when there are any, one
+# fix round follows (docs/agent-fix-prompt.md); either step in trouble ends
+# the window too. When item 1 of a window did nothing, the queue's
+# fingerprint (agent_queue.py --fingerprint) goes to agent/nothing-fingerprint
+# and later windows skip without starting claude while it is unchanged.
 # Every step is timed by the runner (`minutes=` in its meta file).
 # scripts/agent_report.py then records the window in agent/runs.tsv and
 # posts on #31. A window that does not start is recorded with
@@ -26,9 +30,9 @@
 #   AGENT_PROC_ROOT=/proc (for the tests: where the attended-session check
 #   looks for claude processes).
 # Usage: scripts/agent-run.sh [--dry-run]   (--dry-run: the checks and the
-#        queue lookup only; prints every check, the candidates and the
-#        commands for item 1 and its review and fix steps; fetches, locks,
-#        creates and reports nothing)
+#        queue lookup only; prints every check, the fingerprint
+#        comparison, the candidates and the commands for item 1 and its
+#        review and fix steps; fetches, locks, creates and reports nothing)
 set -u
 # claude lives in ~/.local/bin, which the systemd user environment lacks.
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
@@ -288,6 +292,26 @@ check_pushed() {
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 window="agent/$stamp"
 
+# `<fingerprint> <stamp>` of the last window whose item 1 did nothing, or an
+# empty line. Sets `fingerprint` (empty when agent_queue.py fails) and skips
+# when it is the stored one.
+NOTHING="$AGENT/nothing-fingerprint"
+check_fingerprint() {
+  local last="" last_stamp=""
+  if ! fingerprint=$(python3 scripts/agent_queue.py --fingerprint) \
+     || ! [[ $fingerprint =~ ^[0-9a-f]{64}$ ]]; then
+    fingerprint=""
+    say "fingerprint unknown (agent_queue.py --fingerprint failed)"
+    return 0
+  fi
+  [ ! -f "$NOTHING" ] || read -r last last_stamp < "$NOTHING"
+  if [ -n "$last" ] && [ "$fingerprint" = "$last" ]; then
+    skip "nothing changed since window ${last_stamp:-?} found nothing to do"
+  elif [ "$dry_run" = 1 ]; then
+    say "fingerprint differs from the last empty window"
+  fi
+}
+
 # The `claude -p` command for PROMPT with a MINUTES timeout and a USD budget;
 # sets `cmd`.
 claude_cmd() {
@@ -301,7 +325,8 @@ claude_cmd() {
 item_prompt() {
   echo "Read docs/agent-run-prompt.md and follow it. Candidate issues: $2. Files changed by open auto pull requests: $window/$1.open-pr-files (empty file: none)."
 }
-review_prompt() { echo "/code-review $REVIEW_LEVEL $1 --comment"; }
+# The review prompt at LEVEL for pull request PULL.
+review_prompt() { echo "/code-review $1 $2 --comment"; }
 fix_prompt() { echo "Read docs/agent-fix-prompt.md and follow it. Pull request: $1."; }
 
 # The smaller of two amounts (two decimals) / of two whole numbers.
@@ -317,6 +342,7 @@ show_cmd() {
 
 if [ "$dry_run" = 1 ]; then
   check_pushed
+  check_fingerprint
   if candidates=$(python3 scripts/agent_queue.py --verbose --exclude ""); then
     read -r -a words <<< "$candidates"
     candidates="${words[*]}"
@@ -330,7 +356,7 @@ if [ "$dry_run" = 1 ]; then
   claude_cmd "$(item_prompt 1 "$candidates")" "$WINDOW_MIN" "$left_usd" "<uuidgen>"
   show_cmd "would run" "$window/1"
   if [ "$REVIEW" = 1 ]; then
-    claude_cmd "$(review_prompt "<pr>")" "$(min_int "$WINDOW_MIN" "$REVIEW_MIN")" \
+    claude_cmd "$(review_prompt "$REVIEW_LEVEL" "<pr>")" "$(min_int "$WINDOW_MIN" "$REVIEW_MIN")" \
       "$(min_usd "$left_usd" "$REVIEW_USD")" "<uuidgen>"
     show_cmd "would run after a pull request" "$window/1.review"
     claude_cmd "$(fix_prompt "<pr>")" "$(min_int "$WINDOW_MIN" "$FIX_MIN")" \
@@ -351,6 +377,7 @@ if ! GIT_TERMINAL_PROMPT=0 timeout 300 git fetch --quiet --prune origin < /dev/n
 fi
 git merge --quiet --ff-only origin/main || skip "main cannot be fast-forwarded to origin/main"
 check_pushed
+check_fingerprint
 
 # --------------------------------------------------------------- the window
 
@@ -399,12 +426,13 @@ parse_line() {
   spent=$(awk -v s="$spent" -v c="$cost" 'BEGIN { printf "%.4f", s + c }')
 }
 
-# STEP (review or fix) of item N's pull request PULL. Returns 0 when it ran
-# cleanly, 2 when it was skipped for lack of time or money, 1 (with `stop`
-# set) when the window must end. A review sets `findings`: the number of
+# STEP (review or fix) of item N's pull request PULL (a review at LEVEL).
+# Returns 0 when it ran cleanly, 2 when it was skipped for lack of time or
+# money, 1 (with `stop` set) when the window must end. A review sets `findings`: the number of
 # inline review comments on the pull request afterwards, or `?`.
 run_step() {
-  local step=$1 n=$2 pull=$3 max_min max_usd prompt minutes usd base session
+  local step=$1 n=$2 pull=$3 level=${4:-$REVIEW_LEVEL} max_min max_usd prompt minutes usd
+  local base session
   local cleanup clean line cost trouble outcome issue pr
   left
   if [ "$left_min" -lt "$STEP_LEFT_MIN" ] || less "$left_usd" "$STEP_LEFT_USD"; then
@@ -412,7 +440,7 @@ run_step() {
     return 2
   fi
   if [ "$step" = review ]; then
-    max_min=$REVIEW_MIN max_usd=$REVIEW_USD prompt=$(review_prompt "$pull")
+    max_min=$REVIEW_MIN max_usd=$REVIEW_USD prompt=$(review_prompt "$level" "$pull")
   else
     max_min=$FIX_MIN max_usd=$FIX_USD prompt=$(fix_prompt "$pull")
   fi
@@ -512,12 +540,26 @@ while :; do
   fi
   say "item $n: $line"
   parse_line "$line"
-  add_tried "$issue"
-  while IFS= read -r b; do
-    [ -n "$b" ] || continue
-    printf '%s\n' "$before" | command grep -qxF -- "$b" && continue
-    [[ $b =~ ^auto/([0-9]+)- ]] && add_tried "${BASH_REMATCH[1]}"
-  done < <(auto_branches)
+  if [ "$n" = 1 ]; then
+    case $outcome in
+      nothing|none)
+        # Item 1 found nothing to do: later windows skip while nothing changes.
+        if [ "$trouble" = 0 ] && [ "$clean" = 0 ] && [ -n "$fingerprint" ]; then
+          printf '%s %s\n' "$fingerprint" "$stamp" > "$NOTHING" || exit 1
+        fi ;;
+      *) [ ! -s "$NOTHING" ] || printf '\n' > "$NOTHING" || exit 1 ;;
+    esac
+  fi
+  # A pull request does not end its issue for the window: the queue passes
+  # it over while the pull request is open, unless it is a checklist issue.
+  if [ "$outcome" != pr ]; then
+    add_tried "$issue"
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      printf '%s\n' "$before" | command grep -qxF -- "$b" && continue
+      [[ $b =~ ^auto/([0-9]+)- ]] && add_tried "${BASH_REMATCH[1]}"
+    done < <(auto_branches)
+  fi
   if [ "$clean" != 0 ]; then
     stop="the checkout is not back on a clean main after item $n"
     break
@@ -534,8 +576,15 @@ while :; do
     say "item $n: review step skipped: no pull request number in the item's line"
     continue
   fi
+  # The issue's agent-seed marker may ask for its own review level.
+  level=$REVIEW_LEVEL
+  if [[ $issue =~ ^[0-9]+$ ]] && asked=$(python3 scripts/agent_queue.py --review-level "$issue"); then
+    case $asked in
+      low|medium|high) level=$asked; say "item $n: review level $level (issue #$issue)" ;;
+    esac
+  fi
   findings="?"
-  run_step review "$n" "$pr"
+  run_step review "$n" "$pr" "$level"
   status=$?
   [ "$status" = 1 ] && break
   if [ "$status" = 0 ] && [[ $findings =~ ^[0-9]+$ ]] && [ "$findings" -gt 0 ]; then

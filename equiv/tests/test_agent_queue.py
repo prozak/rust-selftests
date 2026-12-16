@@ -16,23 +16,30 @@ class Gh:
     """Stands in for gh api --paginate: ISSUES and PULLS are returned as
     pages of PAGE items printed one after the other, as gh 2.45 does."""
 
-    def __init__(self, issues=(), pulls=(), files=None, comments=None, page=2, fail=False):
+    def __init__(self, issues=(), pulls=(), files=None, comments=None, objects=None, page=2,
+                 fail=False):
         self.issues, self.pulls, self.page, self.fail = list(issues), list(pulls), page, fail
         self.files = files or {}
         self.comments = comments or {}
+        self.objects = objects or {}
         self.calls = []
 
     def __call__(self, args, input=None):
         self.calls.append(list(args))
         if self.fail:
             raise RuntimeError(f"gh {' '.join(args)}: exit 1: HTTP 502")
+        if len(args) == 2 and args[0] == "api":
+            # A single GET: OBJECTS maps the path to the JSON object.
+            return json.dumps(self.objects[args[1]]) + "\n"
         assert args[:2] == ["api", "--paginate"]
         files = re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/(\d+)/files\?per_page=100",
                              args[2])
         comments = re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/(\d+)/comments\?per_page=100",
                                 args[2])
         if files:
-            items = [dict(filename=f, status="modified") for f in self.files[int(files[1])]]
+            # A file is its name, or the whole entry (with a `patch`).
+            items = [f if isinstance(f, dict) else dict(filename=f, status="modified")
+                     for f in self.files[int(files[1])]]
         elif comments:
             items = [dict(id=i, body="Nit (optional)")
                      for i in range(self.comments[int(comments[1])])]
@@ -46,8 +53,12 @@ def issue(n, **extra):
     return dict(number=n, title=f"issue {n}", **extra)
 
 
-def pull(n, ref):
-    return dict(number=n, head=dict(ref=ref))
+def pull(n, ref, title=None):
+    return dict(number=n, head=dict(ref=ref), title=title or f"pull {n}")
+
+
+def labelled(n, *labels, **extra):
+    return issue(n, labels=[dict(name=name) for name in labels], **extra)
 
 
 @pytest.fixture
@@ -170,3 +181,165 @@ def test_pr_comments_counts_inline_comments_over_pages(run):
 def test_pr_comments_gh_failure_exits_1(run):
     code, out, err, _ = run(["--pr-comments", "120"], fail=True)
     assert code == 1 and out == "" and "HTTP 502" in err
+
+
+# ------------------------------------------------------- checklist issues
+
+def test_checklist_issue_is_offered_beside_its_open_pull_request(run):
+    issues = [labelled(12, "auto-ok", "checklist"), labelled(89, "auto-ok"), issue(20)]
+    pulls = [pull(94, "auto/12-first-item"), pull(95, "auto/12-second-item"),
+             pull(96, "auto/89-x")]
+    code, out, err, _ = run(["--verbose"], issues=issues, pulls=pulls)
+    assert code == 0 and out == "12 20\n"
+    assert err == "#89: open pull request #96 (auto/89-x)\n"
+    # --exclude still excludes a checklist issue.
+    code, out, err, _ = run(["--verbose", "--exclude", "12"], issues=issues, pulls=pulls)
+    assert out == "20\n"
+    assert err == "#12: already tried in this window\n#89: open pull request #96 (auto/89-x)\n"
+
+
+# ------------------------------------------------------- baseline row keys
+
+GATE = "qemu/gate/baseline.tsv"
+PROOF = "equiv/results/baseline.tsv"
+
+
+def test_open_pr_files_names_the_changed_baseline_rows(run):
+    gate_patch = ("@@ -1,4 +1,4 @@\n"
+                  " # name\trust_md5\tc_md5\n"
+                  "-# name\told header\n"
+                  "+# name\tnew header\n"
+                  " access_map_in_map\taf79\t5c3c\n"
+                  "-idiomatic/test_rdonly_maps\t11\t22\tPASS\n"
+                  "+idiomatic/test_rdonly_maps\t33\t22\tPASS\n"
+                  "+new_object\t44\t55\tPASS\n"
+                  "\\ No newline at end of file\n")
+    proof_patch = ("--- a/equiv/results/baseline.tsv\n+++ b/equiv/results/baseline.tsv\n"
+                   "@@ -9 +9 @@\n-kfree_skb\tx\tEQUIV\n+kfree_skb\ty\tEQUIV\n")
+    files = {94: [dict(filename=GATE, patch=gate_patch), dict(filename=PROOF, patch=proof_patch),
+                  dict(filename="progs/new_object.rs", patch="+fn main() {}\n")],
+             # Large diff: GitHub leaves the patch out, the line is the whole file.
+             96: [dict(filename=GATE), "scripts/translint.py"]}
+    code, out, err, _ = run(["--open-pr-files"],
+                            pulls=[pull(94, "auto/12-a"), pull(96, "auto/21-b")], files=files)
+    assert code == 0 and err == ""
+    assert out == (f"{PROOF}[kfree_skb]\t#94\n"
+                   "progs/new_object.rs\t#94\n"
+                   f"{GATE}\t#96\n"
+                   f"{GATE}[idiomatic/test_rdonly_maps]\t#94\n"
+                   f"{GATE}[new_object]\t#94\n"
+                   "scripts/translint.py\t#96\n")
+
+
+def test_changed_rows_skips_headers_context_and_comments():
+    assert aq.changed_rows("--- a/x\n+++ b/x\n@@ -1 +1 @@\n ctx\tA\n-#c\n+# c\n-a/b\tX\n+a/b\tY\n"
+                           "+\n") == {"a/b"}
+
+
+def test_baseline_patch_without_rows_stands_for_the_whole_file(run):
+    files = {94: [dict(filename=GATE, patch="@@ -1 +1 @@\n-# name\ta\n+# name\tb\n")]}
+    code, out, _, _ = run(["--open-pr-files"], pulls=[pull(94, "auto/12-a")], files=files)
+    assert code == 0 and out == f"{GATE}\t#94\n"
+
+
+# ------------------------------------------------------------- --open-prs
+
+def detail(n, mergeable, state):
+    return {f"repos/{{owner}}/{{repo}}/pulls/{n}": dict(number=n, mergeable=mergeable,
+                                                      mergeable_state=state)}
+
+
+def test_open_prs_lists_auto_pull_requests_with_their_merge_state(run):
+    pulls = [pull(97, "auto/30-c", "Unknown\tone"), pull(94, "auto/12-a", "Conflicting"),
+             pull(95, "feature/x"), pull(96, "auto/21-b", "Clean"), pull(98, "auto/31-d", "Dirty")]
+    objects = {**detail(94, False, "dirty"), **detail(96, True, "clean"),
+               **detail(97, None, "unknown"), **detail(98, None, "dirty")}
+    code, out, err, gh = run(["--open-prs"], pulls=pulls, objects=objects)
+    assert code == 0 and err == ""
+    assert out == ("#94\tauto/12-a\tconflict\tConflicting\n"
+                   "#96\tauto/21-b\tok\tClean\n"
+                   "#97\tauto/30-c\tunknown\tUnknown one\n"
+                   "#98\tauto/31-d\tconflict\tDirty\n")
+    assert gh.calls[0] == ["api", "--paginate", aq.PULLS]
+    assert sorted(c[1] for c in gh.calls[1:]) == sorted(objects)
+    assert all(len(c) == 2 for c in gh.calls[1:])
+
+
+def test_open_prs_gh_failure_exits_1(run):
+    code, out, err, _ = run(["--open-prs"], fail=True)
+    assert code == 1 and out == "" and "HTTP 502" in err
+
+
+# --------------------------------------------------------- --review-level
+
+ISSUE_12 = "repos/{owner}/{repo}/issues/12"
+
+
+@pytest.mark.parametrize("body, level", [
+    ("Class issue.\n<!-- agent-seed class=A review=low -->\n- [ ] one\n", "low"),
+    ("<!--agent-seed class=B\n  review=high\n-->", "high"),
+    ("<!-- agent-seed class=A review=medium -->", "medium"),
+    ("<!-- agent-seed class=A -->\nreview=low", ""),
+    ("<!-- other review=low -->", ""),
+    ("<!-- agent-seed class=A review=max -->", ""),
+    ("no marker", ""),
+    (None, ""),
+])
+def test_review_level_from_the_seed_marker(run, body, level):
+    code, out, err, gh = run(["--review-level", "12"],
+                             objects={ISSUE_12: dict(number=12, body=body)})
+    assert code == 0 and out == f"{level}\n" and err == ""
+    assert gh.calls == [["api", ISSUE_12]]
+
+
+def test_review_level_gh_failure_exits_1(run):
+    code, out, err, _ = run(["--review-level", "12"], fail=True)
+    assert code == 1 and out == "" and "HTTP 502" in err
+
+
+# ----------------------------------------------------------- --fingerprint
+
+def fingerprint_of(run, monkeypatch, main="c0ffee", **fake):
+    monkeypatch.setattr(aq, "main_commit", lambda: main)
+    code, out, err, _ = run(["--fingerprint"], **fake)
+    assert code == 0 and err == "" and re.fullmatch(r"[0-9a-f]{64}\n", out)
+    return out
+
+
+def test_fingerprint_follows_queue_files_and_main(run, monkeypatch):
+    def state(updated="2026-12-16T05:00:00Z", files=("progs/a.rs",), main="c0ffee",
+              pulls=None):
+        return dict(main=main, issues=[issue(12, updated_at=updated),
+                                       issue(20, updated_at="2026-12-01T00:00:00Z")],
+                    pulls=pulls or [pull(94, "auto/89-x")], files={94: list(files)})
+    base = fingerprint_of(run, monkeypatch, **state())
+    assert fingerprint_of(run, monkeypatch, **state()) == base
+    assert fingerprint_of(run, monkeypatch, **dict(state(), page=1)) == base
+    assert fingerprint_of(run, monkeypatch, **state(updated="2026-12-16T06:00:00Z")) != base
+    assert fingerprint_of(run, monkeypatch, **state(files=("progs/b.rs",))) != base
+    assert fingerprint_of(run, monkeypatch, **state(main="deadbeef")) != base
+    # An open pull request for issue 12 takes it out of the queue.
+    assert fingerprint_of(run, monkeypatch, **state(pulls=[pull(94, "auto/12-x")])) != base
+
+
+def test_fingerprint_failure_exits_1(run, monkeypatch):
+    def broken():
+        raise RuntimeError("git rev-parse origin/main: exit 128: unknown revision")
+    monkeypatch.setattr(aq, "main_commit", broken)
+    code, out, err, _ = run(["--fingerprint"])
+    assert code == 1 and out == "" and "unknown revision" in err
+
+
+def test_main_commit_reads_origin_main_of_the_checkout(monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(cmd=cmd, cwd=kw.get("cwd"))
+        return aq.subprocess.CompletedProcess(cmd, 0, stdout="abc123\n", stderr="")
+    monkeypatch.setattr(aq.subprocess, "run", fake_run)
+    assert aq.main_commit() == "abc123"
+    assert seen == dict(cmd=["git", "rev-parse", "origin/main"], cwd=nr.REPO)
+    monkeypatch.setattr(aq.subprocess, "run", lambda cmd, **kw: aq.subprocess.CompletedProcess(
+        cmd, 128, stdout="", stderr="fatal: bad revision"))
+    with pytest.raises(RuntimeError, match="bad revision"):
+        aq.main_commit()

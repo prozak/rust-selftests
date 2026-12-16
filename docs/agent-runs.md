@@ -33,15 +33,24 @@ It then takes `agent/.lock` for the whole window, runs
 `git fetch --prune origin` and `git merge --ff-only origin/main` (a failure
 of either is a skip), skips when `main` is then not exactly `origin/main`
 (an item's branch is cut from the local `main`, so unpushed commits would
-end up in its pull request; push first), and asks `scripts/agent_queue.py` for the queue: the
+end up in its pull request; push first). It then skips when
+`scripts/agent_queue.py --fingerprint` (a hash of the queue with each
+issue's `updated_at`, the `--open-pr-files` lines and `origin/main`'s
+commit) equals the one stored in `agent/nothing-fingerprint` by the last
+window whose first item did nothing: "nothing changed since window
+<stamp> found nothing to do". When the fingerprint cannot be computed the
+window goes on. Last it asks `scripts/agent_queue.py` for the queue: the
 open `auto-ok` issues that have no open pull request from an `auto/<N>-*`
-branch. An empty queue, or a failed lookup, is a skip too. A skip prints
-`agent: skipped: <reason>` in the journal and appends a row to
-`agent/runs.tsv`; nothing is posted and nothing is spent.
+branch; an issue also labelled `checklist` lists independent items and
+stays in the queue beside its open pull requests. An empty queue, or a
+failed lookup, is a skip too. A skip prints `agent: skipped: <reason>` in
+the journal and appends a row to `agent/runs.tsv`; nothing is posted and
+nothing is spent.
 
 `scripts/agent-run.sh --dry-run` makes the same checks and the queue
 lookup, prints each check's result, `would skip: <reason>` for every check
-that would skip, the candidates and the exact `claude` command for the
+that would skip (the fingerprint's too, or "fingerprint differs from the
+last empty window"), the candidates and the exact `claude` command for the
 first item. It fetches nothing, takes no lock, creates no file and reports
 nothing.
 
@@ -63,17 +72,28 @@ minutes left (the run gets SIGINT, which ends its turn cleanly, and is
 killed two minutes later) and `--max-budget-usd` with the money left. The
 candidates exclude the issues already tried in this window: the issue an
 item reported, and every issue for which it created a local `auto/<N>-*`
-branch. The prompt also names a file listing the paths changed by open
-`auto/*` pull requests, so that an item whose change would conflict with
-one is passed over.
+branch, except after an item that opened a pull request: its issue is left
+to the queue, which passes it over while the pull request is open unless
+it is a checklist issue, whose next item a later run of the window may
+take. The prompt also names a file listing the paths changed by open
+`auto/*` pull requests (`<path>\t#<pull>`; for `qemu/gate/baseline.tsv`
+and `equiv/results/baseline.tsv` one `<path>[<row name>]\t#<pull>` line
+per changed row, the plain line when GitHub gives no patch), so that an
+item whose change would conflict with one is passed over.
+`scripts/agent_queue.py --open-prs` lists those pull requests,
+`#<pull>\t<branch>\t<state>\t<title>` with state `conflict`, `ok` or
+`unknown`.
 
 The window stops before the next item when the queue is empty, when
 fewer than 45 minutes or $8 are left, when the item limit is reached, or
 when the nightly service became active or one of the two locks above is
 held. It stops after an item that is in trouble (see below) or that did
-nothing (`OUTCOME: nothing`, or no OUTCOME line). A cleanly parked item does
-not stop it. After an item that opened a pull request, its review and fix
-round (below) runs before the next item.
+nothing (`OUTCOME: nothing`, or no OUTCOME line). When that was item 1
+and it was not in trouble, the window stores its fingerprint, with its
+stamp, in `agent/nothing-fingerprint`; any other outcome of item 1
+empties the file. A cleanly parked item does not stop it. After an item
+that opened a pull request, its review and fix round (below) runs before
+the next item.
 
 The limits come from the environment of the service or of a hand start:
 
@@ -95,7 +115,10 @@ After an item that ends with `OUTCOME: pr <url>`, is not in trouble and left
 a clean `main`, the runner reviews that pull request and gives it one fix
 round, each in its own fresh `claude -p` with the same flags as an item:
 
-1. **Review**: `claude -p "/code-review <level> <pr> --comment"`, which posts
+1. **Review**: `claude -p "/code-review <level> <pr> --comment"`, at the
+   level the issue's `<!-- agent-seed ... review=low|medium|high -->` marker
+   asks for (`scripts/agent_queue.py --review-level <issue>`), else
+   `AGENT_REVIEW_LEVEL`; it posts
    its findings as inline review comments on the pull request (each starts
    with its class: "Pre-existing (not from this change ...)", "Nit
    (optional)", or a finding about the change). Afterwards the runner counts
@@ -122,7 +145,7 @@ the window's budget either way.
 | variable | default | meaning |
 |---|---|---|
 | `AGENT_REVIEW` | 1 | 0 turns the review and fix round off |
-| `AGENT_REVIEW_LEVEL` | medium | the `/code-review` level: low, medium or high |
+| `AGENT_REVIEW_LEVEL` | medium | the `/code-review` level when the issue's marker names none: low, medium or high |
 | `AGENT_REVIEW_USD` | 6 | a review's budget at most |
 | `AGENT_REVIEW_MIN` | 30 | a review's minutes at most |
 | `AGENT_FIX_USD` | 10 | a fix round's budget at most |
@@ -165,6 +188,8 @@ trouble.
   `<n>.fix.jsonl|.stderr|.meta`: the review and fix steps of item n's pull
   request; their meta has `exit=`, `pr=`, `minutes=`, `cleanup=` when
   needed, and for the review `findings=` (the inline comment count or `?`).
+- `agent/nothing-fingerprint`: `<fingerprint> <stamp>` of the last window
+  whose item 1 did nothing, or an empty line.
 - `agent/runs.tsv`: one row per item, per step (stamp column
   `<stamp>/<n>.review`, `<stamp>/<n>.fix`) and per skipped window.
 - Issue #31: one dated comment per window, a line per item (outcome; the
@@ -178,8 +203,8 @@ trouble.
   starting with `agent: `.
 
 The newest 30 stamped window directories are kept; `runs.tsv`,
-`issues.json`, `.lock` and directories under `agent/` with any other name
-are never deleted.
+`issues.json`, `.lock`, `nothing-fingerprint` and directories under
+`agent/` with any other name are never deleted.
 
 To read an item's whole transcript, take its session id from the `result`
 line of the stream, the trouble comment or `runs.tsv` and run

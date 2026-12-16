@@ -117,7 +117,9 @@ round, each in its own fresh `claude -p` with the same flags as an item:
 
 1. **Review**: `claude -p "/code-review <level> <pr> --comment"`, at the
    level the issue's `<!-- agent-seed ... review=low|medium|high -->` marker
-   asks for (`scripts/agent_queue.py --review-level <issue>`), else
+   asks for, the issue read from the pull request's branch `auto/<issue>-...`
+   (`scripts/agent_queue.py --review-level-pull <pr>`; `--review-level
+   <issue>` when the item's line names the issue), else
    `AGENT_REVIEW_LEVEL`; it posts
    its findings as inline review comments on the pull request (each starts
    with its class: "Pre-existing (not from this change ...)", "Nit

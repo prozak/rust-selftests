@@ -297,6 +297,31 @@ def test_review_level_gh_failure_exits_1(run):
     assert code == 1 and out == "" and "HTTP 502" in err
 
 
+PULL_130 = "repos/{owner}/{repo}/pulls/130"
+
+
+def test_review_level_pull_reads_the_issue_of_the_branch(run):
+    body = "Class issue.\n<!-- agent-seed class=A review=low -->\n"
+    code, out, err, gh = run(["--review-level-pull", "130"],
+                             objects={PULL_130: pull(130, "auto/12-foo"),
+                                      ISSUE_12: dict(number=12, body=body)})
+    assert code == 0 and out == "low\n" and err == ""
+    assert gh.calls == [["api", PULL_130], ["api", ISSUE_12]]
+
+
+@pytest.mark.parametrize("ref", ["fix/12-foo", "auto/foo", "auto/12", None])
+def test_review_level_pull_of_another_branch_is_empty(run, ref):
+    code, out, err, gh = run(["--review-level-pull", "130"],
+                             objects={PULL_130: dict(number=130, head=dict(ref=ref))})
+    assert code == 0 and out == "\n" and err == ""
+    assert gh.calls == [["api", PULL_130]]
+
+
+def test_review_level_pull_gh_failure_exits_1(run):
+    code, out, err, _ = run(["--review-level-pull", "130"], fail=True)
+    assert code == 1 and out == "" and "HTTP 502" in err
+
+
 # ----------------------------------------------------------- --fingerprint
 
 def fingerprint_of(run, monkeypatch, main="c0ffee", **fake):

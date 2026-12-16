@@ -6,6 +6,7 @@
     agent_queue.py --open-prs
     agent_queue.py --pr-comments N
     agent_queue.py --review-level N
+    agent_queue.py --review-level-pull P
     agent_queue.py --fingerprint
 
 The queue is every open issue labelled `auto-ok` that is not in --exclude
@@ -30,6 +31,9 @@ request N (the runner's count of a review's findings).
 `--review-level N` prints the review level issue N asks for in a marker
 `<!-- agent-seed ... review=low|medium|high ... -->` of its body, or an
 empty line.
+`--review-level-pull P` prints the review level of the issue pull request P
+was made for (its branch `auto/N-...`), or an empty line when the branch is
+not of that form.
 `--fingerprint` prints a sha256 of the queue (each candidate with its
 `updated_at`), the `--open-pr-files` lines and origin/main's commit: when it
 is the one a window that found nothing to do saw, the next one may skip.
@@ -186,6 +190,14 @@ def review_level(number):
     return ""
 
 
+def review_level_of_pull(number):
+    """The review level of the issue pull request NUMBER's branch `auto/N-...`
+    names, or "" for any other branch."""
+    branch = (got(f"repos/{{owner}}/{{repo}}/pulls/{number}").get("head") or {}).get("ref") or ""
+    match = BRANCH.match(branch)
+    return review_level(int(match.group(1))) if match else ""
+
+
 def main_commit():
     """The commit origin/main is at in this checkout."""
     proc = subprocess.run(["git", "rev-parse", "origin/main"], capture_output=True, text=True,
@@ -224,6 +236,8 @@ def main(argv=None):
                     help="print the number of inline review comments on pull request N")
     ap.add_argument("--review-level", type=int, metavar="N",
                     help="print the review level issue N's agent-seed marker asks for")
+    ap.add_argument("--review-level-pull", type=int, metavar="P",
+                    help="print the review level of the issue pull request P's branch names")
     ap.add_argument("--open-pr-files", action="store_true",
                     help="print the files open auto/ pull requests change, not the queue")
     ap.add_argument("--open-prs", action="store_true",
@@ -237,6 +251,9 @@ def main(argv=None):
             return 0
         if args.review_level is not None:
             print(review_level(args.review_level))
+            return 0
+        if args.review_level_pull is not None:
+            print(review_level_of_pull(args.review_level_pull))
             return 0
         if args.open_pr_files:
             for path, pull in open_pr_files():

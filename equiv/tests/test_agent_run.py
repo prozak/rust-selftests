@@ -80,6 +80,10 @@ if "--review-level" in sys.argv:
     levels = json.loads(os.environ.get("FAKE_REVIEW_LEVELS", "{}"))
     print(levels.get(sys.argv[sys.argv.index("--review-level") + 1], ""))
     sys.exit(0)
+if "--review-level-pull" in sys.argv:
+    levels = json.loads(os.environ.get("FAKE_PULL_LEVELS", "{}"))
+    print(levels.get(sys.argv[sys.argv.index("--review-level-pull") + 1], ""))
+    sys.exit(0)
 if "--pr-comments" in sys.argv:
     answer = os.environ.get("FAKE_PR_COMMENTS", "0")
     if answer == "fail":
@@ -178,7 +182,7 @@ def checkout(tmp_path):
 
     def run(*args, **extra):
         for key in ["FAKE_ITEMS", "FAKE_REVIEWS", "FAKE_FIXES", "FAKE_QUEUE",
-                    "FAKE_REVIEW_LEVELS"]:
+                    "FAKE_REVIEW_LEVELS", "FAKE_PULL_LEVELS"]:
             if key in extra:
                 extra[key] = json.dumps(extra[key])
         proc = subprocess.run(["bash", str(repo / "scripts/agent-run.sh"), *args],
@@ -676,8 +680,9 @@ def test_review_and_fix_after_a_pull_request(checkout):
     # The steps' costs come off the next item's budget: 40 - 2 - 1.24 - 3.
     assert budget_of(claude[3]) == "33.76"
     assert timeouts(checkout) == ["230m", "30m", "60m", "230m"]
-    assert calls[3:7] == [
+    assert calls[3:8] == [
         ["report", "--item", f"{window}/1.jsonl"],
+        ["queue", "--review-level-pull", "120"],
         ["queue", "--pr-comments", "120"],
         ["report", "--item", f"{window}/1.review.jsonl", "--step", "review"],
         ["report", "--item", f"{window}/1.fix.jsonl", "--step", "fix"]]
@@ -942,3 +947,24 @@ def test_review_level_from_the_issue_marker(checkout, levels, issue, level, aske
     assert [c["kind"] for c in claude] == ["item", "review"]
     assert claude[1]["argv"] == step_argv(f"/code-review {level} 120 --comment", "6.00")
     assert (["queue", "--review-level", "12"] in calls) == asked
+    # The issue named in the line is asked directly, never through the pull request.
+    assert (["queue", "--review-level-pull", "120"] in calls) == (not asked)
+
+
+@pytest.mark.parametrize("levels, level", [
+    ({"120": "low"}, "low"),
+    ({"120": "high"}, "high"),
+    ({}, "medium"),
+    ({"120": "max"}, "medium"),
+])
+def test_review_level_from_the_pull_request_when_the_line_has_no_issue(checkout, levels,
+                                                                        level):
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1", FAKE_ITEMS=[PR_ITEM],
+                                   FAKE_PULL_LEVELS=levels,
+                                   FAKE_REVIEW_LEVELS={"12": "high"})
+    assert proc.returncode == 0, proc.stderr
+    assert "issue=- pr=120" in PR_ITEM["line"]
+    assert [c["kind"] for c in claude] == ["item", "review"]
+    assert claude[1]["argv"] == step_argv(f"/code-review {level} 120 --comment", "6.00")
+    assert ["queue", "--review-level-pull", "120"] in calls
+    assert not [c for c in calls if "--review-level" in c]

@@ -576,11 +576,18 @@ while :; do
     say "item $n: review step skipped: no pull request number in the item's line"
     continue
   fi
-  # The issue's agent-seed marker may ask for its own review level.
+  # The issue's agent-seed marker may ask for its own review level; the item's
+  # line rarely names the issue, so it is usually found from the pull
+  # request's branch auto/<issue>-...
   level=$REVIEW_LEVEL
-  if [[ $issue =~ ^[0-9]+$ ]] && asked=$(python3 scripts/agent_queue.py --review-level "$issue"); then
+  if [[ $issue =~ ^[0-9]+$ ]]; then
+    ask=(--review-level "$issue") from="issue #$issue"
+  else
+    ask=(--review-level-pull "$pr") from="pull request #$pr"
+  fi
+  if asked=$(python3 scripts/agent_queue.py "${ask[@]}"); then
     case $asked in
-      low|medium|high) level=$asked; say "item $n: review level $level (issue #$issue)" ;;
+      low|medium|high) level=$asked; say "item $n: review level $level ($from)" ;;
     esac
   fi
   findings="?"

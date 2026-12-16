@@ -31,8 +31,9 @@ relocation (scripts/naked_verbatim.py).
 A function with a C body is hand work: with --with-c-bodies the generated
 file include!s progs/hand/<name>.rs, which the generator writes once (a
 stub and the C text per such function) and never overwrites. A function
-that only references kfuncs (`__kfunc_btf_root`, `kfunc_root`: a BTF
-prototype for each kfunc the asm calls) is generated whatever its name.
+without a section that only references kfuncs (`__kfunc_btf_root`,
+`kfunc_root`: a BTF prototype for each kfunc the asm calls) is generated
+whatever its name; one with a section is a program, never a root.
 
 What the generator refuses (reported as "unsupported", per file in
 --survey): a kfunc variable (`extern const int x __ksym`), a `.percpu`
@@ -1587,7 +1588,10 @@ class Generator:
         (`__kfunc_btf_root`, `kfunc_root`: a BTF prototype for each kfunc
         the asm calls, since llc emits one only for a real call or address
         load), as [("call", name, [args]) | ("ref", [names])], or None when
-        the body is anything else."""
+        the body is anything else. A function with a section is a program
+        (`SEC("socket") ... { __bpf_trap(); }`), never a root: None."""
+        if f.section:
+            return None
         kfuncs = {name for kind, name, _tid in self.obj.ksyms() if kind == K_FUNC}
         out = []
         for stmt in split_top(f.body, ";"):
@@ -1642,10 +1646,10 @@ class Generator:
                     args.append(re.sub(r"[()]", "", arg))
             calls.append(f"        {name}({', '.join(args)});")
             self.count("root-calls")
-        attrs = "#[no_mangle]\n" + ("" if f.section else "#[inline(never)]\n")
         return (f"// {f.name}: the C's reference to each kfunc the asm calls, for its\n"
                 f"// BTF prototype (llc emits one only for a real call or address load).\n"
-                + attrs + f'extern "C" fn {f.name}() {{\n    unsafe {{\n'
+                + "#[no_mangle]\n#[inline(never)]\n"
+                + f'extern "C" fn {f.name}() {{\n    unsafe {{\n'
                 + "\n".join(calls) + "\n    }\n}")
 
     # -- the file

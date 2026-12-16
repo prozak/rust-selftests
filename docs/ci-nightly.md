@@ -208,8 +208,11 @@ committed state without disturbing other work. It skips the night when:
   `equiv/paths.py`);
 - `agent/.lock` is held: an unattended agent window (`scripts/agent-run.sh`,
   docs/agent-runs.md) is working in the checkout;
-- `equiv/guard.py` or `equiv/check.py` is running: the prover reads the C
-  objects from the shared output, which the nightly restores and checks.
+- `equiv/guard.py` or `equiv/check.py` of this checkout is running (its
+  working directory is in the repository, or it was started by a path into
+  it; another project's script of that name does not count): the prover
+  reads the C objects from the shared output, which the nightly restores
+  and checks.
 
 A skip prints `nightly: skipped: <reason>` and is appended to
 `nightly/skips`. `scripts/nightly-run.sh --dry-run` makes the same checks

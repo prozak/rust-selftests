@@ -143,6 +143,31 @@ lock_free() {
 
 nightly_active() { systemctl --user is-active --quiet "$NIGHTLY_UNIT"; }
 
+# Does a process whose command line matches PATTERN (`pgrep -f`) belong to
+# the repository at ROOT (default $REPO, a physical path)? Yes when its
+# working directory is ROOT or below it, or when an argument matching
+# PATTERN, taken relative to that directory, names a path below ROOT (a
+# script started by its path from elsewhere, and guard.py's check.py
+# children). Another project's scripts/gate.py does not count, nor does a
+# process gone before it is looked at. nightly-run.sh has the same function.
+ours_running() {
+  local pattern=$1 root=${2:-$REPO} pid cwd arg args
+  for pid in $(pgrep -f "$pattern"); do
+    cwd=$(readlink "/proc/$pid/cwd" 2> /dev/null) || continue
+    if [ "$cwd" = "$root" ] || [[ $cwd == "$root"/* ]]; then
+      return 0
+    fi
+    { mapfile -d '' -t args < "/proc/$pid/cmdline"; } 2> /dev/null || continue
+    for arg in "${args[@]}"; do
+      [[ $arg =~ $pattern ]] || continue
+      [[ $arg == /* ]] || arg=$cwd/$arg
+      arg=$(readlink -m -- "$arg") || continue
+      [[ $arg == "$root"/* ]] && return 0
+    done
+  done
+  return 1
+}
+
 # Prints "PID CWD" of a claude process whose working directory is the
 # directory above the repository or anything below it, and returns 0; 1 when
 # there is none. A claude process is one whose comm is `claude` or whose exe
@@ -208,7 +233,7 @@ back_to_main() {
       notes+=("could not check out main")
     fi
   fi
-  if pgrep -f "$HEAVY_RE" > /dev/null; then
+  if ours_running "$HEAVY_RE"; then
     notes+=("a gate or prover is still running (left alone)")
   fi
   now=$(git symbolic-ref --short -q HEAD) || now=""
@@ -251,7 +276,7 @@ fi
 for lock in "${LOCKS[@]}"; do
   if lock_free "$lock"; then ok "lock free: $lock"; else skip "lock held: $lock"; fi
 done
-if pgrep -f "$PROVER_RE" > /dev/null; then
+if ours_running "$PROVER_RE"; then
   skip "the prover is running (equiv/guard.py or equiv/check.py)"
 else
   ok "the prover is not running"
@@ -323,7 +348,7 @@ claude_cmd() {
     --output-format stream-json --verbose)
 }
 item_prompt() {
-  echo "Read docs/agent-run-prompt.md and follow it. Candidate issues: $2. Files changed by open auto pull requests: $window/$1.open-pr-files (empty file: none)."
+  echo "Read docs/agent-run-prompt.md and follow it. Candidate issues: $2. The paths changed by open auto pull requests are listed in $window/$1.open-pr-files, one per line as \`path\` or \`path[row]\` followed by the pull request's number; if that file is empty there are none."
 }
 # The review prompt at LEVEL for pull request PULL.
 review_prompt() { echo "/code-review $1 $2 --comment"; }

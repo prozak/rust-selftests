@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -119,7 +120,6 @@ sys.exit(int(os.environ.get("FAKE_REPORT_EXIT", "0")))
 
 FAKES = {
     "claude": FAKE_CLAUDE,
-    "pgrep": '#!/bin/sh\n[ -e "$HOME/pgrep-hit" ]\n',
     "systemctl": '#!/bin/sh\n[ "$*" = "--user is-active --quiet rust-selftests-nightly.service" ]'
                  ' && [ -e "$HOME/nightly-active" ]\n',
     "uuidgen": f"#!/bin/sh\necho {UUID}\n",
@@ -283,9 +283,55 @@ def test_held_agent_lock_skips(checkout):
     assert windows(checkout.repo) == []
 
 
-def test_prover_running_skips(checkout):
-    (checkout.home / "pgrep-hit").touch()
+@pytest.fixture
+def stand_in():
+    """start(CWD, *ARGS): a sleeping `python3 -c ... ARGS` in directory CWD
+    (its command line names a script that need not exist); start(CWD, SCRIPT,
+    script=True): `python3 SCRIPT`. Each one is killed at the end of the test."""
+    started = []
+
+    def start(cwd, *args, script=False):
+        sleep = [] if script else ["-c", "import time; time.sleep(120)"]
+        argv = [sys.executable, *sleep, *args]
+        started.append(subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        return started[-1]
+    yield start
+    for p in started:
+        p.kill()
+        p.wait()
+
+
+def foreign_project(tmp_path, script):
+    """A directory outside the checkout with its own SCRIPT that sleeps."""
+    other = tmp_path / "other-project"
+    (other / script).parent.mkdir(parents=True, exist_ok=True)
+    (other / script).write_text("import time\ntime.sleep(120)\n")
+    return other
+
+
+@pytest.mark.parametrize("how", ["cwd", "absolute", "relative"])
+def test_prover_running_skips(checkout, stand_in, tmp_path, how):
+    # Ours: started in the checkout, or by a path into it from elsewhere
+    # (guard.py runs check.py by its absolute path from guard's directory).
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    if how == "cwd":
+        stand_in(checkout.repo, "equiv/guard.py", "--jobs", "8")
+    elif how == "absolute":
+        stand_in(elsewhere, str(checkout.repo / "equiv/check.py"), "x")
+    else:
+        stand_in(elsewhere, "../repo/equiv/guard.py")
     skipped(*checkout(), "the prover is running (equiv/guard.py or equiv/check.py)")
+
+
+def test_another_projects_prover_does_not_skip(checkout, stand_in, tmp_path):
+    other = foreign_project(tmp_path, "equiv/guard.py")
+    stand_in(other, "equiv/guard.py", script=True)
+    stand_in(other, "equiv/check.py")
+    proc, calls, claude = checkout("--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    assert "agent: ok: the prover is not running" in proc.stdout.splitlines()
 
 
 def test_nightly_service_active_skips(checkout):
@@ -471,8 +517,9 @@ def test_two_items_until_the_queue_is_empty(checkout):
             zip(claude, ["12 34", "34"], ["40.00", "34.50"]), start=1):
         assert call["argv"] == [
             "-p", "Read docs/agent-run-prompt.md and follow it. Candidate issues: "
-            f"{candidates}. Files changed by open auto pull requests: "
-            f"{window}/{n}.open-pr-files (empty file: none).",
+            f"{candidates}. The paths changed by open auto pull requests are listed in "
+            f"{window}/{n}.open-pr-files, one per line as `path` or `path[row]` followed "
+            "by the pull request's number; if that file is empty there are none.",
             "--model", "fable", "--permission-mode", "auto", "--permission-prompts", "none",
             "--max-budget-usd", budget, "--session-id", UUID,
             "--output-format", "stream-json", "--verbose"]
@@ -604,12 +651,24 @@ def test_clean_branch_left_checked_out(checkout):
     assert len(claude) == 1 and calls[-1][-2:] == ["--stop", "trouble in item 1"]
 
 
-def test_running_gate_is_noted_not_killed(checkout):
-    items = [{"touch": ["pgrep-hit"]}]
-    proc, calls, claude = checkout(FAKE_ITEMS=items)
+def test_running_gate_is_noted_not_killed(checkout, stand_in):
+    # A gate is no reason to skip before the window (its locks are), so the
+    # stand-in may be running from the start.
+    gate = stand_in(checkout.repo, "scripts/gate.py", "--workers", "8")
+    proc, calls, claude = checkout()
     assert proc.returncode == 0, proc.stderr
     _, meta = meta_of(checkout.repo)
     assert meta.endswith("cleanup=a gate or prover is still running (left alone)\n")
+    assert gate.poll() is None
+
+
+def test_another_projects_gate_is_not_noted(checkout, stand_in, tmp_path):
+    other = foreign_project(tmp_path, "scripts/gate.py")
+    stand_in(other, "scripts/gate.py", script=True)
+    proc, calls, claude = checkout()
+    assert proc.returncode == 0, proc.stderr
+    _, meta = meta_of(checkout.repo)
+    assert "cleanup=" not in meta
 
 
 # --------------------------------------------------------- report, retention

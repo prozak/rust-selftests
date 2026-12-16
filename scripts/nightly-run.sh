@@ -72,6 +72,31 @@ lock_free() {
   exit 1
 }
 
+# Does a process whose command line matches PATTERN (`pgrep -f`) belong to
+# the repository at ROOT (default $REPO, a physical path)? Yes when its
+# working directory is ROOT or below it, or when an argument matching
+# PATTERN, taken relative to that directory, names a path below ROOT (a
+# script started by its path from elsewhere, and guard.py's check.py
+# children). Another project's equiv/guard.py does not count, nor does a
+# process gone before it is looked at. agent-run.sh has the same function.
+ours_running() {
+  local pattern=$1 root=${2:-$REPO} pid cwd arg args
+  for pid in $(pgrep -f "$pattern"); do
+    cwd=$(readlink "/proc/$pid/cwd" 2> /dev/null) || continue
+    if [ "$cwd" = "$root" ] || [[ $cwd == "$root"/* ]]; then
+      return 0
+    fi
+    { mapfile -d '' -t args < "/proc/$pid/cmdline"; } 2> /dev/null || continue
+    for arg in "${args[@]}"; do
+      [[ $arg =~ $pattern ]] || continue
+      [[ $arg == /* ]] || arg=$cwd/$arg
+      arg=$(readlink -m -- "$arg") || continue
+      [[ $arg == "$root"/* ]] && return 0
+    done
+  done
+  return 1
+}
+
 # Delete the local auto/* branches that are ancestors of origin/main: their
 # pull request was merged and GitHub already deleted the remote branch. Only
 # `git branch -d`, only auto/*; nothing here fails or skips the night.
@@ -107,7 +132,7 @@ for lock in "${LOCKS[@]}"; do
   lock_free "$lock" || skip "lock held: $lock"
 done
 # The bracket keeps the pattern from matching a command line that quotes it.
-if pgrep -f 'equiv/[g]uard\.py|equiv/[c]heck\.py' > /dev/null; then
+if ours_running 'equiv/[g]uard\.py|equiv/[c]heck\.py'; then
   skip "the prover is running (equiv/guard.py or equiv/check.py)"
 fi
 prune_merged_branches

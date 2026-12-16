@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -62,7 +63,6 @@ def checkout(tmp_path):
     bin_dir = home / ".cargo" / "bin"
     bin_dir.mkdir(parents=True)
     (bin_dir / "make").write_text(FAKE_MAKE)
-    (bin_dir / "pgrep").write_text('#!/bin/sh\nexit "${FAKE_PGREP:-1}"\n')
     for f in bin_dir.iterdir():
         f.chmod(0o755)
     output = tmp_path / "selftests"
@@ -115,8 +115,42 @@ def test_absent_lock_dirs_are_not_created(checkout, tmp_path):
     assert not (checkout.repo / "agent").exists()
 
 
-def test_prover_running_skips(checkout):
-    skipped(*checkout(FAKE_PGREP="0"), "the prover is running (equiv/guard.py or equiv/check.py)")
+@pytest.fixture
+def sleeper():
+    """start(CWD, *ARGS): a sleeping `python3 -c ... ARGS` in directory CWD;
+    start(CWD, SCRIPT, script=True): `python3 SCRIPT`. Killed after the test."""
+    started = []
+
+    def start(cwd, *args, script=False):
+        sleep = [] if script else ["-c", "import time; time.sleep(120)"]
+        started.append(subprocess.Popen([sys.executable, *sleep, *args], cwd=cwd,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL))
+    yield start
+    for p in started:
+        p.kill()
+        p.wait()
+
+
+@pytest.mark.parametrize("where", ["repo", "absolute"])
+def test_prover_running_skips(checkout, sleeper, tmp_path, where):
+    if where == "repo":
+        sleeper(checkout.repo, "equiv/check.py", "name")
+    else:
+        sleeper(tmp_path, str(checkout.repo / "equiv/guard.py"), "--jobs", "8")
+    skipped(*checkout(), "the prover is running (equiv/guard.py or equiv/check.py)")
+
+
+def test_another_projects_prover_does_not_skip(checkout, sleeper, tmp_path):
+    # Another project on the machine with its own equiv/guard.py.
+    other = tmp_path / "other-project"
+    (other / "equiv").mkdir(parents=True)
+    (other / "equiv/guard.py").write_text("import time\ntime.sleep(120)\n")
+    sleeper(other, "equiv/guard.py", script=True)
+    sleeper(other, "equiv/check.py")
+    proc, calls = checkout("--dry-run")
+    assert proc.returncode == 0, proc.stderr
+    assert "nightly: skipped" not in proc.stdout and "would run: make ci-nightly" in proc.stdout
 
 
 def test_dry_run_runs_nothing(checkout):

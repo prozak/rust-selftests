@@ -20,7 +20,10 @@ with a limit of 4 hours 10 minutes.
 - the checkout has untracked files that are not ignored, so that the WIP
   sweep after an item commits only what the window made;
 - `nightly/.lock` or `$SELFTESTS_OUTPUT/.ci-nightly.lock` is held (the
-  nightly or a gate), or `equiv/guard.py` or `equiv/check.py` runs;
+  nightly or a gate), or `equiv/guard.py` or `equiv/check.py` of this
+  checkout runs (its working directory is in the repository, or it was
+  started by a path into it; another project's script of that name does
+  not count);
 - `rust-selftests-nightly.service` is active;
 - an attended Claude session is open in the project: a `claude` process
   whose working directory is the directory above the repository or
@@ -174,7 +177,9 @@ After each item the runner puts the checkout back on a clean `main`. When
 the tree is dirty it commits everything, untracked files included, as
 `WIP: interrupted unattended run <stamp>/<n>` on the branch the item ended
 on, or on a new `auto/wip-<stamp>-<n>` when that was `main`; it never
-pushes that commit. A gate or prover still running is noted, not stopped.
+pushes that commit. A gate or prover of this checkout still running (the
+same test as before the window, `scripts/gate.py` included) is noted, not
+stopped.
 Any of this is written to the item's `cleanup=` line and makes the item
 trouble.
 

@@ -1,0 +1,509 @@
+"""agent_seed.py keeps one checklist issue per task class in step with the tools."""
+import json
+from pathlib import Path
+import re
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import agent_seed as sd  # noqa: E402
+import nightly_report as nr  # noqa: E402
+
+A, D, F = sd.CLASSES["A"], sd.CLASSES["D"], sd.CLASSES["F"]
+
+
+class Gh:
+    """Stands in for gh: `api --paginate` lists in pages of PAGE items, and
+    `issue create/edit ... --body-file F` (whose body is read at once)."""
+
+    def __init__(self, parents=(), findings=(), pulls=(), files=None, comments=None,
+                 page=2, fail=False):
+        self.parents, self.findings, self.pulls = list(parents), list(findings), list(pulls)
+        self.files, self.comments = files or {}, comments or {}
+        self.page, self.fail = page, fail
+        self.calls, self.writes = [], []
+
+    def __call__(self, args, input=None):
+        self.calls.append(list(args))
+        if self.fail:
+            raise RuntimeError(f"gh {' '.join(args)}: exit 1: HTTP 502")
+        if args[0] == "issue":
+            body = Path(args[args.index("--body-file") + 1]).read_text()
+            self.writes.append((args[:args.index("--body-file")], body))
+            return "https://github.com/o/r/issues/200\n" if args[1] == "create" else ""
+        assert args[:2] == ["api", "--paginate"]
+        path = args[2]
+        files = re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/(\d+)/files\?per_page=100", path)
+        comments = re.fullmatch(
+            r"repos/\{owner\}/\{repo\}/issues/(\d+)/comments\?per_page=100", path)
+        if files:
+            items = [dict(filename=f) for f in self.files[int(files[1])]]
+        elif comments:
+            items = [dict(body=b) for b in self.comments.get(int(comments[1]), [])]
+        elif path == sd.PARENTS:
+            items = self.parents
+        elif path == sd.REVIEW_FINDINGS:
+            items = self.findings
+        elif path == sd.CLOSED_PULLS:
+            items = self.pulls
+        else:
+            raise AssertionError(f"unexpected gh call {args}")
+        chunks = [items[i:i + self.page] for i in range(0, len(items), self.page)] or [[]]
+        return "".join(json.dumps(c) for c in chunks) + "\n"
+
+
+def parent(number, cls, body_rest="", **extra):
+    return dict(number=number, title=cls.title, labels=[dict(name="task-class")],
+                body=cls.marker() + "\n" + body_rest, **extra)
+
+
+def body_of(cls, instances, old="", merged=None, marks=None, limit=60):
+    return sd.reconcile(cls, old, instances, merged or {}, marks or {}, limit).body
+
+
+def section(body, title):
+    """The checklist lines under `## TITLE`."""
+    part = body.split(f"## {title}\n", 1)[1].split("\n## ", 1)[0]
+    return [line for line in part.splitlines() if line.startswith("- [")]
+
+
+# --- markers and body -------------------------------------------------------
+
+def test_marker_lines_are_exact():
+    assert A.marker() == "<!-- agent-seed class=A review=low -->"
+    assert D.marker() == "<!-- agent-seed class=D review=low -->"
+    assert F.marker() == "<!-- agent-seed class=F -->"
+    for cls in (A, D, F):
+        assert sd.MARKER_RE.match(cls.marker()).group(1) == cls.letter
+
+
+def test_body_layout():
+    body = body_of(A, [("x", "1 allow attribute"), ("y", "2 copied definitions")])
+    lines = body.splitlines()
+    assert lines[0] == A.marker()
+    assert lines[1:4] == [f"- {rule}" for rule in A.rules] and len(A.rules) == 3
+    assert "Full rules: docs/agent-task-classes.md, class A." in lines
+    assert section(body, "Instances") == ["- [ ] `x`: 1 allow attribute",
+                                          "- [ ] `y`: 2 copied definitions"]
+    assert "## Done" not in body and body.endswith("\n")
+
+
+def test_no_instances_says_so():
+    body = body_of(D, [])
+    assert "None open." in body and section(body, "Instances") == []
+
+
+# --- reconcile --------------------------------------------------------------
+
+def test_ticked_line_stays_and_is_never_listed_again():
+    old = body_of(A, [("x", "old why"), ("y", "why y")])
+    old = old.replace("- [ ] `x`: old why", "- [x] `x`: old why (by hand)")
+    result = sd.reconcile(A, old, [("x", "new why"), ("y", "why y")], {}, {})
+    assert section(result.body, "Instances") == ["- [ ] `y`: why y"]
+    assert section(result.body, "Done") == ["- [x] `x`: old why (by hand)"]
+    assert (result.open, result.ticked, result.new, result.newly) == (1, 1, 0, 0)
+
+
+def test_name_no_longer_computed_is_resolved():
+    old = body_of(A, [("x", "why x"), ("y", "why y")])
+    result = sd.reconcile(A, old, [("y", "why y")], {}, {})
+    assert section(result.body, "Instances") == ["- [ ] `y`: why y"]
+    assert section(result.body, "Done") == ["- [x] `x`: why x (resolved)"]
+    assert result.newly == 1
+
+
+def test_merged_parked_and_finding_tick():
+    old = body_of(F, [("a", "BAIL: 1/2"), ("b", "BAIL: 0/1"), ("c", "TIMEOUT"),
+                      ("d", "UNKNOWN")])
+    computed = [("a", "BAIL: 1/2"), ("b", "BAIL: 0/1"), ("c", "TIMEOUT"), ("d", "UNKNOWN")]
+    result = sd.reconcile(F, old, computed, {"a": 17}, {"b": "parked", "c": "finding posted"})
+    assert section(result.body, "Instances") == ["- [ ] `d`: UNKNOWN"]
+    assert section(result.body, "Done") == ["- [x] `a`: BAIL: 1/2 (merged #17)",
+                                            "- [x] `b`: BAIL: 0/1 (parked)",
+                                            "- [x] `c`: TIMEOUT (finding posted)"]
+    assert result.newly == 3
+
+
+def test_new_names_are_added_unticked_in_computed_order():
+    old = body_of(A, [("m", "why m")])
+    result = sd.reconcile(A, old, [("z", "why z"), ("m", "now"), ("b", "why b")], {}, {})
+    assert section(result.body, "Instances") == ["- [ ] `z`: why z", "- [ ] `m`: now",
+                                                 "- [ ] `b`: why b"]
+    assert (result.open, result.new, result.newly) == (3, 2, 0)
+
+
+def test_new_name_with_a_mark_is_ticked_at_once():
+    result = sd.reconcile(F, "", [("x", "BAIL"), ("y", "BAIL")], {}, {"x": "parked"})
+    assert section(result.body, "Instances") == ["- [ ] `y`: BAIL"]
+    assert section(result.body, "Done") == ["- [x] `x`: BAIL (parked)"]
+
+
+def test_limit_caps_the_unticked_list():
+    computed = [(f"n{i:02}", "w") for i in range(10)]
+    result = sd.reconcile(D, "", computed, {}, {}, limit=3)
+    assert [line.split("`")[1] for line in section(result.body, "Instances")] == \
+        ["n00", "n01", "n02"]
+    assert "… and 7 more" in result.body
+    assert (result.open, result.new) == (10, 3)
+    # The unlisted ones are not new next time either: they were never shown.
+    again = sd.reconcile(D, result.body, computed, {}, {}, limit=3)
+    assert again.body == result.body and again.new == 0
+
+
+def test_old_ticked_lines_move_to_the_earlier_line():
+    old = body_of(A, [(f"t{i}", "w") for i in range(5)])
+    first = sd.reconcile(A, old, [], {}, {}, keep_ticked=3)
+    done = section(first.body, "Done")
+    assert len(done) == 3
+    earlier = [line for line in first.body.splitlines() if line.startswith("Earlier: ")]
+    assert earlier == ["Earlier: `t3`, `t4`"]
+    assert first.ticked == 5
+    # Neither a kept line nor an Earlier name is listed again.
+    again = sd.reconcile(A, first.body, [("t0", "w"), ("t4", "w"), ("new", "w")], {}, {},
+                         keep_ticked=3)
+    assert section(again.body, "Instances") == ["- [ ] `new`: w"]
+    assert again.ticked == 5 and again.newly == 0
+    assert "Earlier: `t3`, `t4`" in again.body
+
+
+def test_newest_ticked_lines_are_kept():
+    old = sd.reconcile(A, body_of(A, [("a", "w"), ("b", "w")]), [], {}, {}).body
+    result = sd.reconcile(A, old + "- [ ] `c`: w\n", [], {}, {}, keep_ticked=1)
+    assert section(result.body, "Done") == ["- [x] `c`: w (resolved)"]
+    assert "Earlier: `a`, `b`" in result.body
+
+
+def test_size_cap_shrinks_the_list():
+    computed = [(f"name{i:03}", "x" * 200) for i in range(60)]
+    result = sd.reconcile(A, "", computed, {}, {}, max_body=3000)
+    assert len(result.body) < 3000 and 0 < len(section(result.body, "Instances")) < 60
+    assert result.warnings and "instances listed" in result.warnings[0]
+    assert sd.reconcile(A, "", computed, {}, {}).warnings == []
+
+
+def test_size_cap_folds_the_done_lines_first_then_warns():
+    old = body_of(A, [(f"t{i:03}", "y" * 200) for i in range(30)])
+    result = sd.reconcile(A, old, [("live", "x")], {}, {}, max_body=1500)
+    assert len(result.body) < 1500 and "\nEarlier: `t0" in result.body
+    assert section(result.body, "Instances") == ["- [ ] `live`: x"]
+    assert result.warnings == [] and result.ticked == 30
+    tiny = sd.reconcile(A, old, [("live", "x")], {}, {}, max_body=200)
+    assert "even with no instance listed" in tiny.warnings[-1]
+
+
+def test_long_why_is_clipped_to_one_line():
+    result = sd.reconcile(F, "", [("x", "a\nb " + "z" * 1000)], {}, {})
+    line = section(result.body, "Instances")[0]
+    assert line.startswith("- [ ] `x`: a b zzz") and len(line) < sd.MAX_WHY + 20
+
+
+def test_reconcile_is_stable():
+    computed = [("a", "w"), ("b", "w")]
+    first = body_of(D, computed)
+    assert body_of(D, computed, old=first) == first
+
+
+# --- gh: create, edit, leave ------------------------------------------------
+
+@pytest.fixture
+def run(monkeypatch, capsys):
+    def go(argv=(), instances=None, **fake):
+        gh = Gh(**fake)
+        monkeypatch.setattr(nr, "gh", gh)
+        for letter, value in (instances or {}).items():
+            if isinstance(value, Exception):
+                def boom(exc=value):
+                    raise exc
+                monkeypatch.setattr(sd.CLASSES[letter], "instances", boom)
+            else:
+                monkeypatch.setattr(sd.CLASSES[letter], "instances", lambda v=value: list(v))
+        code = sd.main(list(argv))
+        out = capsys.readouterr()
+        return code, out.out, out.err, gh
+    return go
+
+
+SOME = {"A": [("a1", "1 allow attribute")], "D": [("d1", "padding")],
+        "F": [("#7", "a finding"), ("f1", "BAIL: x")]}
+
+
+def test_missing_parents_are_created_with_their_labels(run):
+    code, out, err, gh = run(instances=SOME)
+    assert code == 0, err
+    creates = [(args, body) for args, body in gh.writes if args[1] == "create"]
+    assert len(creates) == 3 and len(gh.writes) == 3
+    by_title = {args[args.index("--title") + 1]: (args, body) for args, body in creates}
+    for cls, labels in [(A, ["auto-ok", "task-class"]),
+                        (D, ["auto-ok", "task-class", "checklist"]),
+                        (F, ["auto-ok", "task-class", "checklist"])]:
+        args, body = by_title[cls.title]
+        assert [args[i + 1] for i, a in enumerate(args) if a == "--label"] == labels
+        assert body.splitlines()[0] == cls.marker()
+    # Without a parent there are no comments or pulls to read.
+    assert [c[2] for c in gh.calls if c[0] == "api"] == [sd.PARENTS]
+    assert "class A: created https://github.com/o/r/issues/200" in out
+    assert "class A: 1 open, 0 ticked, 1 new, 0 newly ticked" in out
+
+
+def test_unchanged_body_writes_nothing(run):
+    body = body_of(D, SOME["D"])
+    code, out, err, gh = run(["--class", "D"], instances=SOME,
+                             parents=[parent(130, D, body.split("\n", 1)[1])])
+    assert code == 0, err
+    assert gh.writes == [] and "class D: #130 unchanged" in out
+    assert all(c[0] == "api" for c in gh.calls)
+
+
+def test_changed_body_is_edited_body_only(run):
+    old = body_of(D, [("d0", "big-hex")])
+    code, out, err, gh = run(["--class", "D"], instances=SOME,
+                             parents=[parent(130, D, old.split("\n", 1)[1])])
+    assert code == 0, err
+    (args, body), = gh.writes
+    assert args == ["issue", "edit", "130"]
+    assert "- [ ] `d1`: padding" in body and "- [x] `d0`: big-hex (resolved)" in body
+    assert "class D: edited #130" in out
+
+
+def test_parent_is_found_by_its_marker_line(run):
+    a_body = body_of(A, SOME["A"]).split("\n", 1)[1]
+    other = dict(number=5, labels=[], body="see <!-- agent-seed class=A review=low -->")
+    code, out, err, gh = run(["--class", "A"], instances=SOME,
+                             parents=[other, parent(140, A, a_body), parent(141, A, "x\n")])
+    assert code == 0, err
+    assert gh.writes == [] and "#140 unchanged" in out
+
+
+def test_merged_pulls_and_comments_tick(run):
+    old = body_of(A, [("a1", "w"), ("a2", "w"), ("a3", "w"), ("a4", "w")])
+    pulls = [dict(number=50, merged_at="2026-12-01T00:00:00Z", head=dict(ref="auto/140-tidy")),
+             dict(number=51, merged_at=None, head=dict(ref="auto/140-closed")),
+             dict(number=52, merged_at="2026-12-02T00:00:00Z", head=dict(ref="auto/14-other")),
+             dict(number=53, merged_at="2026-12-03T00:00:00Z", head=dict(ref="auto/140-hand"))]
+    files = {50: ["progs/a1.rs", "Makefile"], 53: ["progs/hand/a2.rs"],
+             51: ["progs/a3.rs"], 52: ["progs/a3.rs"]}
+    comments = {140: ["Parked by an unattended run: `a4` (the md5 moved)", "chatter"]}
+    computed = [("a1", "w"), ("a2", "w"), ("a3", "w"), ("a4", "w")]
+    code, out, err, gh = run(["--class", "A"], instances={"A": computed},
+                             parents=[parent(140, A, old.split("\n", 1)[1])],
+                             pulls=pulls, files=files, comments=comments)
+    assert code == 0, err
+    (args, body), = gh.writes
+    assert section(body, "Instances") == ["- [ ] `a3`: w"]
+    assert section(body, "Done") == ["- [x] `a1`: w (merged #50)", "- [x] `a2`: w (merged #53)",
+                                     "- [x] `a4`: w (parked)"]
+    fetched = [c[2] for c in gh.calls if c[0] == "api"]
+    assert "repos/{owner}/{repo}/pulls/51/files?per_page=100" not in fetched
+    assert "repos/{owner}/{repo}/pulls/52/files?per_page=100" not in fetched
+    assert "class A: 1 open, 3 ticked, 0 new, 3 newly ticked" in out
+
+
+def test_class_f_reads_no_pulls(run):
+    old = body_of(F, SOME["F"])
+    code, out, err, gh = run(["--class", "F"], instances=SOME,
+                             parents=[parent(150, F, old.split("\n", 1)[1])],
+                             comments={150: ["Finding: `f1` at equiv/x.py:10"]})
+    assert code == 0, err
+    assert sd.CLOSED_PULLS not in [c[2] for c in gh.calls if c[0] == "api"]
+    (args, body), = gh.writes
+    assert "- [x] `f1`: BAIL: x (finding posted)" in body
+
+
+def test_dry_run_writes_nothing(run):
+    old = body_of(D, [("d0", "big-hex")])
+    code, out, err, gh = run(["--dry-run", "--verbose"], instances=SOME,
+                             parents=[parent(130, D, old.split("\n", 1)[1])])
+    assert code == 0, err
+    assert gh.writes == [] and all(c[0] == "api" for c in gh.calls)
+    assert 'class A: would create an issue "' + A.title + '" (labels auto-ok, task-class)' in out
+    assert "class D: would edit #130" in out
+    assert "class F: would create an issue" in out and "checklist" in out
+    assert "class D: 1 open, 1 ticked, 1 new, 1 newly ticked" in out
+    assert "    - [ ] `d1`: padding" in out
+
+
+def test_disabled_class_asked_explicitly_exits_1(run):
+    code, out, err, gh = run(["--class", "B"])
+    assert code == 1 and "class B is not approved yet" in err
+    assert gh.writes == []
+    assert [c.letter for c in sd.CLASSES.values() if c.enabled] == ["A", "D", "F"]
+    for letter in "BCE":
+        with pytest.raises(NotImplementedError):
+            sd.CLASSES[letter].instances()
+
+
+def test_unknown_class_is_a_usage_error(run, capsys):
+    with pytest.raises(SystemExit) as exc:
+        sd.main(["--class", "A,Q"])
+    assert exc.value.code == 2 and "unknown class Q" in capsys.readouterr().err
+
+
+def test_one_failing_class_does_not_stop_the_others(run):
+    code, out, err, gh = run(instances=dict(SOME, A=RuntimeError("translint: exit 2")))
+    assert code == 1
+    assert "agent-seed: class A skipped: translint: exit 2" in err
+    titles = [args[args.index("--title") + 1] for args, _ in gh.writes]
+    assert titles == [D.title, F.title]
+
+
+def test_gh_failure_exits_1(run):
+    code, out, err, gh = run(instances=SOME, fail=True)
+    assert code == 1 and "HTTP 502" in err and gh.writes == []
+
+
+# --- class A: the scorer ----------------------------------------------------
+
+STRUCT = "#[repr(C)]\nstruct shared {\n    a: u32,\n    b: u64,\n}\n"
+CONSTS = "const ETH_P_IP: u16 = 0x0800;\nconst TC_ACT_OK: i32 = 0;\ntype U = u32;\n"
+
+
+def write(repo, rel, text):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+@pytest.fixture
+def corpus(tmp_path, monkeypatch):
+    monkeypatch.setattr(sd, "REPO", tmp_path)
+    head = "// SPDX-License-Identifier: GPL-2.0\n#![no_std]\n#![no_main]\n"
+    write(tmp_path, "progs/copy1.rs", head + STRUCT + CONSTS + "fn f() {}\n")
+    write(tmp_path, "progs/copy2.rs", head + STRUCT + "\n" + CONSTS.replace(" = ", "  =  "))
+    write(tmp_path, "progs/gen.rs", head + "#![allow(named_asm_labels)]\n\n// Translation, "
+          "GENERATED\n// by scripts/naked_gen.py\n" + STRUCT + CONSTS
+          + "include!(\"hand/gen.rs\");\n")
+    write(tmp_path, "progs/hand/gen.rs", "// the C bodies\n#[allow(dead_code)]\nfn h() {}\n")
+    write(tmp_path, "progs/plain_c_x.rs", head + "#![allow(unused)]\n" + "unsafe {}\n" * 3)
+    write(tmp_path, "progs/many_unsafe.rs", head + "unsafe fn u() {}\n" * 25)
+    write(tmp_path, "progs/few_unsafe.rs", head + "unsafe fn u() {}\n" * 19)
+    write(tmp_path, "progs/idiomatic/copy1.rs", head + "#![allow(x)]\n" + STRUCT + CONSTS)
+    write(tmp_path, "progs/late_gen.rs", head + "// a comment\n" + "x();\n// GENERATED later\n"
+          + "#![allow(y)]\n")
+    return tmp_path
+
+
+def test_class_a_scores_and_ranks(corpus):
+    # The struct and the three items of CONSTS occur in copy1, copy2 and the
+    # generated gen.rs (generated files count as corpus, never as instances).
+    # rank = 3*allow + 2*copies + unsafe/10: copy1 8, copy2 8, plain_c_x 3.3,
+    # gen (its hand file) 3, late_gen 3, many_unsafe 2.5; ties by name;
+    # few_unsafe (19 unsafe) is no instance, progs/idiomatic is never read.
+    assert sd.class_a_instances() == [
+        ("copy1", "4 copied definitions"),
+        ("copy2", "4 copied definitions"),
+        ("plain_c_x", "1 allow attribute, 3 unsafe"),
+        ("gen", "1 allow attribute"),
+        ("late_gen", "1 allow attribute"),
+        ("many_unsafe", "25 unsafe"),
+    ]
+
+
+def test_generated_is_read_from_the_header_only():
+    assert sd.is_generated("// x\n#![no_std]\n\n// Translation, GENERATED\nfn f() {}\n")
+    assert not sd.is_generated("// x\nfn f() {}\n// GENERATED\n")
+    assert not sd.is_generated("// generated by hand\n")
+
+
+def test_item_splitter_skips_strings_comments_and_nested_items():
+    src = ('const A: u32 = 1; // struct fake {\n'
+           'pub struct S { x: [u8; 4] }\n'
+           'struct T(u32);\n'
+           'const fn f() -> u32 { 1 }\n'
+           'pub(crate) enum E { A = 1, B }\n'
+           'fn g() {\n    const INNER: u32 = 2;\n    asm!("if r0 > 1 goto {l}");\n}\n'
+           '/* struct C { } */\n'
+           'const S2: S = S { x: [0; 4] };\n'
+           "static C: u8 = b'}';\n"
+           'type P = *mut u8;\n')
+    assert sd.top_level_items(src) == [
+        "const A: u32 = 1;", "pub struct S { x: [u8; 4] }", "struct T(u32);",
+        "pub(crate) enum E { A = 1, B }", "const S2: S = S { x: [0; 4] };",
+        "type P = *mut u8;"]
+
+
+# --- class D: translint -----------------------------------------------------
+
+TRANSLINT = """== alpha
+  NOTE  [decl-tags] something informative
+  WARN  [padding] struct A: 3 implicit padding byte(s) at offset 17 (before <tail>) — add `_pad`
+  WARN  [big-hex] 0xffffffff in C is unsigned
+  WARN  [padding] struct B: 4 implicit padding byte(s) at offset 4 (before y)
+== beta
+  NOTE  [decl-tags] only a note
+== gamma
+  WARN  [decl-tags] C object declares tag x
+== idiomatic/test_rdonly_maps
+  WARN  [padding] struct RdonlyValues: 3 implicit padding byte(s)
+  ERROR [test-tags] an error is not a warning
+
+1 error(s), 5 warning(s) across 1034 translation(s)
+"""
+
+
+def test_class_d_from_translint_output(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sd, "run_translint", lambda repo=None: calls.append(repo) or TRANSLINT)
+    assert sd.class_d_instances() == [
+        ("gamma", "decl-tags"),
+        ("idiomatic/test_rdonly_maps", "padding"),
+        ("alpha", "padding x2, big-hex"),
+    ]
+    assert calls == [None]
+    assert sd.object_files("alpha") == ["progs/alpha.rs", "progs/hand/alpha.rs"]
+    assert sd.object_files("idiomatic/x") == ["progs/idiomatic/x.rs"]
+
+
+def test_translint_failure_is_raised(monkeypatch, tmp_path):
+    write(tmp_path, "scripts/translint.py", "import sys; print('boom'); sys.exit(2)\n")
+    with pytest.raises(RuntimeError, match="translint: exit 2"):
+        sd.run_translint(tmp_path)
+    write(tmp_path, "scripts/translint.py",
+          "import sys; print('== a\\n  ERROR [x] y\\n\\n1 error(s), 0 warning(s) across 1 "
+          "translation(s)'); sys.exit(1)\n")
+    assert "1 error(s)" in sd.run_translint(tmp_path)
+
+
+# --- class F: findings ------------------------------------------------------
+
+BASELINE = """# name\tc_md5\trust_md5\ttool_md5\tverdict\tdetail
+zeta\tc\tr\tt\tTIMEOUT\tzeta: timed out after 180 s
+alpha\tc\tr\tt\tEQUIV\talpha: 3/3 program(s) proved equivalent
+beta\tc\tr\tt\tBAIL\tbeta: 1/2 program(s) proved equivalent
+eta\tc\tr\tt\tERROR\tsomething else: broke
+delta\tc\tr\tt\tUNKNOWN\tdelta: 0/4 program(s) proved equivalent
+aaa\tc\tr\tt\tBAIL\taaa: 0/1 program(s) proved equivalent
+nop\tc\tr\tt\tNOPROGS\tnop: none
+ineq\tc\tr\tt\tINEQUIV\tineq: x
+bare\tc\tr\tt\tBAIL
+"""
+
+
+def test_class_f_from_baseline_and_issues(monkeypatch, tmp_path):
+    write(tmp_path, "equiv/results/baseline.tsv", BASELINE)
+    monkeypatch.setattr(sd, "REPO", tmp_path)
+    gh = Gh(findings=[dict(number=114, title="Review findings outside pull request #106"),
+                      dict(number=113, title="Review findings outside pull request #109"),
+                      dict(number=120, title="a pull", pull_request=dict(url="u"))])
+    monkeypatch.setattr(nr, "gh", gh)
+    assert sd.class_f_instances() == [
+        ("#113", "Review findings outside pull request #109"),
+        ("#114", "Review findings outside pull request #106"),
+        ("aaa", "BAIL: 0/1 program(s) proved equivalent"),
+        ("bare", "BAIL"),
+        ("beta", "BAIL: 1/2 program(s) proved equivalent"),
+        ("eta", "ERROR: something else: broke"),
+        ("delta", "UNKNOWN: 0/4 program(s) proved equivalent"),
+        ("zeta", "TIMEOUT: timed out after 180 s"),
+    ]
+    assert gh.calls == [["api", "--paginate", sd.REVIEW_FINDINGS]]
+    assert "labels=review-finding&state=open" in sd.REVIEW_FINDINGS
+    assert F.files is None and A.files is sd.object_files and D.files is sd.object_files
+
+
+def test_class_f_missing_baseline_skips_the_class(run, monkeypatch, tmp_path):
+    monkeypatch.setattr(sd, "REPO", tmp_path)
+    code, out, err, gh = run(["--class", "F,D"], instances={"D": SOME["D"]})
+    assert code == 1 and "class F skipped" in err and "baseline.tsv" in err
+    assert [args[args.index("--title") + 1] for args, _ in gh.writes] == [D.title]

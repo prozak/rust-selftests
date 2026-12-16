@@ -8,7 +8,8 @@
 # (scripts/nightly_recheck.py), then hands the summary to
 # scripts/nightly_report.py, which files or updates the `nightly` issue only
 # when the results differ from the committed baselines, and the
-# `nightly-unstable` issue for those moves.
+# `nightly-unstable` issue for those moves, then refreshes the task-class
+# checklist issues (scripts/agent_seed.py; its failure is only logged).
 # A night that does not run is recorded with nightly_report.py --skipped.
 # Before the run, deletes the local auto/* branches already merged into
 # origin/main (after a `git fetch --prune origin`; never fails the night).
@@ -117,6 +118,7 @@ if [ "$dry_run" = 1 ]; then
   echo "would run: make ci-nightly NIGHTLY_OUT=$out > $out.log 2>&1"
   echo "would run: .venv/bin/python scripts/nightly_recheck.py $out >> $out.log 2>&1"
   report "$out"
+  echo "would run: python3 scripts/agent_seed.py"
 else
   mkdir -p "$NIGHTLY" || exit 1
   make ci-nightly NIGHTLY_OUT="$out" > "$out.log" 2>&1
@@ -126,6 +128,9 @@ else
     "$REPO/.venv/bin/python" scripts/nightly_recheck.py "$out" >> "$out.log" 2>&1 \
       || echo "nightly: recheck failed, exit $?; see $out.log"
     report "$out" || exit 1
+    # Refill the task-class checklists; a failure changes nothing else.
+    python3 scripts/agent_seed.py >> "$out.log" 2>&1 \
+      || echo "nightly: agent_seed.py failed, exit $?; see $out.log"
   else
     report --skipped "no summary: see $out.log" || exit 1
   fi

@@ -23,6 +23,9 @@
 // the names in the object's BTF
 // BTF_ANON
 
+// a `*mut c_void` is the C's `void *` in BTF (scripts/btf_rename.py)
+// BTF_C_VOID: c_void
+
 use bpf_rs_core::{test_tags};
 use core::ffi::c_void;
 
@@ -115,12 +118,15 @@ struct __sk_buff {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut bar: i64 = 0;
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut bart: i64 = 96;
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static foo: i64 = 42;
 
 include!("hand/verifier_const.rs");

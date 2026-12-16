@@ -30,6 +30,7 @@ test_tags! {
 }
 
 #[no_mangle]
+#[allow(non_upper_case_globals)]
 static mut gvar: i32 = 0;
 
 include!("hand/verifier_may_goto_2.rs");

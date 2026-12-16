@@ -25,7 +25,7 @@ include!("specs.rs");
 // input[i] with i < 4 and writes stack_buf[i] with i < 16, whatever
 // test_pid, input and the helper return (annotations: one bit-vector lemma
 // `forall x: u64. (x & 0xf) < 16`, and a `requires` on each of the 3 access
-// wrappers input_rd, stack_wr, stack_rd, discharged at their 4 call sites;
+// wrappers input_rd, stack_wr, stack_rd, discharged at their 5 call sites;
 // the `for` loop's range gives i < 4 with no invariant). The stack wrappers take the buffer as
 // `&mut [u8; 16]`, so `off < 16` is a bound on that very object.
 // Trusted = the 5 VERUS_TRUSTED wrappers below (static mut load of

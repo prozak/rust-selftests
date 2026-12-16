@@ -535,18 +535,3 @@ extern "C" fn callx_rodata_table_of_ops(_ctx: *mut c_void) -> i32 {
     }
     sum
 }
-
-// HAND: __kfunc_btf_root -- translate the C below (see the file comment)
-//   void __kfunc_btf_root(void)
-//   {
-//       bpf_preempt_disable();
-//       bpf_preempt_enable();
-//   }
-#[no_mangle]
-#[inline(never)]
-extern "C" fn __kfunc_btf_root() {
-    unsafe {
-        bpf_preempt_disable();
-        bpf_preempt_enable();
-    }
-}

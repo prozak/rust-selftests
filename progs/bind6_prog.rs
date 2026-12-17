@@ -40,6 +40,10 @@ const SERV6_REWRITE_PORT: u16 = 6666;
 
 /// UAPI struct bpf_sock_addr (linux/bpf.h). sk is a __bpf_md_ptr union,
 /// represented as u64.
+// The context type the kernel hands in; never built from a literal here or
+// in the C. The C type has the same 4 unnamed bytes before `sk`, and a
+// `_pad` member would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 pub struct bpf_sock_addr {

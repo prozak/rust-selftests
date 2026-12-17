@@ -25,19 +25,24 @@
 //   null check, and the `v6` counter increment is an intended wrapping add
 //   (C's `counts->v6++` on an unsigned int wraps at 2^32).
 // - Proved: every call of counts_v6()/set_counts_v6() is reached only with a
-//   pointer the lookup returned non-null (their `requires`); the new counter
-//   value is old.wrapping_add(1) under vstd's spec of u32::wrapping_add, so
-//   no overflow obligation is hidden.
-// - Trusted: the 3 VERUS_TRUSTED wrappers below (map lookup with the static
-//   map borrow, one field load, one field store) and verus/specs.rs
-//   (unchanged). The lookup's `ensures` (null or an entry of btf_map) is
-//   assumed, not proved; the bodies of the wrappers are not checked.
-// - Wrappers: 3 trusted; 3 items verified (the three program functions).
-// - Verus run: 0.8 s total (verify-crate 0.08 s), 4 threads; minutes of
+//   non-null pointer satisfying is_entry (their `requires`); is_entry is
+//   uninterpreted, so only the `ensures` of lookup_counts() establishes it.
+//   The new counter value is old.wrapping_add(1) under vstd's spec of
+//   u32::wrapping_add, so no overflow obligation is hidden.
+// - Trusted: the 4 VERUS_TRUSTED items below (map lookup with the static
+//   map borrow, one field load, one field store, the bodiless is_entry) and
+//   verus/specs.rs (unchanged). The lookup's `ensures` (null or an entry of
+//   btf_map) is assumed, not proved; the bodies of the wrappers are not
+//   checked.
+// - Wrappers: 4 trusted; 3 items verified (the three program functions).
+// - Verus run: 0.6-0.8 s total (verify-crate 0.06 s), 4 threads; minutes of
 //   work: ~10.
 // - Breaks tried by hand (not committed): null check removed -> "precondition
 //   not satisfied" at both wrapper calls; `+ 1` for wrapping_add(1) ->
-//   "possible arithmetic underflow/overflow".
+//   "possible arithmetic underflow/overflow"; a verified fn passing
+//   set_counts_v6() a non-null pointer not from the lookup -> "precondition
+//   not satisfied" (is_entry); `reveal(is_entry)` -> Verus internal error
+//   (ill-typed AIR, no fuel for is_entry), the run fails.
 
 use bpf_rs_core::bpf_object;
 use bpf_rs_core::helpers::bpf_map_lookup_elem;
@@ -59,14 +64,15 @@ struct ipv_counts {
 #[no_mangle]
 static btf_map: BpfMap<i32, ipv_counts, { maps::ARRAY }, 4> = BpfMap::new();
 
-// "p points to an entry of btf_map". Opaque: verified code cannot unfold it,
-// so it holds only where the lookup wrapper's `ensures` gives it.
+// "p points to an entry of btf_map". Uninterpreted: it has no body, so only
+// the `ensures` of lookup_counts() establishes it.
+// VERUS_TRUSTED: uninterpreted spec predicate (body hidden from Verus)
 #[cfg(verus_keep_ghost)]
 #[verus_verify]
 #[verifier::spec]
-#[verifier::opaque]
+#[verifier::external_body]
 fn is_entry(p: *mut ipv_counts) -> bool {
-    p.view().addr != 0usize
+    unimplemented!()
 }
 
 // bpf_map_lookup_elem(&btf_map, key): null or an entry of btf_map.

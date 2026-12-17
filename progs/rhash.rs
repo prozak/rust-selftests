@@ -44,11 +44,16 @@ struct task_struct {
 }
 
 // struct special_elem { struct task_struct __kptr *task; int val; };
+// The C type has 4 implicit tail padding bytes; C's initializers zero them
+// (the stack values are copied whole from .rodata.cst16) and
+// bpf_map_update_elem reads all 16 bytes, so the Rust names them `_pad`
+// and zeroes them at every literal.
 #[allow(non_camel_case_types)]
 #[repr(C)]
 struct special_elem {
     task: *mut task_struct,
     val: i32,
+    _pad: u32,
 }
 
 btf_type_tags! {
@@ -310,8 +315,8 @@ extern "C" fn test_rhash_delete_nonexistent(_ctx: *const c_void) -> i32 {
 #[link_section = "syscall"]
 #[no_mangle]
 extern "C" fn test_rhash_kptr_update(_ctx: *const c_void) -> i32 {
-    let val1 = special_elem { task: core::ptr::null_mut(), val: 1 };
-    let val2 = special_elem { task: core::ptr::null_mut(), val: 2 };
+    let val1 = special_elem { task: core::ptr::null_mut(), val: 1, _pad: 0 };
+    let val2 = special_elem { task: core::ptr::null_mut(), val: 2, _pad: 0 };
     let key: i32 = 0;
 
     unsafe {
@@ -372,7 +377,7 @@ extern "C" fn test_rhash_kptr_update(_ctx: *const c_void) -> i32 {
 #[link_section = "syscall"]
 #[no_mangle]
 extern "C" fn test_rhash_kptr_delete(_ctx: *const c_void) -> i32 {
-    let val = special_elem { task: core::ptr::null_mut(), val: 0 };
+    let val = special_elem { task: core::ptr::null_mut(), val: 0, _pad: 0 };
     let key: i32 = 0;
 
     unsafe {

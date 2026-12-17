@@ -109,6 +109,11 @@ struct mptcp_sock {
     ca_name: [u8; TCP_CA_NAME_MAX],
 }
 
+// Only socket_storage_map's value type, reached through the pointer
+// bpf_sk_storage_get returns (init value NULL), here and in the C; never built
+// from a literal. The C type has the same 4 padding bytes at offset 20 (size
+// 48, 6 members); a `_pad` member would add a field the C type lacks.
+// translint: allow(padding)
 #[repr(C)]
 struct mptcp_storage {
     invoked: u32,

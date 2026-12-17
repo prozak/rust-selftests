@@ -38,6 +38,10 @@ struct bpf_iter_meta {
     seq_num: u64,
 }
 
+// The context type the kernel hands in; never built from a literal here or
+// in the C. The C type (size 32) has the same 4 unnamed tail bytes after
+// `bucket`; naming them would add a member the C struct's BTF does not have.
+// translint: allow(padding)
 #[repr(C)]
 struct bpf_iter__udp {
     meta: *mut bpf_iter_meta,

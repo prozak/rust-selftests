@@ -26,6 +26,10 @@ struct bpf_iter__bpf_sk_storage_map {
     value: *mut c_void,
 }
 
+// The context type the kernel hands in; never built from a literal here or
+// in the C. The C type has the same 4 unnamed bytes before `file`, and a
+// `_pad` member would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[repr(C)]
 struct bpf_iter__task_file {
     meta: *mut bpf_iter_meta,

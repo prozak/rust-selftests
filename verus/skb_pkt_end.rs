@@ -25,13 +25,12 @@ include!("specs.rs");
 // header read (ip->protocol, tcp->dest, tcp->urg_ptr) lies inside
 // [data, data_end).
 // Proved = get_iphdr's `data + ETH_IPV4_TCP_SIZE` does not overflow
-// (Verus's arithmetic check: `data` and `data_end` are __sk_buff's u32
-// ctx fields widened to a 64-bit usize, so data + 54 <= 2^32 + 53; no
-// assumption about the kernel's values), get_iphdr returns either null or
-// data + 14 with data + 54 <= data_end, and the three field reads at
-// ip + 9 (1 byte), tcp + 2 and tcp + 18 (2 bytes each, tcp = ip + 20) each
-// satisfy `data <= addr && addr + size <= data_end` -- the `requires` of
-// the read wrappers, discharged at their 3 call sites from the one
+// GIVEN the trusted bound on skb_data (data <= usize::MAX - 54, an
+// assumption about the kernel, see Trusted), get_iphdr returns either
+// null or data + 14 with data + 54 <= data_end, and the three field reads
+// at ip + 9 (1 byte), tcp + 2 and tcp + 18 (2 bytes each, tcp = ip + 20)
+// each satisfy `data <= addr && addr + size <= data_end` -- the `requires`
+// of the read wrappers, discharged at their 3 call sites from the one
 // `data + 54 > data_end` check, whatever the packet holds. Also proved:
 // ETH_IPV4_TCP_SIZE == 54 and the stored offset == 23.
 // Trusted = the 7 VERUS_TRUSTED wrappers below (2 ctx field loads, the
@@ -39,12 +38,20 @@ include!("specs.rs");
 // call with its raw borrow of `proto`; their bodies are not checked, the
 // read wrappers' requires are), the struct layouts (rustc-checked) and
 // specs.rs (is_null, <*const T>::add, usize width, opaque __sk_buff).
+// Assumed about the kernel: skb_data's ensures, data <= usize::MAX - 54
+// (no packet starts within 54 bytes of the top of the address space).
+// The source reads __sk_buff's u32 `data` field, but the verifier
+// rewrites that ctx load into a 64-bit load of skb->data, a kernel
+// pointer, and the object adds 54 to it in 64 bits: the u32 type bounds
+// nothing at run time, so the wrappers return the 64-bit usize value.
 // Verus: 7 verified, 0 errors, ~0.9 s wall clock (4 threads).
 // Broken variants rejected: the length check `data + 53 > data_end`
 // (`postcondition not satisfied` at get_iphdr's ensures); the check and
 // that ensures both lowered to 53 (`precondition not satisfied` at the
-// tcp_urg_ptr call); get_iphdr without `data <= u32::MAX`
-// (`possible arithmetic underflow/overflow` at `data + ETH_IPV4_TCP_SIZE`).
+// tcp_urg_ptr call); skb_data without its ensures (`precondition not
+// satisfied` at the get_iphdr call, failing `data <= usize::MAX - 54`);
+// get_iphdr without that requires (`possible arithmetic
+// underflow/overflow` at `data + ETH_IPV4_TCP_SIZE`).
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const IPPROTO_TCP: u8 = 6;
@@ -119,18 +126,19 @@ const PROTO_STORE_OFFSET: u32 = core::mem::size_of::<EthHdr>() as u32 + IPHDR_PR
 // Trusted accessors: Verus cannot dereference a raw pointer, take the raw
 // borrows behind vload!, turn an integer into a pointer, or call a helper
 // through its function-pointer thunk.
-// VERUS_TRUSTED: one volatile ctx field load (u32: bounded by its type)
+// VERUS_TRUSTED: u32 ctx load the kernel rewrites to a 64-bit load of skb->data; the ensures is assumed about the kernel, not proved
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r <= usize::MAX - 54))]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[inline(always)]
-fn skb_data(skb: *const __sk_buff) -> u32 {
-    vload!((*skb).data)
+fn skb_data(skb: *const __sk_buff) -> usize {
+    vload!((*skb).data) as usize
 }
 
-// VERUS_TRUSTED: one volatile ctx field load (u32: bounded by its type)
+// VERUS_TRUSTED: u32 ctx load the kernel rewrites to a 64-bit load of skb->data_end (no bound assumed)
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[inline(always)]
-fn skb_data_end(skb: *const __sk_buff) -> u32 {
-    vload!((*skb).data_end)
+fn skb_data_end(skb: *const __sk_buff) -> usize {
+    vload!((*skb).data_end) as usize
 }
 
 // VERUS_TRUSTED: integer-to-pointer cast; the ensures states the identity
@@ -195,8 +203,7 @@ fn store_proto(skb: *const __sk_buff, offset: u32, proto: &u8) {
 // and drop the range on the second one.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r => requires
-        data <= u32::MAX,
-        data_end <= u32::MAX,
+        data <= usize::MAX - 54,
     ensures
         r@.addr != 0 ==> (r@.addr == data + 14 && data + 54 <= data_end)))]
 #[inline(always)]
@@ -213,8 +220,8 @@ fn get_iphdr(data: usize, data_end: usize) -> *const IpHdr {
 #[link_section = "tc"]
 #[no_mangle]
 extern "C" fn main_prog(skb: *const __sk_buff) -> i32 {
-    let data = skb_data(skb) as usize;
-    let data_end = skb_data_end(skb) as usize;
+    let data = skb_data(skb);
+    let data_end = skb_data_end(skb);
 
     let ip = get_iphdr(data, data_end);
     if ip.is_null() {

@@ -24,7 +24,12 @@ const MAX_BPS: u64 = 3 * 1024 * 1024;
 const REFRESH_TIME_NS: u64 = 100_000_000;
 const NS_PER_SEC: u64 = 1_000_000_000;
 
-// struct bpf_cgroup_storage_key (UAPI linux/bpf.h).
+// struct bpf_cgroup_storage_key (UAPI linux/bpf.h): the maps' key type; only
+// named as the key of the two maps here and in the C, never built from a
+// literal (the kernel fills the key). The C type has the same 4 tail padding
+// bytes (size 16), and a `_pad` member would add a field the C struct's BTF
+// does not have.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 struct bpf_cgroup_storage_key {

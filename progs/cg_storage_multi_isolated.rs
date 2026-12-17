@@ -14,7 +14,11 @@ use bpf_rs_core::bpf_object;
 use bpf_rs_core::ctx::__sk_buff;
 use bpf_rs_core::helpers::{bpf_get_local_storage, sync_fetch_and_add_u32};
 
-// struct bpf_cgroup_storage_key (UAPI linux/bpf.h).
+// struct bpf_cgroup_storage_key (UAPI linux/bpf.h). Only named as the map's
+// key type here and in the C, never built from a literal (the kernel fills the
+// key). The C type has the same 4 tail padding bytes (size 16), and a `_pad`
+// member would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 struct bpf_cgroup_storage_key {

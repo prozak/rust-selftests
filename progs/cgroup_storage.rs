@@ -14,7 +14,11 @@ use core::ffi::c_void;
 
 const BPF_ANY: u64 = 0;
 
-// struct bpf_cgroup_storage_key (UAPI linux/bpf.h).
+// struct bpf_cgroup_storage_key (UAPI linux/bpf.h); only named as the maps'
+// key here and in the C, never built from a literal (the kernel fills the
+// key). The C type has the same 4 tail padding bytes (size 16), and a `_pad`
+// member would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 struct bpf_cgroup_storage_key {

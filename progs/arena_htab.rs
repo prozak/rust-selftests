@@ -193,6 +193,10 @@ struct HtabBucket {
     head: ArenaListHead,
 }
 
+// Like the C `struct htab`, only allocated by bpf_alloc() and filled field
+// by field in htab_init(); never built from a literal, and a `_pad` member
+// would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[repr(C)]
 struct Htab {
     buckets: *mut HtabBucket,

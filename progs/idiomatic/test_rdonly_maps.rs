@@ -37,6 +37,11 @@ use bpf_rs_core::helpers::sink;
 use core::ffi::c_void;
 
 // Not 16-byte-aligned in size (a[4] + _y), as in the C (.rodata.cst16).
+// The C's anonymous struct has the same 3 unnamed tail bytes after `_y`
+// (BTF: size=20, 2 members `a` at bit 0 and `_y` at bit 128); a `_pad`
+// member would add one the C type lacks. The static's 20 bytes in the
+// built object's .rodata are 2,3,4,5 then 00 00 00 00, as in the C's.
+// translint: allow(padding)
 #[repr(C)]
 struct RdonlyValues {
     a: [u32; 4],

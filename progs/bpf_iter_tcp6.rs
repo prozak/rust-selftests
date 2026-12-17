@@ -77,6 +77,10 @@ struct bpf_iter_meta {
     seq_num: u64,
 }
 
+// The context type the kernel hands in; never built from a literal here or
+// in the C. The C type has the same 4 unnamed bytes after `uid`, and a
+// `_pad` member would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[repr(C)]
 struct bpf_iter__tcp {
     meta: *mut bpf_iter_meta,

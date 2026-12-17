@@ -40,6 +40,11 @@ static mut sk_storage_result: i32 = -1;
 #[no_mangle]
 static mut task_storage_result: i32 = -1;
 
+// Only named as the five maps' value type and reached through the pointers
+// the storage_get helpers return (init value NULL), here and in the C; never
+// built from a literal. The C type has the same 4 tail padding bytes (size
+// 16, 2 members), and a `_pad` member would add a field the C type lacks.
+// translint: allow(padding)
 #[repr(C)]
 struct local_storage {
     exec_inode: *mut c_void,

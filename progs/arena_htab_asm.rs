@@ -118,6 +118,10 @@ struct HtabBucket {
 // makes the regenerated skeleton emit `struct htab *` and the assignment
 // compiles clean.
 #[allow(non_camel_case_types)]
+// Like the C `struct htab`, only allocated by bpf_alloc() and filled field
+// by field in htab_init(); never built from a literal, and a `_pad` member
+// would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[repr(C)]
 struct htab {
     buckets: *mut HtabBucket,

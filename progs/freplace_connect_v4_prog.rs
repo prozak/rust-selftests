@@ -9,6 +9,11 @@ use bpf_rs_core::bpf_object;
 
 /// UAPI struct bpf_sock_addr (linux/bpf.h). sk is a __bpf_md_ptr union,
 /// represented as u64.
+// Program context the kernel hands in; C and Rust only receive it by pointer,
+// neither builds one from a literal. The C object's BTF has the same 4 unnamed
+// bytes (size=72, vlen=10, msg_src_ip6 ends at byte 60, sk union at byte 64);
+// a `_pad` member would add a field the C struct's BTF lacks.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 pub struct bpf_sock_addr {

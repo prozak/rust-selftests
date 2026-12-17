@@ -50,6 +50,12 @@ static udp_conn_sockets: BpfMap<u32, u64, { maps::ARRAY }, 1> = BpfMap::new();
 
 /// UAPI struct bpf_sock_addr (linux/bpf.h). sk is a __bpf_md_ptr union,
 /// represented as u64.
+// The context type the kernel hands in; only read through the ctx pointer in
+// sock_connect, never built from a literal here or in the C. The C type has
+// the same 4 unnamed bytes before `sk` (size 72, msg_src_ip6 ends at 60, sk
+// at 64), and a `_pad` member would add a field the C struct's BTF does not
+// have.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 struct bpf_sock_addr {

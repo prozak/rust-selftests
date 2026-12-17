@@ -359,7 +359,7 @@ extern "C" fn kfunc_call_test_get_mem(_skb: *const __sk_buff) -> i32 {
 #[no_mangle]
 extern "C" fn kfunc_call_test_static_unused_arg(_skb: *const __sk_buff) -> i32 {
     let expected: u32 = 5;
-    let actual = unsafe { bpf_kfunc_call_test_static_unused_arg(expected, 0xdeadbeef) };
+    let actual = unsafe { bpf_kfunc_call_test_static_unused_arg(expected, 0xdeadbeef_u32) };
     if actual != expected {
         -1
     } else {

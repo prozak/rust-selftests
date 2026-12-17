@@ -138,6 +138,10 @@ struct delay_info {
     sched_delay: u32,
     snd_sw_delay: u32,
     ack_delay: u32,
+    // Explicit trailing pad (struct stays 24 bytes): these bytes go to the
+    // kernel as part of the time_map value, and C's `= {0}` zeroes them.
+    // A Rust literal leaves the unnamed gap unwritten; `_pad: 0` stores it.
+    _pad: u32,
 }
 
 #[btf]
@@ -306,6 +310,7 @@ fn bpf_test_delay(skops: *mut bpf_sock_ops, sk: *mut c_void) -> bool {
             sched_delay: 0,
             snd_sw_delay: 0,
             ack_delay: 0,
+            _pad: 0,
         };
         unsafe {
             bpf_sock_ops_enable_tx_tstamp(skops_kern, 0);

@@ -33,6 +33,10 @@ const IFNAMSIZ: usize = 16;
 /// UAPI struct bpf_sock_addr (linux/bpf.h). sk is a __bpf_md_ptr union,
 /// represented as u64 (this TU doesn't define __KERNEL__/__VMLINUX_H__, so
 /// the real C object's field is also a plain __u64).
+// The context type the kernel hands in; never built from a literal here or
+// in the C. The C type has the same 4 unnamed bytes before `sk`, and a
+// `_pad` member would add a field the C struct's BTF does not have.
+// translint: allow(padding)
 #[allow(non_camel_case_types)]
 #[repr(C)]
 pub struct bpf_sock_addr {

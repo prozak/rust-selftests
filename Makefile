@@ -319,6 +319,10 @@ $(RUSTBPF)/btf_tags.py:
 # the C object has it in .rodata.
 ORDER_SRCS := $(shell grep -l '^// BPF_PROGRAM_ORDER:' $(MARKER_SRCS))
 $(patsubst %,$(BLDDIR)/%.bpf.o,$(call stems,$(ORDER_SRCS))): scripts/program_order.py
+# `// BTF_LINE_TEXT`: the object's own source embedded in its DIFile, so its
+# BTF line records carry the line text (scripts/btf_line_text.py)
+LINE_TEXT_SRCS := $(shell grep -l '^// BTF_LINE_TEXT$$' $(MARKER_SRCS))
+$(patsubst %,$(BLDDIR)/%.bpf.o,$(call stems,$(LINE_TEXT_SRCS))): scripts/btf_line_text.py
 # The objects the selftests link into multi-object skeletons (Makefile.skel's
 # `<skel>.skel.h-deps`) get the C object's ELF section flags, which libbpf's
 # static linker requires to be equal across the objects it merges.
@@ -339,6 +343,7 @@ $(BLDDIR)/%.bpf.o: $(BLDDIR)/%-ksyms.bc scripts/naked_abi.py scripts/btf_graph_t
 	python3 scripts/private_sections.py $@.abi.ll $(SELFTESTS_OUTPUT)/$(notdir $*).bpf.o \
 		$$(sed -n 's|^// C_LAYOUT: ||p' $(SRC_RS) | tr ' ' '\n' | sed 's|^|--layout=|')
 	@if grep -q '^// BPF_PROGRAM_ORDER:' $(SRC_RS); then python3 scripts/program_order.py $@.abi.ll $(SRC_RS); fi
+	@if grep -q '^// BTF_LINE_TEXT$$' $(SRC_RS); then python3 scripts/btf_line_text.py $@.abi.ll $(SRC_RS); fi
 	python3 scripts/maps_section.py $@.abi.ll
 	$(LLC) -march=bpfel -mcpu=v4 -relocation-model=static -filetype=obj -o $@.tmp $@.abi.ll
 	$(LLVM_OBJCOPY) \

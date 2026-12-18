@@ -78,6 +78,45 @@ def test_unused_parameters_keep_the_signature():
     assert 'define void @p(ptr %ctx) naked section "tc" !dbg !1' in out
 
 
+def test_several_asm_statements_keep_their_lines():
+    # patch_list's MARK(n) lines: one asm call per C statement, each with
+    # its own !dbg (its own BTF line record), the last one leaving r0 to the
+    # function's `ret` (not noreturn: a Rust caller keeps its code after the
+    # call), as scripts/naked_gen.py writes it
+    ir = ('define i32 @p() #0 section "socket" !dbg !1 {\n'
+          'start:\n'
+          '  tail call void asm sideeffect "r0 = 1001;", "~{memory}"() #3, !dbg !5\n'
+          '  tail call void asm sideeffect "call ${0}", "s,~{memory}"(ptr @q) #3, !dbg !6\n'
+          '  %0 = tail call i32 asm sideeffect "exit;", "=&{r0},~{memory}"() #3, !dbg !7\n'
+          '    #dbg_value(i32 %0, !9, !DIExpression(), !8)\n'
+          '  ret i32 %0, !dbg !8\n}\n')
+    out = lower(ir, '// BPF_NAKED: p\n')
+    assert 'define i32 @p() naked section "socket" !dbg !1' in out
+    for line in ir.splitlines()[2:5]:
+        assert line in out
+    assert 'ret i32' not in out and '#dbg_value' not in out
+    assert out.count('unreachable') == 1
+
+
+def test_an_instruction_between_asm_statements_is_rejected():
+    ir = ('define i32 @p() !dbg !1 {\n'
+          '  call void asm sideeffect "r0 = 1;", ""(), !dbg !5\n'
+          '  store i64 1, ptr %p\n'
+          '  call void asm sideeffect "exit;", ""(), !dbg !6\n'
+          '  unreachable\n}\n')
+    with pytest.raises(ValueError, match='only asm'):
+        lower(ir, '// BPF_NAKED: p\n')
+
+
+def test_a_later_asm_statement_may_not_use_a_parameter():
+    ir = ('define i32 @p(i64 %a) !dbg !1 {\n'
+          '  call void asm sideeffect "r0 = 1;", ""()\n'
+          '  call void asm sideeffect "r0 = $0; exit;", "r"(i64 %a)\n'
+          '  unreachable\n}\n')
+    with pytest.raises(ValueError, match='uses parameter %a'):
+        lower(ir, '// BPF_NAKED: p\n')
+
+
 def test_extractvalue_of_the_asm_result_is_plumbing():
     # asm!(..., out("r0") ret, out("r1") _) returns a struct the function
     # unpacks before `ret`: no instruction of its own

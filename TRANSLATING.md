@@ -789,6 +789,18 @@ when the C has it in `license`: a `LICENSE` that lost its
 of a missing global. Where any other shared name sits is left to
 `private-layout` and `maps-sections`.
 
+translint's `packed` class compares each `#[repr(C, packed)]` (or
+`packed(1)`) struct or union with the type of the same name in the C
+object's BTF: same size and the same bit offset for every member name both
+have. `packed` where the C struct has padding moves its members and
+shrinks it, so a map value or a kernel struct is read at the wrong place:
+a warning. A packed type that changes no size or offset, where the C
+layout needs no packing, is a note: it only lowers the alignment to 1;
+drop it unless the C declaration is packed too (BTF does not record
+`__attribute__((packed))`; say so in `// translint: allow(packed)`). A
+type the C object lacks is not compared; one only the C object has is a
+note (it is not in the Rust object's BTF, so it cannot be checked).
+
 When the C consumer requires a plain `char` array (for example a string
 assertion compiled with `-Werror=pointer-sign`), declare byte storage with
 `u8` and add `// BTF_C_CHAR: u8` on its own line. The BTF normalizer then

@@ -1182,13 +1182,6 @@ class Generator:
                     f.operands += lowered[1]
                 if len(f.parts) != len(parts):
                     continue
-                # the last statement is options(noreturn), which allows no
-                # outputs: no clobbers for a register input there
-                stmts, operands, clobbers = f.parts[-1]
-                if any(b.startswith("in(reg)") for _o, b in operands) \
-                        and any(re.fullmatch(r"r[0-9]", c) for c in clobbers):
-                    self.errors.append(f"{f.name}: register clobbers on the last asm statement")
-                    continue
             self.count("programs" if f.section else "subprogs")
 
     def lower_asm(self, f, template, ops, resolved, funcs, k, uid):
@@ -2068,17 +2061,26 @@ class Generator:
         source line as a comment. Each Rust line gets its own BTF line
         record whose text is the whole line, so the C's text is in it
         (patch_list's consumer finds its marks by `MARK(` in that text).
-        Only the last is options(noreturn); as for one statement, the
-        assembly supplies the whole ABI (scripts/naked_abi.py)."""
-        lines = ["    unsafe {"]
+        None is options(noreturn), for the reason given for one statement
+        in emit_function: the function returns what the last one left in
+        r0, and as for one statement the assembly supplies the whole ABI
+        (scripts/naked_abi.py)."""
+        ret = C_RETURN_TYPES[f.rtype]
+        lines = [f"    let ret: {ret};"] if ret else []
+        lines.append("    unsafe {")
         for i, ((stmts, operands, clobbers), c_line) in enumerate(zip(f.parts, f.c_lines)):
             last = i == len(f.parts) - 1
             args = [rust_str(s) for s in stmts] + [f"{op} = {b}" for op, b in operands]
-            if not last and any(b.startswith("in(reg)") for _o, b in operands):
-                args += [f'out("{c}") _' for c in clobbers if re.fullmatch(r"r[0-9]", c)]
-            args.append("options(noreturn, nostack)" if last else "options(nostack)")
+            if last and ret:
+                args.append('out("r0") ret')
+            if any(b.startswith("in(reg)") for _o, b in operands):
+                args += [f'out("{c}") _' for c in clobbers
+                         if re.fullmatch(r"r[0-9]", c) and not (last and ret and c == "r0")]
+            args.append("options(nostack)")
             lines.append(f"        core::arch::asm!({', '.join(args)}); // {c_line}")
         lines.append("    }")
+        if ret:
+            lines.append("    ret")
         return lines
 
 

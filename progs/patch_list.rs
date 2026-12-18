@@ -108,34 +108,40 @@ static has_line_text: bool = true;
 #[inline(never)]
 // BPF_NAKED: fn_2001
 extern "C" fn fn_2001() -> i32 {
+    let ret: i32;
     unsafe {
         core::arch::asm!("r0 = 2001;", options(nostack)); // MARK(2001);
-        core::arch::asm!("exit;", options(noreturn, nostack)); // asm volatile ("exit;");
+        core::arch::asm!("exit;", out("r0") ret, options(nostack)); // asm volatile ("exit;");
     }
+    ret
 }
 
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: fn_3001
 extern "C" fn fn_3001() -> i32 {
+    let ret: i32;
     unsafe {
         core::arch::asm!("goto +0;", "r0 = 3001;", options(nostack)); // NOP_MARK(3001);
         core::arch::asm!("r0 = 3002;", options(nostack)); // MARK(3002);
-        core::arch::asm!("exit;", options(noreturn, nostack)); // asm volatile ("exit;");
+        core::arch::asm!("exit;", out("r0") ret, options(nostack)); // asm volatile ("exit;");
     }
+    ret
 }
 
 #[no_mangle]
 #[inline(never)]
 // BPF_NAKED: fn_4001
 extern "C" fn fn_4001() -> i32 {
+    let ret: i32;
     unsafe {
         core::arch::asm!("r0 = 4001;", options(nostack)); // MARK(4001);
         core::arch::asm!(".8byte 65765;", options(nostack)); // asm volatile (".8byte %[may_goto];"
         core::arch::asm!("r0 = 4002;", options(nostack)); // MARK(4002);
         core::arch::asm!("r0 = 4003;", options(nostack)); // MARK(4003);
-        core::arch::asm!("exit;", options(noreturn, nostack)); // asm volatile ("exit;");
+        core::arch::asm!("exit;", out("r0") ret, options(nostack)); // asm volatile ("exit;");
     }
+    ret
 }
 
 #[link_section = "socket"]
@@ -143,6 +149,7 @@ extern "C" fn fn_4001() -> i32 {
 #[inline(never)]
 // BPF_NAKED: fn_1001
 extern "C" fn fn_1001() -> i32 {
+    let ret: i32;
     unsafe {
         core::arch::asm!("r0 = 1001;", options(nostack)); // MARK(1001);
         core::arch::asm!("if r0 != 0 goto +3;", options(nostack)); // asm volatile ("if r0 != 0 goto +3;");
@@ -158,8 +165,9 @@ extern "C" fn fn_1001() -> i32 {
         core::arch::asm!("r0 = 1007;", options(nostack)); // MARK(1007);
         core::arch::asm!("call {fn_4001};", fn_4001 = sym fn_4001, options(nostack)); // asm volatile ("call fn_4001;");
         core::arch::asm!("r0 = 1008;", options(nostack)); // MARK(1008);
-        core::arch::asm!("exit;", options(noreturn, nostack)); // asm volatile ("exit;");
+        core::arch::asm!("exit;", out("r0") ret, options(nostack)); // asm volatile ("exit;");
     }
+    ret
 }
 
 #[no_mangle]

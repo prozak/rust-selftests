@@ -80,17 +80,21 @@ def test_unused_parameters_keep_the_signature():
 
 def test_several_asm_statements_keep_their_lines():
     # patch_list's MARK(n) lines: one asm call per C statement, each with
-    # its own !dbg (its own BTF line record), the last one noreturn
+    # its own !dbg (its own BTF line record), the last one leaving r0 to the
+    # function's `ret` (not noreturn: a Rust caller keeps its code after the
+    # call), as scripts/naked_gen.py writes it
     ir = ('define i32 @p() #0 section "socket" !dbg !1 {\n'
           'start:\n'
-          '  call void asm sideeffect "r0 = 1001;", ""(), !dbg !5\n'
-          '  call void asm sideeffect "call ${0}", "s"(ptr @q), !dbg !6\n'
-          '  call void asm sideeffect "exit;", ""(), !dbg !7\n'
-          '  unreachable, !dbg !7\n}\n')
+          '  tail call void asm sideeffect "r0 = 1001;", "~{memory}"() #3, !dbg !5\n'
+          '  tail call void asm sideeffect "call ${0}", "s,~{memory}"(ptr @q) #3, !dbg !6\n'
+          '  %0 = tail call i32 asm sideeffect "exit;", "=&{r0},~{memory}"() #3, !dbg !7\n'
+          '    #dbg_value(i32 %0, !9, !DIExpression(), !8)\n'
+          '  ret i32 %0, !dbg !8\n}\n')
     out = lower(ir, '// BPF_NAKED: p\n')
     assert 'define i32 @p() naked section "socket" !dbg !1' in out
     for line in ir.splitlines()[2:5]:
         assert line in out
+    assert 'ret i32' not in out and '#dbg_value' not in out
     assert out.count('unreachable') == 1
 
 

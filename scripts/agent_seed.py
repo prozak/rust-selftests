@@ -30,6 +30,11 @@ on stderr and skipped; the others still run; the exit status is then 1, as
 it is when gh fails. --dry-run reads but writes nothing and prints what it
 would do; --verbose also prints the would-be body.
 
+GitHub's listing by label can lag a minute behind a create, so each parent
+this script creates is also recorded in agent/seed-created.tsv (class letter,
+tab, issue number); a class the listing does not show yet is looked up there
+by number. The file is only a cache: deleting it is safe.
+
 Every gh call goes through nightly_report.gh(), which the tests replace;
 class D's translint run goes through run_translint(). Class G reads the C
 sources under .build/ (a worktree has none: the class is skipped there) and
@@ -50,6 +55,7 @@ REPO = nr.REPO
 CLASS_LABEL = "task-class"
 CHECKLIST_LABEL = "checklist"
 BASE_LABELS = ["auto-ok", CLASS_LABEL]
+CREATED = REPO / "agent" / "seed-created.tsv"
 PARENTS = f"repos/{{owner}}/{{repo}}/issues?labels={CLASS_LABEL}&state=open&per_page=100"
 REVIEW_FINDINGS = "repos/{owner}/{repo}/issues?labels=review-finding&state=open&per_page=100"
 CLOSED_PULLS = "repos/{owner}/{repo}/pulls?state=closed&per_page=100"
@@ -59,6 +65,7 @@ EARLIER_RE = re.compile(r"^Earlier: (.*)$")
 NAME_RE = re.compile(r"`([^`]+)`")
 PARKED_RE = re.compile(r"Parked by an unattended run: `([^`]+)`")
 FINDING_RE = re.compile(r"Finding: `([^`]+)`")
+ISSUE_URL_RE = re.compile(r"/issues/(\d+)\s*$")
 MAX_BODY = 60000
 KEEP_TICKED = 200
 DEFAULT_LIMIT = 60
@@ -516,17 +523,69 @@ def reconcile(cls, old_body, computed, merged, marks, limit=DEFAULT_LIMIT,
 
 # --- GitHub -----------------------------------------------------------------
 
-def parent_issues():
+def read_created():
+    """{class letter: issue number} from the CREATED file (missing: empty;
+    malformed lines are ignored)."""
+    try:
+        text = CREATED.read_text(errors="replace")
+    except FileNotFoundError:
+        return {}
+    created = {}
+    for line in text.splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) == 2 and re.fullmatch(r"[A-Z]", parts[0]) and parts[1].isdigit():
+            created[parts[0]] = int(parts[1])
+    return created
+
+
+def write_created(created):
+    """Write {class letter: issue number} as the whole CREATED file (an empty
+    file when there is nothing to keep)."""
+    CREATED.parent.mkdir(parents=True, exist_ok=True)
+    CREATED.write_text("".join(f"{letter}\t{number}\n"
+                               for letter, number in sorted(created.items())))
+
+
+def marker_of(body):
+    """(class letter or None, CRLF-normalised BODY) of an issue body."""
+    body = (body or "").replace("\r\n", "\n")
+    m = MARKER_RE.match(body.split("\n", 1)[0].strip())
+    return (m.group(1) if m else None), body
+
+
+def parent_issues(write=True):
     """{class letter: (number, body)} of the open parent issues (the lowest
-    number when two carry one class's marker)."""
+    number when two carry one class's marker). A class the listing does not
+    show is looked up by the number in CREATED; entries the listing already
+    shows, or whose issue is gone, closed or another class's, are dropped
+    from the file (only when WRITE)."""
     found = {}
     for issue in sorted((i for i in aq.listed(PARENTS)
                          if isinstance(i, dict) and "pull_request" not in i),
                         key=lambda i: i["number"]):
-        body = (issue.get("body") or "").replace("\r\n", "\n")
-        m = MARKER_RE.match(body.split("\n", 1)[0].strip())
-        if m and m.group(1) not in found:
-            found[m.group(1)] = (issue["number"], body)
+        letter, body = marker_of(issue.get("body"))
+        if letter and letter not in found:
+            found[letter] = (issue["number"], body)
+    created = read_created()
+    keep = {}
+    for letter, number in created.items():
+        if letter in found:
+            continue
+        try:
+            issue = aq.got(f"repos/{{owner}}/{{repo}}/issues/{number}")
+        except RuntimeError as exc:
+            if "HTTP 404" in str(exc):
+                continue
+            raise
+        mark, body = marker_of(issue.get("body"))
+        if issue.get("state") == "open" and "pull_request" not in issue and mark == letter:
+            found[letter] = (number, body)
+            keep[letter] = number
+    if write and keep != created:
+        try:
+            write_created(keep)
+        except OSError as exc:
+            print(f"agent-seed: {CREATED} not rewritten: {exc}", file=sys.stderr)
     return found
 
 
@@ -571,6 +630,24 @@ def same(a, b):
     return norm(a) == norm(b)
 
 
+def record_created(letter, out, parents, body):
+    """Note in CREATED (and PARENTS) the issue gh's output OUT names as the
+    new parent of class LETTER; a failure is a warning only."""
+    m = ISSUE_URL_RE.search(out or "")
+    if not m:
+        print(f"agent-seed: class {letter}: no issue number in {out.strip()!r}; "
+              f"not recorded in {CREATED}", file=sys.stderr)
+        return
+    number = int(m.group(1))
+    parents[letter] = (number, body)
+    try:
+        created = read_created()
+        created[letter] = number
+        write_created(created)
+    except OSError as exc:
+        print(f"agent-seed: class {letter}: #{number} not recorded: {exc}", file=sys.stderr)
+
+
 def seed(cls, parents, args):
     """Reconcile and write CLS's parent issue; returns 0 or 1."""
     computed = cls.instances()
@@ -590,6 +667,7 @@ def seed(cls, parents, args):
             flags = [arg for label in cls.labels() for arg in ("--label", label)]
             out = nr.post(["issue", "create", *flags, "--title", cls.title], result.body, False)
             print(f"{tag}created {out.strip()} (labels {labels})")
+            record_created(cls.letter, out, parents, result.body)
     elif same(old, result.body):
         print(f"{tag}#{number} unchanged")
     elif args.dry_run:
@@ -626,7 +704,7 @@ def main(argv=None):
         ap.error("--limit must not be negative")
     chosen = args.classes or [c.letter for c in CLASSES.values() if c.enabled]
     try:
-        parents = parent_issues()
+        parents = parent_issues(write=not args.dry_run)
     except (RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f"agent-seed: {exc}", file=sys.stderr)
         return 1

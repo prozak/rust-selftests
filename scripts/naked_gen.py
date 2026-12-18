@@ -22,7 +22,10 @@ but the operands, so this generator carries the asm verbatim:
   - maps, globals, kfunc externs and the license come from the C object's
     BTF and ELF, the test_loader tags from its decl tags, verbatim, so the
     test_tags! declaration mirrors the oracle exactly;
-  - each function is emitted as `// BPF_NAKED:` raw asm (scripts/naked_abi.py).
+  - each function is emitted as `// BPF_NAKED:` raw asm (scripts/naked_abi.py);
+    a body of several asm statements (patch_list.c's MARK(n) lines) as one
+    asm! per statement, one per line, each ending in the C line as a
+    comment, so each keeps its own line record.
 
 scripts/translint.py's naked-verbatim check then compares the built
 object's instruction stream against the C object's, relocation by
@@ -164,16 +167,20 @@ def clang(args, what):
 def preprocess(cpath):
     """The main file's own text after preprocessing (headers dropped by the
     line markers), so #if-selected variants and macro-built operands are
-    what the oracle object was built from."""
-    out, keep = [], False
+    what the oracle object was built from; and, per line of that text, its
+    line number in the C file (from the same markers)."""
+    out, lines, keep, lineno = [], [], False, 0
     for line in clang(["-E", cpath], "preprocess").split("\n"):
-        m = re.match(r'# \d+ "([^"]*)"', line)
+        m = re.match(r'# (\d+) "([^"]*)"', line)
         if m:
-            keep = os.path.abspath(m.group(1)) == os.path.abspath(cpath)
+            keep = os.path.abspath(m.group(2)) == os.path.abspath(cpath)
+            lineno = int(m.group(1))
             continue
         if keep and not line.startswith("#"):    # SEC()'s _Pragma lines
             out.append(line)
-    return "\n".join(out)
+            lines.append(lineno)
+        lineno += 1
+    return "\n".join(out), lines
 
 
 def preprocess_files(cpath):
@@ -263,9 +270,11 @@ def is_func_header(head):
     return rest.endswith(")") and "=" not in rest.split("(")[0]
 
 
-def split_items(text):
+def split_items(text, starts=None):
     """Top-level items of preprocessed C: (head, body) with body None for a
-    declaration and the text between the braces for a function."""
+    declaration and the text between the braces for a function. A list
+    `starts` gets, per item, the offset of its body in `text` (None for a
+    declaration)."""
     items, start, depth, body_start, i, n = [], 0, 0, None, 0, len(text)
     while i < n:
         c = text[i]
@@ -284,9 +293,13 @@ def split_items(text):
             depth -= 1
             if depth == 0 and is_func_header(text[start:body_start]):
                 items.append((text[start:body_start], text[body_start + 1:i]))
+                if starts is not None:
+                    starts.append(body_start + 1)
                 start, body_start = i + 1, None
         elif c == ";" and depth == 0:
             items.append((text[start:i], None))
+            if starts is not None:
+                starts.append(None)
             start, body_start = i + 1, None
         i += 1
     return items
@@ -299,6 +312,10 @@ class Func:
         self.stmts, self.operands, self.rust_params = [], [], []   # filled by resolve
         self.asm_index, self.clobbers, self.root, self.c_text = 0, [], None, ""
         self.header = None      # the included header defining it, if any
+        # a body of several asm statements: per statement its `%=` number,
+        # its C source line (a comment), and (filled by resolve) its
+        # (statements, operands, clobbers)
+        self.asm_uids, self.c_lines, self.parts = [], [], []
 
 
 def parse_function(head, body):
@@ -392,21 +409,38 @@ def c_string(text):
     return "".join(out)
 
 
-def parse_asm(f):
-    """(template, [(operand name, constraint, expr), ...]) of a naked
-    function's single asm statement."""
-    s = f.body.strip()
-    m = re.fullmatch(r"(?:__asm__|asm)\s*(?:volatile|__volatile__|__volatile)?"
-                     r"\s*\((.*)\)\s*;?", s, re.S)
+ASM_STATEMENT = (r"(?:__asm__|asm)\s*(?:volatile|__volatile__|__volatile)?"
+                 r"\s*\((.*)\)\s*;?")
+
+
+def asm_statements(body):
+    """[(offset in body, statement), ...] of a function body made of asm
+    statements only, in order; None for any other body."""
+    out, pos = [], 0
+    for part in split_top(body, ";"):
+        s = part.strip()
+        if s:
+            if not re.fullmatch(ASM_STATEMENT, s, re.S):
+                return None
+            out.append((pos + len(part) - len(part.lstrip()), s))
+        pos += len(part) + 1
+    return out or None
+
+
+def parse_asm_statement(name, s):
+    """(template, [(operand name, constraint, expr), ...], [clobber, ...])
+    of one asm statement of function `name`."""
+    m = re.fullmatch(ASM_STATEMENT, s, re.S)
     if not m:
-        raise Unsupported(f"{f.name}: body is not a single asm statement")
+        raise Unsupported(f"{name}: body is not a single asm statement")
     parts = split_top(m.group(1), ":")
     if len(parts) > 4:
-        raise Unsupported(f"{f.name}: asm statement with {len(parts) - 1} colons")
+        raise Unsupported(f"{name}: asm statement with {len(parts) - 1} colons")
+    clobbers = []
     if len(parts) > 3:
-        f.clobbers = [c_string(c) for c in split_top(parts[3], ",") if c.strip()]
+        clobbers = [c_string(c) for c in split_top(parts[3], ",") if c.strip()]
     if len(parts) > 1 and parts[1].strip():
-        raise Unsupported(f"{f.name}: asm output operands")
+        raise Unsupported(f"{name}: asm output operands")
     ops = []
     if len(parts) > 2:
         for item in split_top(parts[2], ","):
@@ -415,9 +449,19 @@ def parse_asm(f):
                 continue
             mm = re.fullmatch(r'\[(\w+)\]\s*"([^"]*)"\s*\((.*)\)', item, re.S)
             if not mm:
-                raise Unsupported(f"{f.name}: operand {item[:40]!r}")
+                raise Unsupported(f"{name}: operand {item[:40]!r}")
             ops.append((mm.group(1), mm.group(2), mm.group(3).strip()))
-    return c_string(parts[0]), ops
+    return c_string(parts[0]), ops, clobbers
+
+
+def parse_asm(f):
+    """[(template, operands, clobbers), ...] of a naked function's asm
+    statements: one for the usual single statement, one per statement of a
+    body made of several (patch_list.c's MARK(n) lines)."""
+    stmts = asm_statements(f.body)
+    if stmts is None or len(stmts) == 1:
+        return [parse_asm_statement(f.name, f.body.strip())]
+    return [parse_asm_statement(f.name, s) for _off, s in stmts]
 
 
 # --- "i" operands: what clang makes of them ----------------------------------
@@ -998,10 +1042,12 @@ class Generator:
 
     # -- C source
     def parse(self):
-        text = preprocess(self.cpath)
+        text, lines = preprocess(self.cpath)
         with open(self.cpath) as fh:
             self.raw = fh.read()
-        items = split_items(text)
+        raw_lines = self.raw.split("\n")
+        starts = []
+        items = split_items(text, starts)
         # BPF_PROG(name, ...) puts SEC() on a declaration of `name`, ahead
         # of the definition the macro writes without it
         declared = {}
@@ -1013,7 +1059,7 @@ class Generator:
                     continue
                 if d.section:
                     declared[d.name] = d
-        for head, body in items:
+        for (head, body), start in zip(items, starts):
             if body is None:
                 continue
             f = parse_function(head, body)
@@ -1023,7 +1069,19 @@ class Generator:
                     f.section = d.section
                 if "typeof(" in f.rtype and d.rtype in C_RETURN_TYPES:
                     f.rtype = d.rtype      # `int BPF_PROG(name, ...)`
-            if f.naked:
+            stmts = asm_statements(body) if f.naked else None
+            if stmts and len(stmts) > 1:
+                # one Rust asm! per C statement, each on its own line with
+                # the C line as a comment: a line record per statement, its
+                # text the C's (patch_list's MARK(n) lines)
+                for off, s in stmts:
+                    f.asm_uids.append(self.n_asm if "%=" in s else 0)
+                    if "%=" in s:
+                        self.n_asm += 1
+                    lineno = lines[text.count("\n", 0, start + off)]
+                    f.c_lines.append(raw_lines[lineno - 1].strip())
+                self.funcs.append(f)
+            elif f.naked:
                 # AsmPrinter::PrintSpecial bumps its counter once per asm
                 # statement that expands a `%=` (${:uid}), from 0
                 if "%=" in body:
@@ -1066,7 +1124,7 @@ class Generator:
             self.errors.append("no naked function")
 
     def resolve(self):
-        entries, per_func = [], {}
+        entries, keys, per_func = [], [], {}
         for f in self.funcs:
             if f.root:
                 continue
@@ -1080,7 +1138,7 @@ class Generator:
                 self.count("hand")
                 continue
             try:
-                template, ops = parse_asm(f)
+                parts = parse_asm(f)
             except Unsupported as e:
                 self.errors.append(str(e))
                 continue
@@ -1092,78 +1150,105 @@ class Generator:
             if f.rtype not in C_RETURN_TYPES:
                 self.errors.append(f"{f.name}: return type {f.rtype!r}")
                 continue
-            per_func[f.name] = (template, ops)
-            for opname, constraint, expr in ops:
-                if constraint == "i":
-                    entries.append((f.name, opname, expr))
-                elif constraint != "r":
-                    self.errors.append(f"{f.name}: operand constraint {constraint!r}")
+            per_func[f.name] = parts
+            for k, (_template, ops, _clobbers) in enumerate(parts):
+                for opname, constraint, expr in ops:
+                    if constraint == "i":
+                        entries.append((f.name, opname, expr))
+                        keys.append((f.name, k, opname))
+                    elif constraint != "r":
+                        self.errors.append(f"{f.name}: operand constraint {constraint!r}")
         if self.errors:
             return
         values = probe_operands(self.cpath, entries)
-        resolved = {(fn, op): v for (fn, op, _e), v in zip(entries, values)}
+        resolved = dict(zip(keys, values))
         funcs = {f.name for f in self.funcs}
         for f in self.funcs:
             if not f.naked:
                 continue
-            template, ops = per_func[f.name]
-            bindings, kinds = {}, {}
-            for opname, constraint, expr in ops:
-                if constraint == "i":
-                    kind, value = resolved[(f.name, opname)]
-                    if kind == "imm":
-                        kinds[opname] = ("imm", str(value))
-                        self.count("imm")
-                    else:
-                        # an operand named like a Rust keyword (`self`) is
-                        # renamed with the function it names
-                        key = rust_fn(opname)
-                        kinds[opname] = ("sym", "{" + key + "}")
-                        bindings[key] = f"sym {rust_fn(value) if value in funcs else value}"
-                        self.count("sym")
-                else:
-                    m = re.fullmatch(r"&\s*([A-Za-z_]\w*)", expr)
-                    if not m:
-                        self.errors.append(f"{f.name}: register operand {expr!r}")
-                        continue
-                    target = m.group(1)
-                    key = rust_fn(opname)
-                    kinds[opname] = ("reg", "{" + key + "}")
-                    if target in funcs:
-                        bindings[key] = f"in(reg) {rust_fn(target)} as usize"
-                    else:
-                        bindings[key] = f"in(reg) core::ptr::addr_of!({target})"
-                    self.count("reg")
-            try:
-                stmts = self.statements(f, template, kinds)
-            except Unsupported as e:
-                self.errors.append(str(e))
-                continue
-            # a function named in the asm text (`call subprog;`, `goto
-            # subprog;`) is referenced through a sym operand, which is what
-            # keeps a `__used` static alive through internalize/globaldce
-            for i, s in enumerate(stmts):
-                m = re.fullmatch(r"(call|goto|gotol|callx) ([A-Za-z_]\w*);", s) \
-                    or re.fullmatch(r"(r\d = )([A-Za-z_]\w*) ll;", s) \
-                    or re.fullmatch(r"(\.quad|\.8byte) ([A-Za-z_]\w*);", s)     # a table entry
-                if m and m.group(2) in funcs:
-                    target = rust_fn(m.group(2))
-                    # the same function can also be an __imm_ptr ("r")
-                    # operand of this template: that binding is a register
-                    key = target
-                    if not bindings.get(key, f"sym {target}").startswith("sym "):
-                        key = f"{target}_sym"
-                    if key not in bindings:
-                        bindings[key] = f"sym {target}"
-                    sep = "" if m.group(1).endswith(" = ") else " "
-                    tail = " ll;" if s.endswith(" ll;") else ";"
-                    stmts[i] = f"{m.group(1)}{sep}{{{key}}}{tail}"
-                    self.count("text-sym")
-            f.stmts = stmts
-            # C tolerates an operand the template never uses; asm! does not
-            used = {m for st in stmts for m in re.findall(r"\{(\w+)\}", st)}
-            f.operands = [(k, v) for k, v in bindings.items() if k in used]
+            parts = per_func[f.name]
+            if len(parts) == 1:
+                template, ops, f.clobbers = parts[0]
+                lowered = self.lower_asm(f, template, ops, resolved, funcs, 0, f.asm_index)
+                if lowered is None:
+                    continue
+                f.stmts, f.operands = lowered
+            else:
+                for k, (template, ops, clobbers) in enumerate(parts):
+                    lowered = self.lower_asm(f, template, ops, resolved, funcs, k, f.asm_uids[k])
+                    if lowered is None:
+                        break
+                    f.parts.append(lowered + (clobbers,))
+                    f.operands += lowered[1]
+                if len(f.parts) != len(parts):
+                    continue
+                # the last statement is options(noreturn), which allows no
+                # outputs: no clobbers for a register input there
+                stmts, operands, clobbers = f.parts[-1]
+                if any(b.startswith("in(reg)") for _o, b in operands) \
+                        and any(re.fullmatch(r"r[0-9]", c) for c in clobbers):
+                    self.errors.append(f"{f.name}: register clobbers on the last asm statement")
+                    continue
             self.count("programs" if f.section else "subprogs")
+
+    def lower_asm(self, f, template, ops, resolved, funcs, k, uid):
+        """(statements, [(operand, binding), ...]) of asm statement `k` of
+        naked function `f`, or None after recording why not."""
+        bindings, kinds = {}, {}
+        for opname, constraint, expr in ops:
+            if constraint == "i":
+                kind, value = resolved[(f.name, k, opname)]
+                if kind == "imm":
+                    kinds[opname] = ("imm", str(value))
+                    self.count("imm")
+                else:
+                    # an operand named like a Rust keyword (`self`) is
+                    # renamed with the function it names
+                    key = rust_fn(opname)
+                    kinds[opname] = ("sym", "{" + key + "}")
+                    bindings[key] = f"sym {rust_fn(value) if value in funcs else value}"
+                    self.count("sym")
+            else:
+                m = re.fullmatch(r"&\s*([A-Za-z_]\w*)", expr)
+                if not m:
+                    self.errors.append(f"{f.name}: register operand {expr!r}")
+                    continue
+                target = m.group(1)
+                key = rust_fn(opname)
+                kinds[opname] = ("reg", "{" + key + "}")
+                if target in funcs:
+                    bindings[key] = f"in(reg) {rust_fn(target)} as usize"
+                else:
+                    bindings[key] = f"in(reg) core::ptr::addr_of!({target})"
+                self.count("reg")
+        try:
+            stmts = self.statements(f, template, kinds, uid)
+        except Unsupported as e:
+            self.errors.append(str(e))
+            return None
+        # a function named in the asm text (`call subprog;`, `goto
+        # subprog;`) is referenced through a sym operand, which is what
+        # keeps a `__used` static alive through internalize/globaldce
+        for i, s in enumerate(stmts):
+            m = re.fullmatch(r"(call|goto|gotol|callx) ([A-Za-z_]\w*);", s) \
+                or re.fullmatch(r"(r\d = )([A-Za-z_]\w*) ll;", s) \
+                or re.fullmatch(r"(\.quad|\.8byte) ([A-Za-z_]\w*);", s)     # a table entry
+            if m and m.group(2) in funcs:
+                target = rust_fn(m.group(2))
+                # the same function can also be an __imm_ptr ("r")
+                # operand of this template: that binding is a register
+                key = target
+                if not bindings.get(key, f"sym {target}").startswith("sym "):
+                    key = f"{target}_sym"
+                if key not in bindings:
+                    bindings[key] = f"sym {target}"
+                sep = "" if m.group(1).endswith(" = ") else " "
+                tail = " ll;" if s.endswith(" ll;") else ";"
+                stmts[i] = f"{m.group(1)}{sep}{{{key}}}{tail}"
+                self.count("text-sym")
+        # C tolerates an operand the template never uses; asm! does not
+        used = {m for st in stmts for m in re.findall(r"\{(\w+)\}", st)}
+        return stmts, [(op, b) for op, b in bindings.items() if op in used]
 
     def btf_params(self, f):
         """A hand function's parameters as the C object's BTF prototype has
@@ -1218,7 +1303,7 @@ class Generator:
             out.append(f"_{pname}: {rtype}")
         return out
 
-    def statements(self, f, template, kinds):
+    def statements(self, f, template, kinds, uid):
         t = re.sub(r"/\*.*?\*/", " ", template, flags=re.S)
         if "{" in t or "}" in t or "$" in t:
             raise Unsupported(f"{f.name}: brace or dollar in asm text")
@@ -1227,7 +1312,7 @@ class Generator:
         # functions kept in source order (BPF_PROGRAM_ORDER) the number is
         # clang's, so even an asm-defined symbol (a jump table) keeps its
         # C name
-        t = t.replace("%%", "\x01").replace("%=", str(f.asm_index))
+        t = t.replace("%%", "\x01").replace("%=", str(uid))
 
         def sub(m):
             if m.group(1) not in kinds:
@@ -1737,6 +1822,9 @@ class Generator:
         if len(programs) > 1:
             out.append("// BPF_PROGRAM_ORDER: " + " ".join(programs))
             out.append("")
+        if any(f.parts for f in self.funcs):
+            out += ["// the line records of the one-statement lines carry their text (scripts/btf_line_text.py)",
+                    "// BTF_LINE_TEXT", ""]
         for name, _ty in self.ksym_vars:
             out.append(f"// BTF_KSYM: {name}")
         if self.ksym_vars:
@@ -1941,6 +2029,10 @@ class Generator:
             self.needs_cvoid = True
         params = ", ".join(f.rust_params)
         lines.append(f'extern "C" fn {rust_fn(f.name)}({params}){" -> " + ret if ret else ""} {{')
+        if f.parts:
+            lines += self.asm_lines(f)
+            lines.append("}")
+            return "\n".join(lines)
         if ret:
             lines.append(f"    let ret: {ret};")
         lines.append("    unsafe {")
@@ -1968,6 +2060,26 @@ class Generator:
             lines.append("    ret")
         lines.append("}")
         return "\n".join(lines)
+
+    @staticmethod
+    def asm_lines(f):
+        """The body of a naked function of several asm statements: one
+        asm! per C statement, in order, each on one line ending in the C
+        source line as a comment. Each Rust line gets its own BTF line
+        record whose text is the whole line, so the C's text is in it
+        (patch_list's consumer finds its marks by `MARK(` in that text).
+        Only the last is options(noreturn); as for one statement, the
+        assembly supplies the whole ABI (scripts/naked_abi.py)."""
+        lines = ["    unsafe {"]
+        for i, ((stmts, operands, clobbers), c_line) in enumerate(zip(f.parts, f.c_lines)):
+            last = i == len(f.parts) - 1
+            args = [rust_str(s) for s in stmts] + [f"{op} = {b}" for op, b in operands]
+            if not last and any(b.startswith("in(reg)") for _o, b in operands):
+                args += [f'out("{c}") _' for c in clobbers if re.fullmatch(r"r[0-9]", c)]
+            args.append("options(noreturn, nostack)" if last else "options(nostack)")
+            lines.append(f"        core::arch::asm!({', '.join(args)}); // {c_line}")
+        lines.append("    }")
+        return lines
 
 
 def survey(names):

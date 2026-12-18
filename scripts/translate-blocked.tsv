@@ -83,7 +83,6 @@ btf_dump_test_case_packing	19	btf_dump text diff; gate sees no consumer; typedef
 btf_dump_test_case_padding	19	btf_dump text diff; gate sees no consumer; typedef/cv not emittable
 compute_live_registers	86	naked_gen: unsigned __int128 return unsupported
 many_progs	86	naked_gen: void-typed __weak ksym extern unsupported
-patch_list	86	naked_gen: non-literal asm template unsupported
 struct_ops_arena_member	85	test skips in guest: bpf_testmod BTF lacks type tags
 struct_ops_arena_member_fail__mismatch	85	test skips in guest: bpf_testmod BTF lacks type tags
 struct_ops_arena_member_fail__mismatch_mem	85	test skips in guest: bpf_testmod BTF lacks type tags

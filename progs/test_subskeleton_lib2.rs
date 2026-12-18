@@ -19,4 +19,11 @@ static mut var6: i32 = 6;
 #[no_mangle]
 static map2: BpfMap<u32, u32, { maps::HASH }, 16> = BpfMap::new();
 
+// The C names its license global `LICENSE`; the build keeps only the C
+// object's global names, so the macro's `_license` alone is dropped and
+// the object would load as non-GPL.
+#[link_section = "license"]
+#[no_mangle]
+static LICENSE: [u8; 4] = bpf_rs_core::__lic_bytes::<4>("GPL");
+
 bpf_object!("GPL");

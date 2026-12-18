@@ -28,4 +28,11 @@ extern "C" fn main_prog(_ctx: *const core::ffi::c_void) -> i32 {
     0
 }
 
+// The C names its license global `LICENSE`; the build keeps only the C
+// object's global names, so the macro's `_license` alone is dropped and
+// the object would load as non-GPL.
+#[link_section = "license"]
+#[no_mangle]
+static LICENSE: [u8; 4] = bpf_rs_core::__lic_bytes::<4>("GPL");
+
 bpf_object!("GPL");

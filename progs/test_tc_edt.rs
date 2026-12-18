@@ -208,4 +208,11 @@ extern "C" fn tc_prog(skb: *mut __sk_buff) -> i32 {
     TC_ACT_OK
 }
 
+// The C names its license global `__license`; the build keeps only the C
+// object's global names, so the macro's `_license` alone is dropped and
+// the object would load as non-GPL.
+#[link_section = "license"]
+#[no_mangle]
+static __license: [u8; 4] = bpf_rs_core::__lic_bytes::<4>("GPL");
+
 bpf_object!("GPL");

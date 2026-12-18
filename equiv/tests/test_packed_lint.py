@@ -31,32 +31,64 @@ import translint  # noqa: E402
     "#[repr(packed, C)]\nstruct Hdr { a: u8 }",
     "#[repr( C , packed )]\npub struct Hdr { a: u8 }",
     "#[repr(C, packed)]\npub(crate) struct Hdr { a: u8 }",
-    "#[repr(C, packed)]\n#[derive(Clone, Copy)]\n#[btf]\n#[allow(dead_code)]\n"
-    "struct Hdr { a: u8 }",
+    "#[repr(C, packed)]\n#[derive(Clone, Copy)]\n#[derive(Debug)]\n"
+    "#[allow(dead_code)]\nstruct Hdr { a: u8 }",
     "#[repr(C)]\n#[repr(packed)]\nstruct Hdr { a: u8 }",
     "#[derive(Clone, Copy)]\n#[repr(C, packed)]\nstruct Hdr { a: u8 }",
     "#[repr(C, packed)]\n#[doc = \"[x]\"]\nstruct Hdr { a: u8 }",
 ], ids=["C-packed", "packed", "packed-1", "packed-C", "spaces-pub",
         "pub-crate", "attrs-between", "two-reprs", "derive-before", "doc"])
 def test_each_packed_spelling_is_found(src):
-    assert translint.packed_types(src) == [("struct", "Hdr")]
+    assert translint.packed_types(src) == [("struct", "Hdr", 1)]
 
 
 def test_a_packed_union_is_found():
     assert translint.packed_types(
         "#[repr(C, packed)]\n#[derive(Clone, Copy)]\npub union U { a: u32 }"
-    ) == [("union", "U")]
+    ) == [("union", "U", 1)]
+
+
+@pytest.mark.parametrize("src, n", [
+    ("#[repr(C, packed(4))]\nstruct Hdr { a: u32 }", 4),
+    ("#[repr(packed(2))]\nstruct Hdr { a: u32 }", 2),
+    ("#[repr(C)]\n#[repr(packed( 2 ))]\nstruct Hdr { a: u32 }", 2),
+], ids=["packed-4", "packed-2", "two-reprs-packed-2"])
+def test_packed_n_is_found_with_its_n(src, n):
+    assert translint.packed_types(src) == [("struct", "Hdr", n)]
 
 
 @pytest.mark.parametrize("src", [
-    "#[repr(C, packed(4))]\nstruct Hdr { a: u32 }",
-    "#[repr(packed(2))]\nstruct Hdr { a: u32 }",
+    "#[repr(C, packed)]\n#[btf]\nstruct Hdr { a: u32 }",
+    "#[btf]\n#[repr(C, packed)]\nstruct Hdr { a: u32 }",
+    "#[btf]\n#[derive(Clone, Copy)]\n#[repr(C, packed)]\nstruct Hdr { a: u32 }",
+    "#[repr(C, packed)]\n#[derive(Clone, Copy)]\n#[btf]\nstruct Hdr { a: u32 }",
+    "#[btf(flavor = v1)]\n#[repr(C, packed)]\nstruct Hdr { a: u32 }",
+    "#[repr(C, packed(2))]\n#[btf_macros::btf]\nstruct Hdr { a: u32 }",
+], ids=["after", "before", "before-derive", "after-derive", "flavor",
+        "qualified"])
+def test_a_btf_type_is_skipped(src):
+    # #[btf] views are partial CO-RE views of kernel structs, relocated at load
+    assert translint.packed_types(src) == []
+
+
+def test_btf_tag_is_not_btf():
+    assert translint.packed_types(
+        '#[btf_tag(decl_tag = "x")]\n#[repr(C, packed)]\nstruct Hdr { a: u8 }'
+    ) == [("struct", "Hdr", 1)]
+
+
+def test_a_btf_type_does_not_hide_the_next_one():
+    src = ("#[btf]\n#[repr(C, packed)]\nstruct A { a: u8 }\n"
+           "#[repr(C, packed)]\nstruct B { b: u8 }\n")
+    assert translint.packed_types(src) == [("struct", "B", 1)]
+
+
+@pytest.mark.parametrize("src", [
     "#[repr(C)]\nstruct Hdr { a: u32 }",
     "#[repr(C, align(8))]\nstruct Hdr { a: u32 }",
     "#[repr(C, packed)]\nconst X: u8 = 0;\nstruct Hdr { a: u32 }",
     "#[repr(C, packed)]\nenum E { A }",
-], ids=["packed-4", "packed-2", "repr-C", "align", "not-the-next-item",
-        "enum"])
+], ids=["repr-C", "align", "not-the-next-item", "enum"])
 def test_other_reprs_are_not_this_class(src):
     assert translint.packed_types(src) == []
 
@@ -65,7 +97,8 @@ def test_several_types_in_order():
     src = ("#[repr(C, packed)]\nstruct A { a: u8 }\n"
            "#[repr(C)]\nstruct B { b: u32 }\n"
            "#[repr(C, packed)]\n#[derive(Clone, Copy)]\nunion C { c: u8 }\n")
-    assert translint.packed_types(src) == [("struct", "A"), ("union", "C")]
+    assert translint.packed_types(src) == [("struct", "A", 1),
+                                           ("union", "C", 1)]
 
 
 def test_a_comment_mentioning_packed_is_not_a_type(tmp_path, monkeypatch):
@@ -103,16 +136,16 @@ def test_a_rust_only_type_is_not_compared():
 
 def test_a_type_missing_from_the_rust_btf_is_a_note():
     assert translint.compare_packed("iphdr", [PADDED_C], None) == [
-        ("NOTE", "struct iphdr: repr(packed), but not in the Rust object's "
+        ("NOTE", "iphdr: struct, repr(packed), but not in the Rust object's "
                  "BTF — not compared with the C struct")]
     assert translint.compare_packed("u", [PADDED_C], [], kind="union") == [
-        ("NOTE", "union u: repr(packed), but not in the Rust object's "
+        ("NOTE", "u: union, repr(packed), but not in the Rust object's "
                  "BTF — not compared with the C struct")]
 
 
 def test_packing_a_padded_c_struct_is_a_warning():
     assert translint.compare_packed("X", [PADDED_C], [PACKED_RUST]) == [
-        ("WARN", "struct X: repr(packed) layout differs from the C struct: "
+        ("WARN", "X: struct, repr(packed) layout differs from the C struct: "
                  "size 13, C 16; member 'b' at byte 1, C 4; "
                  "member 'c' at byte 5, C 8")]
 
@@ -150,9 +183,51 @@ def test_a_layout_the_c_struct_needs_no_packing_for_is_a_note():
     c = L(8, [("a", 0), ("b", 4)], natural=True)
     rust = L(8, [("a", 0), ("b", 4)], natural=True)
     assert translint.compare_packed("X", [c], [rust]) == [
-        ("NOTE", "struct X: repr(packed) changes no size or offset (the C "
+        ("NOTE", "X: struct, repr(packed) changes no size or offset (the C "
                  "layout needs no packing) — it only lowers the alignment to "
                  "1; drop it unless the C declaration is packed")]
+
+
+def test_a_match_on_other_member_names_is_no_note():
+    # Rust `a: u8, rest: u32` (rest at byte 1) against a natural C struct of
+    # `a` and four u8s: only `a` is compared, the layouts "match", but
+    # dropping `packed` would move `rest` — the Rust layout is not natural
+    c = L(8, [("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)], natural=True)
+    rust = L(8, [("a", 0), ("rest", 1)], natural=False)
+    assert translint.compare_packed("X", [c], [rust]) == []
+
+
+def test_packed_n_that_moves_a_member_is_a_warning():
+    # #[repr(C, packed(2))] struct s { a: u8, b: u32 }: 6 bytes, b at 2
+    c = L(8, [("a", 0), ("b", 4)])
+    rust = L(6, [("a", 0), ("b", 2)], natural=False)
+    assert translint.compare_packed("s", [c], [rust], pack=2) == [
+        ("WARN", "s: struct, repr(packed(2)) layout differs from the C "
+                 "struct: size 6, C 8; member 'b' at byte 2, C 4")]
+
+
+def test_packed_n_matching_a_natural_c_layout_is_silent():
+    # packed(2) on { u16 a; u16 b; } changes nothing, and does not lower the
+    # alignment to 1: no "drop it" note
+    c = L(4, [("a", 0), ("b", 2)])
+    rust = L(4, [("a", 0), ("b", 2)])
+    assert translint.compare_packed("s", [c], [rust], pack=2) == []
+    assert translint.compare_packed("s", [c], [rust], pack=1) != []
+
+
+@pytest.mark.parametrize("c, rust", [
+    ([PADDED_C], None),
+    ([PADDED_C], [PACKED_RUST]),
+    ([L(8, [("a", 0), ("b", 4)])], [L(8, [("a", 0), ("b", 4)])]),
+], ids=["not-in-rust", "warn", "note"])
+@pytest.mark.parametrize("kind", ["struct", "union"])
+def test_each_message_opens_with_the_bare_type_name(c, rust, kind):
+    # emit() matches allow(packed:<text before the first colon>)
+    if kind == "union":
+        c = [(kind,) + ly[1:] for ly in c]
+        rust = rust and [(kind,) + ly[1:] for ly in rust]
+    (_level, text), = translint.compare_packed("hdr", c, rust, kind=kind)
+    assert text.split(":", 1)[0] == "hdr"
 
 
 def test_a_match_with_a_packed_c_struct_is_clean():
@@ -171,7 +246,7 @@ def test_a_union_does_not_match_a_struct_of_the_name():
     c = L(4, [("a", 0)], kind="union")
     rust = L(4, [("a", 0)])
     assert translint.compare_packed("X", [c], [rust]) == [
-        ("WARN", "struct X: repr(packed) layout differs from the C union: "
+        ("WARN", "X: struct, repr(packed) layout differs from the C union: "
                  "kind struct, C union")]
 
 
@@ -307,6 +382,20 @@ def test_alignment_follows_pointers_arrays_typedefs_and_nesting(tmp_path):
         "ok": True, "bad_arr": False, "bad_nest": False, "bad_ptr": False}
 
 
+def test_int128_aligns_to_16(tmp_path):
+    # struct { __u64 a; __int128 b; }: b at 8 / size 24 needs packing,
+    # b at 16 / size 32 is what C gives it
+    b = Btf()
+    u64, i128 = b.int("__u64", 8), b.int("__int128", 16)
+    b.comp("packed", 24, [("a", u64, 0), ("b", i128, 64)])
+    b.comp("natural", 32, [("a", u64, 0), ("b", i128, 128)])
+    got = read(tmp_path, b, {"packed", "natural"})
+    assert got["packed"][0][3] is False and got["natural"][0][3] is True
+    # natural=True on the Rust side so only the C layout decides the note
+    rust = ("struct", 24, (("a", 0), ("b", 64)), True)
+    assert translint.compare_packed("packed", got["packed"], [rust]) == []
+
+
 def test_bitfields_count_as_aligned(tmp_path):
     # struct iphdr { __u8 ihl:4, version:4; __u8 tos; __be16 tot_len; ... }
     b = Btf()
@@ -383,15 +472,43 @@ def test_lint_reports_the_class_and_honours_allow(scratch, allow):
     got = run(("// translint: allow(packed) the C is packed too\n" if allow
                else "") + SRC)
     assert got == ([] if allow else [
-        ("WARN", "packed", "struct hdr: repr(packed) layout differs from the "
+        ("WARN", "packed", "hdr: struct, repr(packed) layout differs from the "
                            "C struct: size 13, C 16; member 'b' at byte 1, C "
                            "4; member 'c' at byte 5, C 8")])
+
+
+@pytest.mark.parametrize("allow, silenced", [
+    ("packed:hdr", True), ("packed:other", False), ("packed:struct", False)])
+def test_lint_honours_a_per_type_allow(scratch, allow, silenced):
+    run, objs, _calls = scratch
+    objs["c"] = {"hdr": [PADDED_C]}
+    objs["rust"] = {"hdr": [PACKED_RUST]}
+    got = run(f"// translint: allow({allow}) the C is packed too\n" + SRC)
+    assert [lvl for lvl, _cls, _text in got] == ([] if silenced else ["WARN"])
+
+
+def test_lint_skips_a_btf_view(scratch):
+    run, objs, calls = scratch
+    objs["c"] = {"hdr": [PADDED_C]}
+    objs["rust"] = {"hdr": [PACKED_RUST]}
+    assert run("#[btf]\n" + SRC) == []
+    assert calls == []
+
+
+def test_lint_passes_packed_n_through(scratch):
+    run, objs, _calls = scratch
+    objs["c"] = {"hdr": [L(8, [("a", 0), ("b", 4)])]}
+    objs["rust"] = {"hdr": [L(6, [("a", 0), ("b", 2)], natural=False)]}
+    got = run("#[repr(C, packed(2))]\nstruct hdr { a: u8, b: u32 }\n")
+    assert got == [("WARN", "packed", "hdr: struct, repr(packed(2)) layout "
+                    "differs from the C struct: size 6, C 8; member 'b' at "
+                    "byte 2, C 4")]
 
 
 def test_lint_notes_a_type_not_in_the_rust_btf(scratch):
     run, objs, _calls = scratch
     objs["c"] = {"hdr": [PADDED_C]}
-    assert run(SRC) == [("NOTE", "packed", "struct hdr: repr(packed), but not "
+    assert run(SRC) == [("NOTE", "packed", "hdr: struct, repr(packed), but not "
                          "in the Rust object's BTF — not compared with the C "
                          "struct")]
 

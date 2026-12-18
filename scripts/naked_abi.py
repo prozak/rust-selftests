@@ -4,7 +4,8 @@
 Rust naked functions lose their LLVM definition/debug signature. Ordinary Rust
 functions with noreturn asm retain it, but acquire a synthetic return through
 add_ksyms.py. For // BPF_NAKED: name declarations only, require a body consisting
-solely of inline asm and a terminator, drop Rust's unused sret parameter, and
+solely of inline asm (one statement, or several in a row) and a terminator,
+drop Rust's unused sret parameter, and
 restore LLVM's naked/unreachable form. The assembly supplies the complete ABI,
 including exits and R0:R2 returns; no generated instructions are discarded.
 """
@@ -29,7 +30,10 @@ def lower(ir, source):
         # ABI plumbing, not a generated instruction
         instructions = [i for i in instructions
                         if not re.match(r'%[\w.]+ = extractvalue \{.*\} %[\w.]+, \d+', i)]
-        if len(instructions) != 2 or 'asm sideeffect' not in instructions[0] or not re.match(r'(ret |unreachable)', instructions[1]):
+        # one asm call, or one per C asm statement (each keeps its !dbg,
+        # so each gets its own line record), then the terminator
+        asms = instructions[:-1]
+        if not asms or not all('asm sideeffect' in i for i in asms) or not re.match(r'(ret |unreachable)', instructions[-1]):
             raise ValueError(f'{name}: raw body must contain only asm and a terminator: {instructions}')
         # No operand may use the sret pointer (a raw function cannot name it).
         # The dropped sret type becomes the LLVM return type: since LLVM 23
@@ -44,7 +48,7 @@ def lower(ir, source):
         # C's), but the asm cannot name them: no operand may use one.
         params = re.search(r'@' + name + r'\((.*?)\)', header).group(1)
         for p in re.findall(r'%[\w.]+', params):
-            if re.search(re.escape(p) + r'\b', instructions[0]):
+            if any(re.search(re.escape(p) + r'\b', i) for i in asms):
                 raise ValueError(f'{name}: raw body uses parameter {p}')
         header = re.sub(r'\s+#\d+', '', header)
         header = re.sub(r'\s+(section|!dbg)', r' naked \1', header, count=1)

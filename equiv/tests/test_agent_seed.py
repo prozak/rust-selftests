@@ -15,14 +15,18 @@ A, D, F, G = sd.CLASSES["A"], sd.CLASSES["D"], sd.CLASSES["F"], sd.CLASSES["G"]
 
 
 class Gh:
-    """Stands in for gh: `api --paginate` lists in pages of PAGE items, and
-    `issue create/edit ... --body-file F` (whose body is read at once)."""
+    """Stands in for gh: `api --paginate` lists in pages of PAGE items, `api
+    repos/{owner}/{repo}/issues/N` answers from ISSUES (absent: HTTP 404; an
+    exception value is raised), and `issue create/edit ... --body-file F`
+    (whose body is read at once); with REGISTER a created issue (#200) can
+    then be fetched by number, while the listing still does not show it."""
 
     def __init__(self, parents=(), findings=(), pulls=(), files=None, comments=None,
-                 page=2, fail=False):
+                 page=2, fail=False, issues=None, register=False):
         self.parents, self.findings, self.pulls = list(parents), list(findings), list(pulls)
         self.files, self.comments = files or {}, comments or {}
         self.page, self.fail = page, fail
+        self.issues, self.register = dict(issues or {}), register
         self.calls, self.writes = [], []
 
     def __call__(self, args, input=None):
@@ -32,7 +36,19 @@ class Gh:
         if args[0] == "issue":
             body = Path(args[args.index("--body-file") + 1]).read_text()
             self.writes.append((args[:args.index("--body-file")], body))
-            return "https://github.com/o/r/issues/200\n" if args[1] == "create" else ""
+            if args[1] != "create":
+                return ""
+            if self.register:
+                self.issues[200] = dict(number=200, state="open", body=body)
+            return "https://github.com/o/r/issues/200\n"
+        one = re.fullmatch(r"repos/\{owner\}/\{repo\}/issues/(\d+)", args[1])
+        if len(args) == 2 and args[0] == "api" and one:
+            issue = self.issues.get(int(one[1]))
+            if issue is None:
+                raise RuntimeError(f"gh {' '.join(args)}: exit 1: gh: Not Found (HTTP 404)")
+            if isinstance(issue, Exception):
+                raise issue
+            return json.dumps(issue) + "\n"
         assert args[:2] == ["api", "--paginate"]
         path = args[2]
         files = re.fullmatch(r"repos/\{owner\}/\{repo\}/pulls/(\d+)/files\?per_page=100", path)
@@ -209,9 +225,17 @@ def test_reconcile_is_stable():
 # --- gh: create, edit, leave ------------------------------------------------
 
 @pytest.fixture
-def run(monkeypatch, capsys):
-    def go(argv=(), instances=None, **fake):
-        gh = Gh(**fake)
+def created(tmp_path, monkeypatch):
+    """The state file of created parents, under tmp_path (not yet written)."""
+    path = tmp_path / "state" / "seed-created.tsv"
+    monkeypatch.setattr(sd, "CREATED", path)
+    return path
+
+
+@pytest.fixture
+def run(monkeypatch, capsys, created):
+    def go(argv=(), instances=None, gh=None, **fake):
+        gh = gh or Gh(**fake)
         monkeypatch.setattr(nr, "gh", gh)
         for letter, value in (instances or {}).items():
             if isinstance(value, Exception):
@@ -354,6 +378,124 @@ def test_one_failing_class_does_not_stop_the_others(run):
 def test_gh_failure_exits_1(run):
     code, out, err, gh = run(instances=SOME, fail=True)
     assert code == 1 and "HTTP 502" in err and gh.writes == []
+
+
+# --- the created-parents state file -----------------------------------------
+
+ISSUE_200 = "repos/{owner}/{repo}/issues/200"
+
+
+def single_gets(gh):
+    return [c[1] for c in gh.calls if c[0] == "api" and c[1] != "--paginate"]
+
+
+def creates(gh):
+    return [args for args, _ in gh.writes if args[1] == "create"]
+
+
+def test_created_parent_is_found_while_the_listing_lags(run, created):
+    gh = Gh(register=True)
+    code, out, err, _ = run(["--class", "D"], instances=SOME, gh=gh)
+    assert code == 0, err
+    assert len(creates(gh)) == 1 and created.read_text() == "D\t200\n"
+    assert single_gets(gh) == []
+    # The label listing still shows nothing: the state file finds #200.
+    gh.calls, gh.writes = [], []
+    code, out, err, _ = run(["--class", "D"], instances=SOME, gh=gh)
+    assert code == 0, err
+    assert creates(gh) == [] and gh.writes == []
+    assert "class D: #200 unchanged" in out
+    assert single_gets(gh) == [ISSUE_200]
+    assert created.read_text() == "D\t200\n"
+
+
+@pytest.mark.parametrize("issue", [
+    dict(number=200, state="closed", body=D.marker() + "\nx\n"),
+    None,
+    dict(number=200, state="open", body=A.marker() + "\nx\n"),
+    dict(number=200, state="open", body="no marker\n"),
+    dict(number=200, state="open", body=D.marker() + "\n", pull_request=dict(url="u")),
+], ids=["closed", "404", "other-class", "no-marker", "pull-request"])
+def test_stale_entry_is_dropped_and_the_class_created_again(run, created, issue):
+    created.parent.mkdir()
+    created.write_text("D\t200\n")
+    code, out, err, gh = run(["--class", "D"], instances=SOME,
+                             issues={200: issue} if issue else {})
+    assert code == 0, err
+    assert single_gets(gh) == [ISSUE_200]
+    assert len(creates(gh)) == 1 and "class D: created" in out
+    # The fake's create answers #200 again, so the file names the new one.
+    assert created.read_text() == "D\t200\n"
+
+
+def test_stale_entry_of_an_unseeded_class_is_dropped(run, created):
+    created.parent.mkdir()
+    created.write_text("A\t201\nD\t200\nbad line\nG\tx\n")
+    body = body_of(D, SOME["D"])
+    code, out, err, gh = run(["--class", "D"], instances=SOME,
+                             issues={200: dict(number=200, state="open", body=body)})
+    assert code == 0, err
+    assert sorted(single_gets(gh)) == [ISSUE_200, "repos/{owner}/{repo}/issues/201"]
+    assert gh.writes == [] and "class D: #200 unchanged" in out
+    assert created.read_text() == "D\t200\n"
+
+
+def test_listing_caught_up_drops_the_entry_without_a_get(run, created):
+    created.parent.mkdir()
+    created.write_text("D\t200\n")
+    body = body_of(D, SOME["D"])
+    code, out, err, gh = run(["--class", "D"], instances=SOME,
+                             parents=[parent(200, D, body.split("\n", 1)[1])])
+    assert code == 0, err
+    assert single_gets(gh) == [] and gh.writes == []
+    assert "class D: #200 unchanged" in out
+    assert created.exists() and created.read_text() == ""
+
+
+def test_dry_run_reads_the_state_file_and_leaves_it(run, created):
+    created.parent.mkdir()
+    created.write_text("D\t200\nA\t201\n")
+    old = body_of(D, [("d0", "big-hex")])
+    code, out, err, gh = run(["--dry-run", "--class", "A,D"], instances=SOME,
+                             issues={200: dict(number=200, state="open", body=old)})
+    assert code == 0, err
+    assert gh.writes == [] and all(c[0] == "api" for c in gh.calls)
+    assert "class D: would edit #200" in out and "class D: would create" not in out
+    # A's entry is a 404 and would be dropped, but a dry run writes nothing.
+    assert "class A: would create" in out
+    assert created.read_text() == "D\t200\nA\t201\n"
+
+
+def test_other_gh_failure_on_the_get_exits_1_before_any_create(run, created):
+    created.parent.mkdir()
+    created.write_text("D\t200\n")
+    boom = RuntimeError(f"gh api {ISSUE_200}: exit 1: HTTP 502")
+    code, out, err, gh = run(["--class", "D"], instances=SOME, issues={200: boom})
+    assert code == 1 and "HTTP 502" in err and gh.writes == []
+    assert created.read_text() == "D\t200\n"
+
+
+def test_create_output_without_a_number_warns_only(run, created, monkeypatch):
+    monkeypatch.setattr(nr, "post", lambda args, body, dry_run: "created somewhere\n")
+    code, out, err, gh = run(["--class", "D"], instances=SOME)
+    assert code == 0, err
+    assert "agent-seed: class D: no issue number in 'created somewhere'" in err
+    assert not created.exists()
+
+
+def test_unwritable_state_file_warns_only(run, created, monkeypatch):
+    def refuse(mapping):
+        raise PermissionError(13, "Permission denied", str(sd.CREATED))
+    monkeypatch.setattr(sd, "write_created", refuse)
+    code, out, err, gh = run(["--class", "D"], instances=SOME)
+    assert code == 0 and len(creates(gh)) == 1
+    assert "agent-seed: class D: #200 not recorded:" in err and "Permission denied" in err
+    # A dropped entry that cannot be written away is a warning too.
+    created.parent.mkdir()
+    created.write_text("D\t200\n")
+    code, out, err, gh = run(["--class", "D"], instances=SOME)
+    assert code == 0 and len(creates(gh)) == 1
+    assert f"agent-seed: {created} not rewritten:" in err
 
 
 # --- class A: the scorer ----------------------------------------------------

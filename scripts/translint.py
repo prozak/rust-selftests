@@ -92,13 +92,15 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  zeroes padding, a Rust literal doesn't — make padding an
                  explicit `_pad: [u8; N]` field if the struct reaches a map
                  or trace observable.
-  packed         [WARN]  #[repr(packed)] struct/union whose layout differs
-                 from the same-named type in the C object's BTF: `packed`
-                 where the C struct has padding changes its size and member
-                 offsets, so a map value or kernel struct is read at the
-                 wrong place. A NOTE when it changes no size or offset (the
-                 C layout needs no packing: it only lowers the alignment to
-                 1), or when the type is not in the Rust object's BTF.
+  packed         [WARN]  #[repr(packed)] / packed(N) struct/union whose
+                 layout differs from the same-named type in the C object's
+                 BTF: `packed` where the C struct has padding changes its
+                 size and member offsets, so a map value or kernel struct is
+                 read at the wrong place. A NOTE when a bare `packed` changes
+                 no size or offset (neither layout needs packing: it only
+                 lowers the alignment to 1), or when the type is not in the
+                 Rust object's BTF. `#[btf]` types are not compared. Each
+                 message opens with the type name: allow(packed:<type>).
   ptr-scaling    [NOTE]  C source does pointer arithmetic with sizeof or
                  `ptr += n`: remember C scales by the ELEMENT size
                  (`tuple + sizeof *tuple` = +1296 bytes, `sk += 1` = +80).
@@ -220,26 +222,35 @@ def check_padding(src):
             yield p
 
 
-# A `#[repr(...)]` naming `packed`, any further attributes (#[derive(..)],
-# #[btf], #[allow(..)]), visibility, then the struct/union keyword and name.
+# The attributes before a `#[repr(...)]`, the repr, any further attributes
+# (#[derive(..)], #[btf], #[allow(..)]), visibility, then the struct/union
+# keyword and name.
 PACKED_TYPE = re.compile(
+    r"((?:#\[(?:[^\[\]]|\[[^\]]*\])*\]\s*)*)"
     r"#\[\s*repr\s*\(([^()\]]*(?:\([^()]*\)[^()\]]*)*)\)\s*\]"
     r"((?:\s*#\[(?:[^\[\]]|\[[^\]]*\])*\])*)"
     r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(struct|union)\s+(\w+)")
 
+# rust-bpf's `#[btf]` / `#[btf(flavor = ..)]` (also as `btf_macros::btf`),
+# not `#[btf_tag]`
+BTF_ATTR = re.compile(r"#\[\s*(?:\w+\s*::\s*)*btf\s*[(\]]")
+
 
 def packed_types(src):
-    """[(kind, name)] of the structs/unions the (comment-stripped) source
-    declares `#[repr(packed)]` or `packed(1)`; `packed(N)` with N > 1 only
-    caps the alignment and is skipped."""
+    """[(kind, name, N)] of the structs/unions the (comment-stripped) source
+    declares `#[repr(packed)]` (N = 1) or `packed(N)`. `#[btf]` types are
+    skipped: partial CO-RE views of kernel structs, relocated at load, whose
+    layout is not the C object's."""
     out = []
     for m in PACKED_TYPE.finditer(src):
-        reprs = [m.group(1)] + re.findall(
-            r"#\[\s*repr\s*\(([^\]]*)\)\s*\]", m.group(2))
+        attrs = m.group(1) + m.group(3)
+        reprs = [m.group(2)] + re.findall(
+            r"#\[\s*repr\s*\(([^\]]*)\)\s*\]", attrs)
         packs = [p for r in reprs
                  for p in re.findall(r"\bpacked\b(?:\s*\(\s*(\d+)\s*\))?", r)]
-        if packs and all(p in ("", "1") for p in packs):
-            out.append((m.group(3), m.group(4)))
+        if packs and not BTF_ATTR.search(attrs):
+            out.append((m.group(4), m.group(5),
+                        min(int(p or 1) for p in packs)))
     return out
 
 
@@ -251,7 +262,9 @@ def btf_align(btf, tid, depth=0):
     t = btf.types.get(tid)
     if t is None or depth > 32:
         return 1
-    if t.kind in (1, 6, 16, 19):          # INT, ENUM, FLOAT, ENUM64
+    if t.kind == 1:                       # INT: __int128 aligns to 16
+        return max(1, min(t.size, 16))
+    if t.kind in (6, 16, 19):             # ENUM, FLOAT, ENUM64
         return max(1, min(t.size, 8))
     if t.kind == 2:                       # PTR
         return 8
@@ -324,13 +337,15 @@ def layout_diffs(rust, c):
     return out
 
 
-def compare_packed(name, c_layouts, rust_layouts, kind="struct"):
-    """(level, text) findings for one repr(packed) type: its layout(s) in
-    the Rust object against the same-named type(s) in the C object."""
+def compare_packed(name, c_layouts, rust_layouts, kind="struct", pack=1):
+    """(level, text) findings for one repr(packed(pack)) type: its layout(s)
+    in the Rust object against the same-named type(s) in the C object. Each
+    text opens with `name:` so `allow(packed:<name>)` silences one type."""
     if not c_layouts:
         return []                         # a Rust-only helper type
+    repr_ = "repr(packed)" if pack == 1 else f"repr(packed({pack}))"
     if not rust_layouts:
-        return [("NOTE", f"{kind} {name}: repr(packed), but not in the Rust "
+        return [("NOTE", f"{name}: {kind}, {repr_}, but not in the Rust "
                          f"object's BTF — not compared with the C struct")]
     out = []
     for rust in rust_layouts:
@@ -338,17 +353,19 @@ def compare_packed(name, c_layouts, rust_layouts, kind="struct"):
         if not matched:
             same_kind = [c for c in c_layouts if c[0] == rust[0]]
             c = (same_kind or c_layouts)[0]
-            msg = (f"{kind} {name}: repr(packed) layout differs from the C "
+            msg = (f"{name}: {kind}, {repr_} layout differs from the C "
                    f"{c[0]}: {'; '.join(layout_diffs(rust, c))}")
             level = "WARN"
-        elif all(c[3] for c in matched):
-            msg = (f"{kind} {name}: repr(packed) changes no size or offset "
+        elif pack == 1 and rust[3] and all(c[3] for c in matched):
+            msg = (f"{name}: {kind}, repr(packed) changes no size or offset "
                    f"(the C layout needs no packing) — it only lowers the "
                    f"alignment to 1; drop it unless the C declaration is "
                    f"packed")
             level = "NOTE"
         else:
-            continue                      # the C struct is packed too
+            # the C struct is packed too, the Rust members differ from the
+            # C ones, or packed(N > 1) caps the alignment at N, not 1
+            continue
         if (level, msg) not in out:
             out.append((level, msg))
     return out
@@ -361,17 +378,17 @@ def check_packed(name, rs):
     c_obj = c_object(name)
     if os.path.exists(c_obj + ".corig"):
         c_obj = c_obj + ".corig"
-    names = {n for _k, n in types}
+    names = {n for _k, n, _p in types}
     want = struct_layouts(c_obj, names)
     got = struct_layouts(rust_object(name), names)
     if want is None or got is None:
         return []
     out, seen = [], set()
-    for kind, n in types:
+    for kind, n, pack in types:
         if n in seen:
             continue
         seen.add(n)
-        out += compare_packed(n, want.get(n), got.get(n), kind)
+        out += compare_packed(n, want.get(n), got.get(n), kind, pack)
     return out
 
 

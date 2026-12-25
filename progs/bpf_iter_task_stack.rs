@@ -7,6 +7,7 @@
 
 use bpf_rs_core::bpf_object;
 use bpf_rs_core::helpers::{bpf_get_task_stack, bpf_seq_printf, bpf_seq_write};
+use btf_macros::btf;
 use core::ffi::c_void;
 
 #[repr(C)]
@@ -22,7 +23,7 @@ struct bpf_iter__task {
     task: *mut task_struct,
 }
 
-#[repr(C)]
+#[btf]
 struct task_struct {
     pid: i32,
 }
@@ -57,8 +58,9 @@ extern "C" fn dump_task_stack(ctx: *const bpf_iter__task) -> i32 {
         return 0;
     }
 
+    let task_pid = unsafe { *task_ref.pid().as_ptr() };
     static FMT_HEADER: [u8; 27] = *b"pid: %8u num_entries: %8u\n\0";
-    let header_params: [u64; 2] = [task_ref.pid as u32 as u64, (retlen / SIZE_OF_ULONG as i64) as u64];
+    let header_params: [u64; 2] = [task_pid as u32 as u64, (retlen / SIZE_OF_ULONG as i64) as u64];
     bpf_seq_printf(
         meta.seq,
         FMT_HEADER.as_ptr() as *const c_void,

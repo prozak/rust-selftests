@@ -63,8 +63,10 @@ def repo(tmp_path, monkeypatch):
     return r
 
 
-def heavy(monkeypatch, cmd=GATE_CMD):
-    monkeypatch.setattr(guard, "list_processes", lambda: [(999999, cmd)])
+def heavy(monkeypatch, cmd=GATE_CMD, cwd=None):
+    """A heavy run CMD in directory CWD (default: the fake repo)."""
+    cwd = cwd or os.path.realpath(os.environ["GUARD_HOOK_REPO"])
+    monkeypatch.setattr(guard, "list_processes", lambda: [(999999, cmd, cwd)])
 
 
 def edit(path, tool="Edit", cwd=None):
@@ -90,7 +92,8 @@ def test_real_lister_sees_marker_and_skips_self(repo):
     try:
         time.sleep(0.2)
         procs = list(REAL_LISTER())
-        assert any(pid == p.pid and marker in cmd for pid, cmd in procs)
+        assert any(pid == p.pid and marker in cmd and cwd == os.getcwd()
+                   for pid, cmd, cwd in procs)
         skip = guard.self_and_ancestors()
         assert os.getpid() in skip and os.getppid() in skip
         assert p.pid not in skip
@@ -109,9 +112,71 @@ def test_heavy_markers(repo, monkeypatch, cmd):
 
 
 def test_heavy_excludes_self_and_ancestors(repo, monkeypatch):
+    cwd = str(repo)
     monkeypatch.setattr(guard, "list_processes",
-                        lambda: [(os.getpid(), GATE_CMD), (os.getppid(), GATE_CMD)])
+                        lambda: [(os.getpid(), GATE_CMD, cwd), (os.getppid(), GATE_CMD, cwd)])
     assert guard.heavy_runs() == []
+
+
+def test_another_projects_gate_is_not_counted(repo, monkeypatch, tmp_path):
+    other = tmp_path / "other-project"
+    (other / "scripts").mkdir(parents=True)
+    heavy(monkeypatch, "python3 scripts/gate.py --all", cwd=str(other))
+    assert guard.heavy_runs() == []
+    heavy(monkeypatch, "python3 %s/scripts/gate.py" % other, cwd=str(other))
+    assert guard.heavy_runs() == []
+    # ... nor does it refuse an edit or a start here.
+    assert kind(edit(repo / "equiv/bpfcore.py")) is None
+    assert bash("python3 scripts/gate.py foo", repo) is None
+
+
+def test_our_gate_started_by_a_relative_path_is_counted(repo, monkeypatch):
+    heavy(monkeypatch, "python3 scripts/gate.py foo", cwd=str(repo / "scripts"))
+    assert guard.heavy_runs() == ["python3 scripts/gate.py foo"]
+    heavy(monkeypatch, "python3 ../scripts/gate.py foo", cwd=str(repo / "progs"))
+    assert len(guard.heavy_runs()) == 1
+
+
+def test_our_gate_started_by_an_absolute_path_from_elsewhere_is_counted(
+        repo, monkeypatch, tmp_path):
+    cmd = "python3 %s/scripts/gate.py --workers 8 foo" % repo
+    heavy(monkeypatch, cmd, cwd=str(tmp_path))
+    assert guard.heavy_runs() == [cmd]
+    # A relative path from outside that leads into the repository counts too.
+    heavy(monkeypatch, "python3 rust-selftests/equiv/guard.py --all", cwd=str(tmp_path))
+    assert len(guard.heavy_runs()) == 1
+    assert kind(edit(repo / "equiv/bpfcore.py")) == "deny"
+
+
+def test_a_symlinked_path_into_the_repo_is_counted(repo, monkeypatch, tmp_path):
+    (tmp_path / "link").symlink_to(repo)
+    heavy(monkeypatch, "python3 link/scripts/gate.py", cwd=str(tmp_path))
+    assert len(guard.heavy_runs()) == 1
+
+
+def test_an_unreadable_cwd_is_not_counted(repo, monkeypatch):
+    cmd = "python3 %s/scripts/gate.py foo" % repo
+    monkeypatch.setattr(guard, "list_processes", lambda: [(999999, cmd, None)])
+    assert guard.heavy_runs() == []
+
+
+def test_real_lister_reports_an_unreadable_cwd_as_none(repo, monkeypatch):
+    real_readlink = os.readlink
+    marker = "guard-hook-cwd-marker-%d" % os.getpid()
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", marker])
+    try:
+        time.sleep(0.2)
+
+        def readlink(path, *a, **k):
+            if path == "/proc/%d/cwd" % p.pid:
+                raise PermissionError(path)
+            return real_readlink(path, *a, **k)
+        monkeypatch.setattr(guard.os, "readlink", readlink)
+        procs = [x for x in REAL_LISTER() if x[0] == p.pid]
+        assert procs and procs[0][2] is None
+    finally:
+        p.kill()
+        p.wait()
 
 
 # ---- rule 1: outside REPO ---------------------------------------------------

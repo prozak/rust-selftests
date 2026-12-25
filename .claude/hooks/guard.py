@@ -10,7 +10,9 @@ REPO ('#' comments, '**' crosses directories, a trailing '/' or a pattern
 naming a directory protects everything below it).  Missing file = empty list.
 
 A "heavy run" is a live process (not this hook or one of its ancestors) whose
-/proc/<pid>/cmdline contains one of HEAVY_MARKERS.
+/proc/<pid>/cmdline contains one of HEAVY_MARKERS and that belongs to REPO:
+its working directory is REPO or below it, or the word of its command line
+naming the marker resolves, relative to that directory, below REPO.
 
 Never bricks a session: any internal error -> exit 0, nothing on stdout, one
 line on stderr.  Standard library only, no subprocesses.
@@ -65,8 +67,9 @@ MSG_STASH = ("Bare `git stash` is forbidden in this repo (standing rule): "
 # ---------------------------------------------------------------- processes
 
 def list_processes():
-    """Yield (pid, cmdline) for every readable /proc entry.  Tests replace
-    this function."""
+    """Yield (pid, cmdline, cwd) for every readable /proc entry; cwd is None
+    when /proc/<pid>/cwd cannot be read (another user's process, or one gone
+    meanwhile).  Tests replace this function."""
     try:
         entries = os.listdir("/proc")
     except OSError:
@@ -79,8 +82,41 @@ def list_processes():
                 raw = f.read()
         except OSError:
             continue
-        if raw:
-            yield int(name), raw.replace(b"\0", b" ").decode("utf-8", "replace")
+        if not raw:
+            continue
+        try:
+            cwd = os.readlink("/proc/%s/cwd" % name)
+        except OSError:
+            cwd = None
+        yield int(name), raw.replace(b"\0", b" ").decode("utf-8", "replace"), cwd
+
+
+def under(path, root):
+    return path == root or path.startswith(root + os.sep)
+
+
+def ours(cmd, cwd, repo):
+    """A heavy run's command line CMD, started in CWD, belongs to the
+    checkout at REPO: its cwd is REPO or below it, or a word of CMD naming a
+    marker, taken relative to CWD, resolves below REPO (a script started by
+    its path from elsewhere).  scripts/agent-run.sh's ours_running() makes
+    the same test.  Without a readable cwd it is not ours."""
+    if cwd is None:
+        return False
+    if under(cwd, repo):
+        return True
+    return any(under(os.path.realpath(os.path.join(cwd, tok)), repo)
+               for tok in cmd.split() if any(m in tok for m in HEAVY_MARKERS))
+
+
+def heavy_runs(repo=None):
+    """Command lines of the live heavy runs of the checkout at REPO (default
+    repo_root()); empty list if none."""
+    repo = repo or repo_root()
+    skip = self_and_ancestors()
+    return [cmd for pid, cmd, cwd in list_processes()
+            if pid not in skip and any(m in cmd for m in HEAVY_MARKERS)
+            and ours(cmd, cwd, repo)]
 
 
 def self_and_ancestors():
@@ -95,13 +131,6 @@ def self_and_ancestors():
         except (OSError, ValueError, IndexError):
             break
     return pids
-
-
-def heavy_runs():
-    """Command lines of the live heavy runs (empty list if none)."""
-    skip = self_and_ancestors()
-    return [cmd for pid, cmd in list_processes()
-            if pid not in skip and any(m in cmd for m in HEAVY_MARKERS)]
 
 
 # ---------------------------------------------------------------- paths

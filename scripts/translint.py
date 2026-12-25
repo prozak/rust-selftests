@@ -101,17 +101,21 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  lowers the alignment to 1), or when the type is not in the
                  Rust object's BTF. `#[btf]` types are not compared. Each
                  message opens with the type name: allow(packed:<type>).
-  zero-init      [WARN]  the C object zeroes a stack buffer before a helper
-                 writes into it (`char buf[16] = {};`) and the Rust object
-                 does not, or only in part. A helper that fails, or fills
-                 less than the buffer, may leave the rest as it was, so the
-                 two programs can then read different bytes. The other way
-                 round is a NOTE: dead stores the C has not (issue #2), use
-                 MaybeUninit. Read from the instructions in one linear pass,
-                 per function of both objects; only a constant size at a
-                 known stack offset is compared, and only where both sides
-                 call the helper equally often with that size. Each message
-                 opens with the function name: allow(zero-init:<program>).
+  zero-init      [WARN]  the C object zeroes bytes of a stack buffer before a
+                 helper writes into it (`char buf[16] = {};`) and no call of
+                 the Rust object's function does. A helper that fails, or
+                 fills less than the buffer, may leave the rest as it was, so
+                 the two programs can then read different bytes. The other
+                 way round is a NOTE: dead stores the C has not (issue #2),
+                 use MaybeUninit. Read from the instructions in one linear
+                 pass, byte by byte, per function of both objects (matched by
+                 demangled name). Call sites are not paired by order. A
+                 helper is not compared in a function where the two sides
+                 call it a different number of times, or where one site is
+                 unknown: no constant size at a known stack offset, or a
+                 value the pass does not know stored in the buffer. Each
+                 message opens with the function name:
+                 allow(zero-init:<program>).
   ptr-scaling    [NOTE]  C source does pointer arithmetic with sizeof or
                  `ptr += n`: remember C scales by the ELEMENT size
                  (`tuple + sizeof *tuple` = +1296 bytes, `sk += 1` = +80).
@@ -140,7 +144,7 @@ C_PROGS = os.path.join(paths.SELFTESTS_SRC, "progs")
 C_OBJ_DIR = paths.SELFTESTS_OUTPUT
 
 sys.path.insert(0, os.path.join(REPO, "scripts"))
-from bpfelf import BpfElf, SHF_EXECINSTR, STT_FUNC
+from bpfelf import BpfElf, SHF_EXECINSTR, STT_FUNC, normalize_name
 from bpfcore import Btf
 import btf_test_tags
 import guard
@@ -469,26 +473,33 @@ def jump_targets(code):
 
 
 def output_buffer_sites(insns, relocated):
-    """[(helper id, size, state)] of a function's calls to the helpers in
-    UNINIT_MEM_HELPERS, in instruction order. `insns` is its bytecode,
-    `relocated` the indexes of the instructions that carry a relocation.
-    State: `zeroed`, `partly` or `not`, by how much of the stack buffer
-    the stores before the call left zero; (id, None, 'unknown') when the
-    buffer is not at a known stack offset or its size not a known constant.
+    """[(helper id, size, state, zero offsets)] of a function's calls to the
+    helpers in UNINIT_MEM_HELPERS, in instruction order. `insns` is its
+    bytecode, `relocated` the indexes of the instructions that carry a
+    relocation. The zero offsets are the bytes of the stack buffer, counted
+    from its start, that the stores before the call left zero; the state
+    says how many: `zeroed` (all), `partly` or `not`. (id, None, 'unknown',
+    empty) when the buffer is not at a known stack offset, its size not a
+    known constant, or a value the pass does not know was stored in it.
 
     One linear pass, no path analysis: registers are forgotten at a jump
-    target, the stack is not."""
+    target, the stack is not. A stack pointer that was in a register then, or
+    that was stored to memory, may be in any untracked register afterwards,
+    so from there on a store through one makes the whole stack unknown."""
     code = [(op, regs & 0xF, regs >> 4, off, imm)
             for op, regs, off, imm in struct.iter_unpack("<BBhi", insns)]
     targets = jump_targets(code)
     fp = {10: ("fp", 0)}
     regs = dict(fp)                # register -> ("const", n) or ("fp", offset)
-    zero = set()                   # stack offsets holding a zero byte
+    stack = {}                     # stack offset -> "zero", "nonzero", "unknown"
+    default = "nonzero"            # of the bytes not in `stack`: never stored
+    fp_escaped = False             # an untracked register may point to the stack
     sites = []
     i = 0
     while i < len(code):
         op, dst, src, off, imm = code[i]
         if i in targets:
+            fp_escaped |= any(v[0] == "fp" for r, v in regs.items() if r != 10)
             regs = dict(fp)
         cls, mode = op & 7, op & 0xE0
         if op == 0x85 or op == 0x8D:                    # call, callx
@@ -499,25 +510,39 @@ def output_buffer_sites(insns, relocated):
                 # a buffer that runs past the frame's top is no buffer
                 if ptr and size and ptr[0] == "fp" and size[0] == "const" \
                         and 0 < size[1] <= -ptr[1]:
-                    n = len(zero.intersection(range(ptr[1], ptr[1] + size[1])))
-                    sites.append((imm, size[1], "zeroed" if n == size[1]
-                                  else "partly" if n else "not"))
+                    held = [stack.get(ptr[1] + k, default)
+                            for k in range(size[1])]
                 else:
-                    sites.append((imm, None, "unknown"))
+                    held = ["unknown"]
+                if "unknown" in held:
+                    sites.append((imm, None, "unknown", frozenset()))
+                else:
+                    zero = frozenset(k for k, byte in enumerate(held)
+                                     if byte == "zero")
+                    sites.append((imm, size[1],
+                                  "zeroed" if len(zero) == size[1]
+                                  else "partly" if zero else "not", zero))
             for r in range(6):
                 regs.pop(r, None)
         elif cls in (2, 3):                             # ST, STX
             load_acquire = cls == 3 and mode == 0xC0 and imm == 0x100
             base = regs.get(dst)
-            if base and base[0] == "fp" and not load_acquire:
-                at = base[1] + off
-                span = range(at, at + STORE_WIDTH[op & 0x18])
-                is_zero = mode == 0x60 and (
-                    imm == 0 if cls == 2 else regs.get(src) == ("const", 0))
-                if is_zero:
-                    zero.update(span)
-                else:
-                    zero.difference_update(span)
+            value = ("const", imm) if cls == 2 else regs.get(src)
+            if load_acquire:
+                pass                                    # stores nothing
+            elif base and base[0] == "fp":
+                for k in range(STORE_WIDTH[op & 0x18]):
+                    if mode != 0x60 or value is None:
+                        byte = "unknown"
+                    elif value[0] == "const" and not value[1] >> 8 * k & 0xFF:
+                        byte = "zero"
+                    else:
+                        byte = "nonzero"
+                    stack[base[1] + off + k] = byte
+            elif base is None and fp_escaped:
+                stack, default = {}, "unknown"
+            if cls == 3 and not load_acquire and value and value[0] == "fp":
+                fp_escaped = True                       # spilled
             if load_acquire:
                 regs.pop(dst, None)
             elif cls == 3 and mode == 0xC0 and imm & 1:  # fetching atomics
@@ -558,9 +583,10 @@ def output_buffer_sites(insns, relocated):
 
 
 def zero_init_sites(obj_path):
-    """Function symbol name -> output_buffer_sites() for each function of a
-    compiled object, .text subprograms included. None when the object can't
-    be read."""
+    """Function name -> output_buffer_sites() for each function of a compiled
+    object, .text subprograms included. Rust's mangled names are reduced to
+    the source identifier; a name two functions reduce to maps to None. None
+    when the object can't be read."""
     if not os.path.exists(obj_path):
         return None
     try:
@@ -575,7 +601,8 @@ def zero_init_sites(obj_path):
                 continue
             relocated = {(o - y.value) // 8 for o in relocs
                          if y.value <= o < y.value + y.size}
-            out[y.name] = output_buffer_sites(
+            name = normalize_name(y.name)
+            out[name] = None if name in out else output_buffer_sites(
                 sec.data[y.value:y.value + y.size], relocated)
     return out
 
@@ -583,34 +610,55 @@ def zero_init_sites(obj_path):
 def compare_zero_init(c_sites, rust_sites):
     """(level, text) findings for the functions both objects have; the
     arguments are what zero_init_sites() returns. Each text opens with
-    `program:` so `allow(zero-init:<program>)` silences one."""
+    `program:` so `allow(zero-init:<program>)` silences one.
+
+    The call sites of one helper and size are not paired up: a finding is a
+    site whose zero bytes no site of the other side covers, which holds for
+    every pairing. A helper with an unknown site is not compared."""
     def grouped(sites):
+        """helper -> size -> the zero offsets of each site"""
         out = {}
-        for helper, size, state in sites:
-            if state != "unknown":
-                out.setdefault((helper, size), []).append(state)
+        for helper, size, _state, zero in sites:
+            out.setdefault(helper, {}).setdefault(size, []).append(zero)
         return out
+
+    def uncovered(sites, others):
+        """[(bytes, sites)]: how many sites zero that many bytes more than
+        the closest site of the other side"""
+        counts = {}
+        for zero in sites:
+            n = min(len(zero - other) for other in others)
+            if n:
+                counts[n] = counts.get(n, 0) + 1
+        return sorted(counts.items())
 
     out = []
     for prog, sites in c_sites.items():
-        if prog not in rust_sites:
-            continue                      # the Rust may inline differently
-        rust = grouped(rust_sites[prog])
-        for (helper, size), want in grouped(sites).items():
-            got = rust.get((helper, size), [])
-            if len(got) != len(want):
-                continue                  # no pairing of the call sites
-            head = (f"{prog}: {UNINIT_MEM_HELPERS[helper][0]} fills a "
-                    f"{size}-byte stack buffer the ")
-            for i, (c, r) in enumerate(zip(want, got), 1):
-                at = f"(site {i} of {len(want)})"
-                if c == "zeroed" and r != "zeroed":
-                    out.append(("WARN", f"{head}C zero-initializes and the "
-                                        f"Rust does not {at}"))
-                elif c == "not" and r == "zeroed":
-                    out.append(("NOTE", f"{head}Rust zero-initializes and the "
-                                        f"C does not: dead stores, use "
-                                        f"MaybeUninit (#2) {at}"))
+        if sites is None or rust_sites.get(prog) is None:
+            continue        # ambiguous, or the Rust may inline differently
+        c_calls, rust_calls = grouped(sites), grouped(rust_sites[prog])
+        for helper, want in sorted(c_calls.items()):
+            got = rust_calls.get(helper, {})
+            if None in want or None in got or \
+                    sum(map(len, want.values())) != sum(map(len, got.values())):
+                continue
+            for size, c in sorted(want.items()):
+                rust = got.get(size, [])
+                if len(rust) != len(c):
+                    continue
+                head = (f"{prog}: {UNINIT_MEM_HELPERS[helper][0]} fills a "
+                        f"{size}-byte stack buffer; the ")
+                for n, k in uncovered(c, rust):
+                    out.append(("WARN", f"{head}C zeroes {n} "
+                                        f"byte{'s' if n > 1 else ''} of it "
+                                        f"that the Rust does not ({k} of "
+                                        f"{len(c)} C call sites)"))
+                for n, k in uncovered(rust, c):
+                    out.append(("NOTE", f"{head}Rust zeroes {n} "
+                                        f"byte{'s' if n > 1 else ''} of it "
+                                        f"that the C does not: dead stores, "
+                                        f"use MaybeUninit (#2) ({k} of "
+                                        f"{len(c)} Rust call sites)"))
     return out
 
 

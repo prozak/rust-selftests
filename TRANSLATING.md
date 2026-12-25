@@ -806,16 +806,19 @@ checked). A `#[btf]` type is not compared at all: it is a partial CO-RE
 view of a kernel struct whose offsets are relocated at load.
 
 translint's `zero-init` class compares, per function of both compiled
-objects, whether a stack buffer is all zero when a helper that writes into
-it (`bpf_get_current_comm`, `bpf_probe_read_*`, `bpf_getsockopt`, ...) is
-called. The C zeroes it (`char buf[16] = {};`) and the Rust does not: a
-warning, because a helper that fails or fills less may leave the rest as it
-was; write `[0u8; 16]`. The Rust zeroes it and the C does not: a note, the
-stores are dead; use `MaybeUninit` (#2). The pass over the instructions is
-linear and knows no paths, so check a finding in the disassembly before
-acting on it; `// translint: allow(zero-init:<program>)` silences one
-program. A buffer off the stack, a size that is not a constant and a helper
-the two sides call a different number of times are not compared.
+objects (matched by demangled name) and byte by byte, which part of a stack
+buffer is zero when a helper that writes into it (`bpf_get_current_comm`,
+`bpf_probe_read_*`, `bpf_getsockopt`, ...) is called. The C zeroes bytes
+(`char buf[16] = {};`) that no such call in the Rust has zeroed: a warning,
+because a helper that fails or fills less may leave the rest as it was;
+write `[0u8; 16]`. The Rust zeroes bytes the C does not: a note, the stores
+are dead; use `MaybeUninit` (#2). Call sites are not paired by order. A
+helper is not compared in a function where the two sides call it a different
+number of times, or where one site is unknown: a buffer off the stack, a
+size that is not a constant, or a store of an unknown value into the buffer.
+The pass over the instructions is linear and knows no paths, so check a
+finding in the disassembly before acting on it;
+`// translint: allow(zero-init:<program>)` silences one program.
 
 When the C consumer requires a plain `char` array (for example a string
 assertion compiled with `-Werror=pointer-sign`), declare byte storage with

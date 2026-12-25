@@ -45,14 +45,26 @@
 // - `bpf_sock_addr`/`bpf_sock` and the ctx access through a raw pointer
 //   (`unsafe`) are the first version's.
 //
-// What the original tests that this variant no longer does: nothing, as
-// far as can be told from the source. The same helper calls are made in the
-// same order with the same arguments (level, optname, buffer contents and
-// size) and every failing step still makes bind_v4_prog return 0. Two
-// details differ without being observable to the consumer: bind_reuseport
-// passes a fresh stack slot to each call instead of reusing one `val`, and
-// the getsockopt out-buffers start at 0 (the C's `old`/`tmp`/`*_idx` are
-// uninitialized; the first version also zeroes them).
+// What the original tests that this variant no longer does: no helper call
+// and no check, as far as can be told from the source. The same helper
+// calls are made in the same order with the same arguments (level, optname,
+// buffer contents and size) and every failing step still makes bind_v4_prog
+// return 0. Two details differ without being observable to the consumer:
+// bind_reuseport passes a fresh stack slot to each call instead of reusing
+// one `val`, and the getsockopt out-buffers start at 0 (the C's
+// `old`/`tmp`/`*_idx` are uninitialized; the first version also zeroes
+// them).
+//
+// What the object no longer has: the subprogram split. The C object (and
+// the first version) keeps bind_to_device, misc_opts and bind_reuseport as
+// three static subprograms in .text, each called from bind_v4_prog. Here
+// LLVM inlines all three into sockopt_checks, so this object has a single
+// static subprogram (285 instructions, misc_opts' body emitted twice, once
+// per call) and bind_v4_prog makes one bpf-to-bpf call instead of four.
+// The verifier therefore no longer sees three separate subprogram frames.
+// No test depends on the split: sock_addr loads only bind_v4_prog and
+// bind_v4_deny_prog, and fexit_bpf2bpf (fentry_to_cgroup_bpf) attaches to
+// bind_v4_prog by name.
 
 use bpf_rs_core::bpf_object;
 use bpf_rs_core::helpers::{bpf_getsockopt, bpf_setsockopt};

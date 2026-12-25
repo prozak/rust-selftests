@@ -25,11 +25,14 @@ use bpf_rs_core::helpers::{
 };
 use bpf_rs_core::maps::{self, BpfMap};
 use bpf_rs_core::{bpf_object, btf_type_tags, vload};
+use btf_macros::btf;
 use core::ffi::c_void;
 
-#[repr(C)]
-struct ProgTestRefKfunc {
-    _opaque: [u8; 0],
+#[allow(non_camel_case_types)]
+#[btf]
+struct prog_test_ref_kfunc {
+    a: i32,
+    b: i32,
 }
 
 #[allow(non_camel_case_types)]
@@ -82,8 +85,8 @@ extern "C" {
     fn bpf_kfunc_call_test4(a: i8, b: i16, c: i32, d: i64) -> i64;
     fn bpf_kfunc_call_test2(sk: *mut c_void, a: u32, b: u32) -> i32;
     fn bpf_kfunc_call_test1(sk: *mut c_void, a: u32, b: u64, c: u32, d: u64) -> u64;
-    fn bpf_kfunc_call_test_acquire(scalar_ptr: *mut u64) -> *mut ProgTestRefKfunc;
-    fn bpf_kfunc_call_test_release(p: *mut ProgTestRefKfunc);
+    fn bpf_kfunc_call_test_acquire(scalar_ptr: *mut u64) -> *mut prog_test_ref_kfunc;
+    fn bpf_kfunc_call_test_release(p: *mut prog_test_ref_kfunc);
     fn bpf_kfunc_call_test_pass_ctx(skb: *const __sk_buff);
     // Real params are `struct prog_test_pass1 *` (16 bytes) / `struct
     // prog_test_pass2 *` (88 bytes, matching the C layout: int len +
@@ -103,8 +106,8 @@ extern "C" {
     fn bpf_kfunc_call_test_mem_len_fail2(mem: *mut u64, len: i32);
     fn bpf_kfunc_call_test_const_mem(mem: *const c_void, mem__sz: i32);
     fn bpf_kfunc_call_test_const_struct(p: *const [u8; 16]);
-    fn bpf_kfunc_call_test_get_rdwr_mem(p: *mut ProgTestRefKfunc, size: i32) -> *mut i32;
-    fn bpf_kfunc_call_test_get_rdonly_mem(p: *mut ProgTestRefKfunc, size: i32) -> *mut i32;
+    fn bpf_kfunc_call_test_get_rdwr_mem(p: *mut prog_test_ref_kfunc, size: i32) -> *mut i32;
+    fn bpf_kfunc_call_test_get_rdonly_mem(p: *mut prog_test_ref_kfunc, size: i32) -> *mut i32;
     fn bpf_kfunc_call_test_static_unused_arg(arg: u32, unused: u32) -> u32;
     fn bpf_testmod_ctx_create(err: *mut i32) -> *mut bpf_testmod_ctx;
     fn bpf_testmod_ctx_release(ctx: *mut bpf_testmod_ctx);
@@ -225,9 +228,8 @@ extern "C" fn kfunc_call_test_ref_btf_id(_skb: *const __sk_buff) -> i32 {
     let pt = unsafe { bpf_kfunc_call_test_acquire(&mut s) };
     let mut ret: i32 = 0;
     if !pt.is_null() {
-        let a = unsafe { *(pt as *const i32) };
-        let b = unsafe { *((pt as *const i32).add(1)) };
-        if a != 42 || b != 108 {
+        let r = unsafe { &*pt };
+        if unsafe { *r.a().as_ptr() != 42 || *r.b().as_ptr() != 108 } {
             ret = -1;
         }
         unsafe {

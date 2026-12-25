@@ -10,6 +10,7 @@
 // kfuncs are bpf_testmod's, and `bpf_prog_active` is the kernel per-cpu
 // variable through BTF_KSYM (scripts/ksym_vars.py), read with bpf_per_cpu_ptr.
 
+use btf_macros::btf;
 use core::ffi::c_void;
 
 use bpf_rs_core::ctx::__sk_buff;
@@ -17,8 +18,8 @@ use bpf_rs_core::helpers::{bpf_get_smp_processor_id, bpf_per_cpu_ptr, bpf_sk_ful
 use bpf_rs_core::{bpf_object, vload};
 
 extern "C" {
-    fn bpf_kfunc_call_test1(sk: *mut c_void, a: u32, b: u64, c: u32, d: u64) -> u64;
-    fn bpf_kfunc_call_test3(sk: *mut c_void) -> *mut c_void;
+    fn bpf_kfunc_call_test1(sk: *mut sock, a: u32, b: u64, c: u32, d: u64) -> u64;
+    fn bpf_kfunc_call_test3(sk: *mut sock) -> *mut sock;
 }
 
 extern "C" {
@@ -30,18 +31,15 @@ static mut active_res: i32 = -1;
 #[no_mangle]
 static mut sk_state_res: i32 = -1;
 
-// Only the fields up to and including skc_state are used; the rest of the
-// real struct sock_common goes unused, matching the byte layout up to that
-// point (include/net/sock.h) so the offset the verifier walks against the
-// kernel's own BTF for `struct sock` lines up.
-#[repr(C)]
-#[allow(dead_code)]
-struct SockCommon {
-    skc_daddr: u32,
-    skc_rcv_saddr: u32,
-    skc_hash: u32,
-    skc_portpair: u32,
-    skc_family: u16,
+// Partial CO-RE views of the kernel structs: only the members on the C's
+// access path `->__sk_common.skc_state`; libbpf relocates the offset.
+#[btf]
+struct sock {
+    __sk_common: sock_common,
+}
+
+#[btf]
+struct sock_common {
     skc_state: u8,
 }
 
@@ -66,12 +64,12 @@ extern "C" fn f1(skb: *const __sk_buff) -> i32 {
         unsafe { active_res = *active };
     }
 
-    let sk3 = unsafe { bpf_kfunc_call_test3(sk) };
     unsafe {
-        sk_state_res = (*(sk3 as *const SockCommon)).skc_state as i32;
+        let sk3 = &*bpf_kfunc_call_test3(sk as *mut sock);
+        sk_state_res = *sk3.__sk_common().skc_state().as_ptr() as i32;
     }
 
-    unsafe { bpf_kfunc_call_test1(sk, 1, 2, 3, 4) as u32 as i32 }
+    unsafe { bpf_kfunc_call_test1(sk as *mut sock, 1, 2, 3, 4) as u32 as i32 }
 }
 
 #[link_section = "tc"]

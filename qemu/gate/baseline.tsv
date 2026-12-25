@@ -85,7 +85,7 @@ bpf_nop_bench	7440e8910b615039074ce234e9ec7ae6	0c6f3b68c876c7a030eaee7e61a1c90a	
 bpf_qdisc_dynptr_use_after_invalidate_clone	20b808ce1c25dd052a714f920ffd750b	fd159a58d12954fd3b53b29e6499cb57	609e48bc51abe72700ba58be2c06771d	PASS	6	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED
 bpf_qdisc_fail__incompl_ops	6f366a3c48b5f8575e54d83b38995f8d	cb058a42bbe74c8ef8c74801f74083f3	609e48bc51abe72700ba58be2c06771d	PASS	7	Summary: 2/11 PASSED, 0 SKIPPED, 0/0 FAILED
 bpf_qdisc_fail__invalid_dynptr	83267e5e24f028d336185d860f0d8520	c089a1059babce4548f7be24a10dd0d0	609e48bc51abe72700ba58be2c06771d	PASS	6	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED
-bpf_qdisc_fail__invalid_dynptr_cross_frame	2a162dbee04bf1c27305d66c05180f55	81b1ceaa7b1812715750502e729b9b51	609e48bc51abe72700ba58be2c06771d	PASS	6	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED
+bpf_qdisc_fail__invalid_dynptr_cross_frame	01fe5cf0e52010b87096ab677d6c3778	81b1ceaa7b1812715750502e729b9b51	609e48bc51abe72700ba58be2c06771d	PASS	12	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED
 bpf_qdisc_fail__invalid_dynptr_returned_slice	bf6d97a064ac3eb6c61757a731a879c6	a3c443160530def037e2adce34232e38	609e48bc51abe72700ba58be2c06771d	PASS	6	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED
 bpf_qdisc_fail__invalid_dynptr_slice	5e6bb1c600f895b0d866a3ba27d0f7cb	9c2cf585a78bfd825ce6982cde31e904	609e48bc51abe72700ba58be2c06771d	PASS	6	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED
 bpf_qdisc_fail__untrusted_write	232dc7e41f710473d965129f383fac4b	f10cda72ca3bdb7491aa039b7aba443e	609e48bc51abe72700ba58be2c06771d	PASS	7	Summary: 1/11 PASSED, 0 SKIPPED, 0/0 FAILED

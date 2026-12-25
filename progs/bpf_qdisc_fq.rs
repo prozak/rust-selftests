@@ -677,7 +677,7 @@ extern "C" fn bpf_fq_enqueue(ctx: *const u64) -> i32 {
 
                     let jiffies = bpf_jiffies64();
                     if (jiffies.wrapping_sub((*flow_copy).age.wrapping_add(q.flow_refill_delay as u64)) as i64) > 0 {
-                        if (*flow_copy).credit < q.quantum as i32 {
+                        if ((*flow_copy).credit as u32) < q.quantum {
                             (*flow_copy).credit = q.quantum as i32;
                         }
                     }

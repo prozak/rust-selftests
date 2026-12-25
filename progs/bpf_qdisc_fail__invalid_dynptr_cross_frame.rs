@@ -70,6 +70,7 @@ extern "C" fn invalid_dynptr_cross_frame(ctx: *const u64) -> i32 {
 
         let hdr = bpf_dynptr_slice(&ptr as *const bpf_dynptr, 0, core::ptr::null_mut(), core::mem::size_of::<ethhdr>() as u64) as *mut ethhdr;
         if hdr.is_null() {
+            bpf_kfree_skb(skb);
             return NET_XMIT_DROP;
         }
 

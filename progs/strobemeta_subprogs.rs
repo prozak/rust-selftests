@@ -19,8 +19,8 @@
 // maps) with payload_off threaded through read_str_var/read_map_var and
 // returned as &data->payload[payload_off], so on_event's sample_size is the
 // C's. Rust has no loop pragma, so the C's __pragma_loop_no_unroll cannot be
-// expressed: LLVM may unroll the 2-iteration ints loop (two read_int_var
-// call sites instead of the C's one inside a loop).
+// expressed; in both objects the 2-iteration ints loop ends up unrolled
+// into two read_int_var call sites (the C's despite its pragma).
 //
 // The only consumer is bpf_verif_scale.c's
 // test_verif_scale_strobemeta_subprogs: scale_test() just loads the object

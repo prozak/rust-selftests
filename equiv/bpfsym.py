@@ -109,6 +109,8 @@ H_LOOP = 181
 H_TIMER_SET_CALLBACK = 170
 CALLBACK_HELPERS = {H_FOR_EACH_MAP_ELEM, H_LOOP}  # timers: see TIMER_CB_INLINE
 MAX_CB_ITERS = 8  # unroll cap for callback loops
+BPF_MAX_LOOPS = 1 << 23  # include/linux/bpf.h; bpf_loop's nr_loops limit
+EINVAL, E2BIG = 22, 7  # bpf_loop's early returns (negated)
 
 # Timers. init/start/cancel are ordinary side-effecting helpers (trace event
 # + errno oracle); set_callback additionally EXECUTES the registered
@@ -2146,8 +2148,13 @@ class Executor:
         """Set up the first callback iteration. n is a symbolic upper bound
         (concrete for for_each's max_entries; possibly symbolic for
         bpf_loop's nr_loops); the run loop forks on `i < n` per iteration
-        and bails past MAX_CB_ITERS. Returns (frame, new_regs, csec, cidx)
-        or None when the bound is a concrete zero."""
+        and bails past MAX_CB_ITERS. Returns (start, exits): start is
+        (frame, new_regs, csec, cidx), or None when no callback runs (the
+        bound is a concrete zero, or an early exit is certain); exits are
+        (condition, r0) pairs on which the helper returns at once without
+        running the callback (bpf_loop's -EINVAL and -E2BIG; empty for the
+        other helpers). The zero-iteration and callback paths hold only
+        where no exit condition does."""
         csec, cidx = self._cb_target(regs[2], what)
         cbfid = counters.get("cbframe", 0) + 1
         counters["cbframe"] = cbfid
@@ -2163,26 +2170,52 @@ class Executor:
                              self._arg_id_bytes(regs[1], what)
                              + self._name_bytes(mapname))
             if depth >= MAX_TIMER_CB_DEPTH:
-                return None  # registration recorded; don't recurse further
+                # registration recorded; don't recurse further
+                return None, []
             counters["timer_cb_depth"] = depth + 1
             n = bv64(1)
             arg_map = Ptr(f"map:{mapname}", bv64(0))
             frame = ("__cb", hid, csec, cidx, 0, n, None, None, regs[10],
                      cbfid, arg_ctx, arg_map, mapname)
-            return frame, self._cb_iter_regs(frame, 0, mem, counters), \
-                csec, cidx
+            return (frame, self._cb_iter_regs(frame, 0, mem, counters),
+                    csec, cidx), []
+        exits = []
         if hid == H_LOOP:
             nr = regs[1]
             if is_ptr(nr):
                 raise Bail(f"bpf_loop nr is a pointer in {what}")
+            if is_ptr(regs[4]):
+                raise Bail(f"bpf_loop flags is a pointer in {what}")
             nr = z3.simplify(nr)
             n = z3.Extract(31, 0, nr)  # u32 nr_loops
-            n = z3.ZeroExt(32, n)
+            # simplified so a concrete nr is a literal (trace bytes, the
+            # zero shortcut below); unsimplified it never was one
+            n = z3.simplify(z3.ZeroExt(32, n))
+            flags = z3.simplify(regs[4])
             arg_map, mapname = None, None
-            if z3.is_bv_value(n) and n.as_long() == 0:
-                self._emit_event(mem, counters, hid, [0, 0, 0, 0, 0])
-                return None
             trace_n = n.as_long() if z3.is_bv_value(n) else 0xFFFFFFFF
+            # one trace event per call, before the helper's checks: the trip
+            # bound as for for_each, then the u64 flags as their 8 value
+            # bytes (symbolic flags stay symbolic, so a difference shows)
+            self._emit_event(mem, counters, hid,
+                             [0] + list(trace_n.to_bytes(4, "little"))
+                             + self._val_bytes(flags, 8, what))
+            # kernel/bpf/bpf_iter.c bpf_loop(): `if (flags) return -EINVAL;
+            # if (nr_loops > BPF_MAX_LOOPS) return -E2BIG;`, in that order,
+            # without calling the callback. nr_loops is the helper's u32
+            # parameter. Not modeled: the verifier's inlined form
+            # (kernel/bpf/fixups.c, inline_bpf_loop) compares the full
+            # 64-bit r1 against BPF_MAX_LOOPS, so there an r1 with upper bits
+            # set returns -E2BIG where this model loops over its low half.
+            einval_c = z3.simplify(flags != bv64(0))
+            e2big_c = z3.simplify(z3.And(flags == bv64(0),
+                                         z3.UGT(n, bv64(BPF_MAX_LOOPS))))
+            exits = [(c, r0) for c, r0 in ((einval_c, bv64(-EINVAL)),
+                                           (e2big_c, bv64(-E2BIG)))
+                     if not z3.is_false(c)]
+            if (z3.is_bv_value(n) and n.as_long() == 0) \
+                    or any(z3.is_true(c) for c, _ in exits):
+                return None, exits
         else:
             mapname = self._map_name(regs[1], what)
             d = self._map_def(mapname, what)
@@ -2190,21 +2223,21 @@ class Executor:
             if me is None:
                 raise Bail(f"for_each map {mapname} has no max_entries in {what}")
             if me == 0:
-                return None
+                return None, []
             if me > MAX_CB_ITERS:
                 raise Bail(f"for_each trip bound {me} > {MAX_CB_ITERS} in {what}")
             n = bv64(me)
-            trace_n = me
             arg_map = regs[1]
-        # a trace event records the call so the two objects must issue the
-        # same callback helper against the same map with the same trip bound
-        self._emit_event(mem, counters, hid,
-                         (self._name_bytes(mapname) if mapname else [0])
-                         + list((trace_n & 0xFFFFFFFF).to_bytes(4, "little")))
+            # a trace event records the call so the two objects must issue
+            # the same callback helper against the same map with the same
+            # trip bound
+            self._emit_event(mem, counters, hid,
+                             self._name_bytes(mapname)
+                             + list((me & 0xFFFFFFFF).to_bytes(4, "little")))
         frame = ("__cb", hid, csec, cidx, 0, n, None, None, regs[10], cbfid,
                  arg_ctx, arg_map, mapname)
         new_regs = self._cb_iter_regs(frame, 0, mem, counters)
-        return frame, new_regs, csec, cidx
+        return (frame, new_regs, csec, cidx), exits
 
     # ---------- main loop ----------
 
@@ -2457,9 +2490,27 @@ class Executor:
                                 raise Bail(f"callback depth > {MAX_CALL_DEPTH} "
                                            f"in {what}")
                             counters = dict(counters)
-                            started = self._cb_start(ins["imm"], regs, mem,
-                                                     counters, what)
+                            started, exits = self._cb_start(
+                                ins["imm"], regs, mem, counters, what)
+                            # early exits (bpf_loop's -EINVAL, -E2BIG): the
+                            # helper returns at once, no callback runs
+                            for exit_c, exit_r0 in exits:
+                                if self._feasible(conds + [exit_c]):
+                                    rr = self._ret_clobbered(regs, exit_r0)
+                                    work.append(
+                                        (cursec, pc + 1, rr, dict(mem),
+                                         conds + ([] if z3.is_true(exit_c)
+                                                  else [exit_c]),
+                                         dict(counters), stack))
+                            ok_c = z3.simplify(z3.And(
+                                [z3.Not(c) for c, _ in exits])) \
+                                if exits else z3.BoolVal(True)
                             if started is None:  # zero iterations
+                                if z3.is_false(ok_c) or \
+                                        not self._feasible(conds + [ok_c]):
+                                    break
+                                if not z3.is_true(ok_c):
+                                    conds = conds + [ok_c]
                                 regs = self._ret_clobbered(regs, bv64(0))
                                 pc += 1
                                 continue
@@ -2467,8 +2518,9 @@ class Executor:
                             frame = frame[:6] + (cursec, pc + 1, regs[:]) \
                                 + frame[9:]
                             n = frame[5]
-                            enter_c = z3.simplify(z3.UGT(n, bv64(0)))
-                            skip_c = z3.simplify(n == bv64(0))
+                            enter_c = z3.simplify(
+                                z3.And(ok_c, z3.UGT(n, bv64(0))))
+                            skip_c = z3.simplify(z3.And(ok_c, n == bv64(0)))
                             if not z3.is_false(skip_c) and \
                                     self._feasible(conds + [skip_c]):
                                 rr = self._ret_clobbered(regs, bv64(0))

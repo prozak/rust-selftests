@@ -317,3 +317,36 @@ A pointer into private memory has its bytes captured, but as (written?, value) p
 - path 0: `(none)`
   - returns `0`
   - writes: stack:A, trace
+
+### bpf_loop: flags and the loop limit
+
+`bpf_loop(nr_loops, callback, ctx, flags)` first records one trace event holding the trip bound and the 8 bytes of `flags`, so objects that pass different flags differ. Then, as kernel/bpf/bpf_iter.c does and in its order: flags != 0 returns -EINVAL, nr_loops > BPF_MAX_LOOPS (1 << 23) returns -E2BIG, neither running the callback; otherwise nr_loops == 0 returns 0 and the callback runs inline per iteration (unrolled up to MAX_CB_ITERS), a nonzero return stopping it. nr_loops is the low 32 bits of r1, the helper's u32; the verifier's inlined form compares the full 64-bit r1 against the limit, which is not modeled.
+
+```
+   0  mov64 r6, r1
+   1  ldxw r1, [r6+8]
+   2  lddw r2, ...
+   3    (lddw high half)
+   4  mov64 r3, r6
+   5  ldxdw r4, [r6+16]
+   6  call 181
+   7  exit
+   8  stdw [r2+0], 99
+   9  mov64 r0, 1
+  10  exit
+```
+
+*4 path(s):*
+
+- path 0: `And(ctx[16] == 0, ctx[17] == 0, ctx[18] == 0, ctx[19] == 0, ctx[20] == 0, ctx[21] == 0, ctx[22] == 0, ctx[23] == 0, Not(And(ctx[16] == 0, ctx[17] == 0, ctx[18] == 0, ctx[19] == 0, ctx[20] == 0, ctx[21] == 0, ctx[22] == 0 …`
+  - returns `1`
+  - writes: ctx, trace
+- path 1: `And(ctx[16] == 0, ctx[17] == 0, ctx[18] == 0, ctx[19] == 0, ctx[20] == 0, ctx[21] == 0, ctx[22] == 0, ctx[23] == 0, Not(And(ctx[16] == 0, ctx[17] == 0, ctx[18] == 0, ctx[19] == 0, ctx[20] == 0, ctx[21] == 0, ctx[22] == 0 …`
+  - returns `0`
+  - writes: trace
+- path 2: `And(ctx[16] == 0, ctx[17] == 0, ctx[18] == 0, ctx[19] == 0, ctx[20] == 0, ctx[21] == 0, ctx[22] == 0, ctx[23] == 0, Not(And(ctx[11] == 0, ULE(Concat(ctx[10], ctx[9], ctx[8]), 8388608))))`
+  - returns `18446744073709551609`
+  - writes: trace
+- path 3: `Not(And(ctx[16] == 0, ctx[17] == 0, ctx[18] == 0, ctx[19] == 0, ctx[20] == 0, ctx[21] == 0, ctx[22] == 0, ctx[23] == 0))`
+  - returns `18446744073709551594`
+  - writes: trace

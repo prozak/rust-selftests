@@ -21,7 +21,7 @@ import z3
 import check as _check
 from bpfsym import Executor
 from kconfig import Kconfig
-from testkit import FakeElf, SEC_NAME, asm
+from testkit import FUNC_NAME, FakeElf, SEC_NAME, asm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "SEMANTICS.md")
@@ -192,6 +192,26 @@ ENTRIES = [
       "captures — a symbolic one bails, since guessing how much the kernel "
       "reads is exactly the kind of assumption this checker refuses.",
       hsigs=HSIGS),
+    E("bpf_loop: flags and the loop limit", "Helpers",
+      asm.prog(asm.mov64_reg(R6, R1),
+               asm.ldx(4, R1, R6, 8),            # nr_loops from the ctx
+               asm.ld_imm64(R2, 8 * 8),          # the callback (insn 8)
+               asm.mov64_reg(R3, R6),
+               asm.ldx(8, R4, R6, 16),           # flags from the ctx
+               asm.call(181), asm.exit_(),
+               asm.st_imm(8, R2, 0, 99),         # callback: write the ctx
+               asm.mov64_imm(R0, 1), asm.exit_()),  # and stop
+      "`bpf_loop(nr_loops, callback, ctx, flags)` first records one trace "
+      "event holding the trip bound and the 8 bytes of `flags`, so objects "
+      "that pass different flags differ. Then, as kernel/bpf/bpf_iter.c "
+      "does and in its order: flags != 0 returns -EINVAL, nr_loops > "
+      "BPF_MAX_LOOPS (1 << 23) returns -E2BIG, neither running the "
+      "callback; otherwise nr_loops == 0 returns 0 and the callback runs "
+      "inline per iteration (unrolled up to MAX_CB_ITERS), a nonzero return "
+      "stopping it. nr_loops is the low 32 bits of r1, the helper's u32; "
+      "the verifier's inlined form compares the full 64-bit r1 against the "
+      "limit, which is not modeled.",
+      relocs={16: FUNC_NAME}),
 ]
 
 

@@ -1,5 +1,6 @@
 """agent_seed.py keeps one checklist issue per task class in step with the tools."""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -415,7 +416,8 @@ def test_created_parent_is_found_while_the_listing_lags(run, created):
     dict(number=200, state="open", body=A.marker() + "\nx\n"),
     dict(number=200, state="open", body="no marker\n"),
     dict(number=200, state="open", body=D.marker() + "\n", pull_request=dict(url="u")),
-], ids=["closed", "404", "other-class", "no-marker", "pull-request"])
+    RuntimeError(f"gh api {ISSUE_200}: exit 1: gh: This issue was deleted (HTTP 410)"),
+], ids=["closed", "404", "other-class", "no-marker", "pull-request", "410-deleted"])
 def test_stale_entry_is_dropped_and_the_class_created_again(run, created, issue):
     created.parent.mkdir()
     created.write_text("D\t200\n")
@@ -466,13 +468,48 @@ def test_dry_run_reads_the_state_file_and_leaves_it(run, created):
     assert created.read_text() == "D\t200\nA\t201\n"
 
 
-def test_other_gh_failure_on_the_get_exits_1_before_any_create(run, created):
+@pytest.mark.parametrize("status", ["HTTP 502", "gh: Forbidden (HTTP 403)"])
+def test_other_gh_failure_on_the_get_exits_1_before_any_create(run, created, status):
     created.parent.mkdir()
     created.write_text("D\t200\n")
-    boom = RuntimeError(f"gh api {ISSUE_200}: exit 1: HTTP 502")
+    boom = RuntimeError(f"gh api {ISSUE_200}: exit 1: {status}")
     code, out, err, gh = run(["--class", "D"], instances=SOME, issues={200: boom})
-    assert code == 1 and "HTTP 502" in err and gh.writes == []
+    assert code == 1 and status in err and gh.writes == []
     assert created.read_text() == "D\t200\n"
+
+
+def test_unreadable_state_file_is_taken_as_empty_and_left(run, created):
+    # A directory where the file should be: reading and writing both fail.
+    created.mkdir(parents=True)
+    code, out, err, gh = run(["--class", "D"], instances=SOME)
+    assert code == 0, err
+    assert single_gets(gh) == [] and len(creates(gh)) == 1
+    assert f"agent-seed: {created} not read, taken as empty:" in err
+    assert "agent-seed: class D: #200 not recorded:" in err
+    assert "Traceback" not in err and created.is_dir()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0,
+                    reason="file modes do not stop root")
+def test_state_file_without_read_permission_is_taken_as_empty(created, capsys):
+    created.parent.mkdir()
+    created.write_text("D\t200\n")
+    created.chmod(0)
+    try:
+        assert sd.read_created() == {}
+    finally:
+        created.chmod(0o644)
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and f"{created} not read" in err and "Permission denied" in err
+    assert created.read_text() == "D\t200\n"
+
+
+def test_corrupt_numbers_in_the_state_file_are_skipped(created, capsys):
+    created.parent.mkdir()
+    created.write_bytes("F\t\u00b2\nA\t2x\nG\t\u0663\nE\t-1\nD\t200\nC\t\xff\n".encode()
+                       + b"B\t\xff\n")
+    assert sd.read_created() == {"D": 200}
+    assert capsys.readouterr().err == ""
 
 
 def test_create_output_without_a_number_warns_only(run, created, monkeypatch):

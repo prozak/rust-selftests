@@ -39,10 +39,12 @@ of either is a skip), skips when `main` is then not exactly `origin/main`
 end up in its pull request; push first). It then skips when
 `scripts/agent_queue.py --fingerprint` (a hash of the queue with each
 issue's `updated_at`, the `--open-pr-files` lines and `origin/main`'s
-commit) equals the one stored in `agent/nothing-fingerprint` by the last
-window whose first item did nothing: "nothing changed since window
-<stamp> found nothing to do". When the fingerprint cannot be computed the
-window goes on. Last it asks `scripts/agent_queue.py` for the queue: the
+commit) is stored in `agent/nothing-fingerprint`, less than 24 hours old,
+by an item that found nothing to do among the same candidates: "nothing
+changed since window <stamp> found nothing to do" (or "since item <n> of
+window <stamp>" when that was not an item 1). When the fingerprint cannot
+be computed the window goes on. Last it asks `scripts/agent_queue.py` for
+the queue: the
 open `auto-ok` issues that have no open pull request from an `auto/<N>-*`
 branch; an issue also labelled `checklist` lists independent items and
 stays in the queue beside its open pull requests. An empty queue, or a
@@ -83,20 +85,46 @@ take. The prompt also names a file listing the paths changed by open
 and `equiv/results/baseline.tsv` one `<path>[<row name>]\t#<pull>` line
 per changed row, the plain line when GitHub gives no patch), so that an
 item whose change would conflict with one is passed over.
+Before every later item the fingerprint of the candidates it would be
+offered (`--fingerprint --exclude "<tried>"`) is looked up the same way;
+a stored one means no `claude` run for them (see the class phase below).
 `scripts/agent_queue.py --open-prs` lists those pull requests,
 `#<pull>\t<branch>\t<state>\t<title>` with state `conflict`, `ok` or
 `unknown`.
 
-The window stops before the next item when the queue is empty, when
-fewer than 45 minutes or $8 are left, when the item limit is reached, or
-when the nightly service became active or one of the two locks above is
-held. It stops after an item that is in trouble (see below) or that did
-nothing (`OUTCOME: nothing`, or no OUTCOME line). When that was item 1
-and it was not in trouble, the window stores its fingerprint, with its
-stamp, in `agent/nothing-fingerprint`; any other outcome of item 1
-empties the file. A cleanly parked item does not stop it. After an item
-that opened a pull request, its review and fix round (below) runs before
-the next item.
+The window stops before the next item when fewer than 45 minutes or $8
+are left, when the item limit is reached, or when the nightly service
+became active or one of the two locks above is held. It stops after an
+item that is in trouble (see below) or that ended without an OUTCOME
+line. An item that found nothing to do (`OUTCOME: nothing`) and was not in
+trouble adds the fingerprint of the candidates it was offered to
+`agent/nothing-fingerprint`; no other outcome changes that file (a stored
+fingerprint stops matching once the queue, the open pull requests or
+`main` change, and is ignored after 24 hours, so a wrong "nothing" costs
+at most one item a day). A cleanly parked item does not stop the window.
+After an item that opened a pull request, its review and fix round
+(below) runs before the next item.
+
+When the queue less the issues tried is empty, when its fingerprint is
+stored, or after an item that found nothing to do, the window enters the
+class phase instead of stopping: it offers one issue at a time, alone
+(`scripts/agent_queue.py --only <N>`), for another item: an issue tried
+in this window, labelled `checklist`, whose items of this window all
+ended in a comment or a park, while it has had fewer than
+`AGENT_CLASS_ITEMS` items in this window (the first one counted), in the
+order the issues were tried. Such an item's prompt says that earlier
+items of this window took instances of the issue and that an instance
+already noted as parked or done in its comments is not to be taken again.
+An issue `--only` no longer offers, whose `--only` fingerprint is stored,
+or whose item ends in anything but a comment or a park (`nothing`
+included) is not offered again; the window stops when no issue is left,
+with the reason that sent it to the class phase ("queue empty", "nothing
+changed since item <n> of window <stamp> found nothing to do (candidates
+...)", or "item <n> did nothing" for the last item that found nothing). A
+candidate set passed over this way starts no `claude` run and leaves no
+row in `agent/runs.tsv`; the reason appears on #31 as "stopped because:".
+The time and money limits above apply before each item of the class phase
+too, and the class phase never goes back to the queue.
 
 The limits come from the environment of the service or of a hand start:
 
@@ -107,6 +135,7 @@ The limits come from the environment of the service or of a hand start:
 | `AGENT_MIN_LEFT_MIN` | 45 | no new item with fewer minutes left |
 | `AGENT_MIN_LEFT_USD` | 8 | no new item with less money left |
 | `AGENT_MAX_ITEMS` | 0 | at most this many items (0: no limit) |
+| `AGENT_CLASS_ITEMS` | 3 | at most this many items of one checklist issue a window through the class phase (1: no class phase) |
 | `AGENT_KEEP` | 30 | window directories kept |
 | `AGENT_MODEL` | fable | the `--model` of every item |
 
@@ -195,8 +224,12 @@ trouble.
   `<n>.fix.jsonl|.stderr|.meta`: the review and fix steps of item n's pull
   request; their meta has `exit=`, `pr=`, `minutes=`, `cleanup=` when
   needed, and for the review `findings=` (the inline comment count or `?`).
-- `agent/nothing-fingerprint`: `<fingerprint> <stamp>` of the last window
-  whose item 1 did nothing, or an empty line.
+- `agent/nothing-fingerprint`: one `<fingerprint> <stamp>/<n>` line per
+  item that found nothing to do, the newest 20: the fingerprint of the
+  candidates item n of window `<stamp>` was offered (`--fingerprint
+  --exclude ...` or `--only N`). A line `<fingerprint> <stamp>`, the format
+  of runners that recorded only item 1, is read as item 1's; lines older
+  than 24 hours are ignored.
 - `agent/runs.tsv`: one row per item, per step (stamp column
   `<stamp>/<n>.review`, `<stamp>/<n>.fix`) and per skipped window.
 - Issue #31: one dated comment per window, a line per item (outcome; the

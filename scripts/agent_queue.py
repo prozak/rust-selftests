@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """Print the issues an unattended agent run may take, on one line.
 
-    agent_queue.py [--verbose] [--exclude "N M ..."]
+    agent_queue.py [--verbose] [--exclude "N M ..." | --only N]
     agent_queue.py --open-pr-files
     agent_queue.py --open-prs
     agent_queue.py --pr-comments N
     agent_queue.py --review-level N
     agent_queue.py --review-level-pull P
-    agent_queue.py --fingerprint
+    agent_queue.py --fingerprint [--exclude "N M ..." | --only N]
 
 The queue is every open issue labelled `auto-ok` that is not in --exclude
 (the issues already tried in this window) and, unless it is also labelled
 `checklist`, has no open pull request from a branch `auto/N-...`; in
 ascending order, separated by spaces; an empty queue prints an empty line.
 A checklist issue lists independent items, so one open pull request does not
-pass it over. `--verbose` names each issue passed over on stderr.
+pass it over. `--only N` offers issue N alone when the queue (without
+--exclude) would offer it and it is labelled `checklist`, else nothing: the
+runner's way to give a class issue another item in the same window.
+`--verbose` names each issue passed over on stderr.
 
 `--open-pr-files` prints instead, sorted, one `<path>\t#<pull>` line per file
 changed by an open pull request from a branch `auto/...`, so that a run can
@@ -34,9 +37,10 @@ empty line.
 `--review-level-pull P` prints the review level of the issue pull request P
 was made for (its branch `auto/N-...`), or an empty line when the branch is
 not of that form.
-`--fingerprint` prints a sha256 of the queue (each candidate with its
-`updated_at`), the `--open-pr-files` lines and origin/main's commit: when it
-is the one a window that found nothing to do saw, the next one may skip.
+`--fingerprint` prints a sha256 of the candidates the same --exclude or
+--only would offer (each with its `updated_at`; with --only also that issue
+number), the `--open-pr-files` lines and origin/main's commit: when it is
+the one an item that found nothing to do saw, a later item may skip.
 Exit 1 when gh or git fails.
 
 The lists come from the REST API (`gh api --paginate`), not from
@@ -130,6 +134,19 @@ def queue(exclude=()):
     return [i["number"] for i in offered], passed
 
 
+def only(number):
+    """(issue NUMBER alone, as candidates() gives it, when the queue would
+    offer it and it is labelled `checklist`, else nothing; [(issue, why)]
+    passed over)."""
+    offered, passed = candidates()
+    for i in offered:
+        if i["number"] == number:
+            if CHECKLIST in labels_of(i):
+                return [i], []
+            return [], [(number, "not labelled checklist")]
+    return [], [p for p in passed if p[0] == number] or [(number, "not an open auto-ok issue")]
+
+
 def changed_rows(patch):
     """The names (first column) of the rows a unified-diff PATCH adds or removes."""
     rows = set()
@@ -208,13 +225,16 @@ def main_commit():
     return proc.stdout.strip()
 
 
-def fingerprint():
-    """sha256 of the queue with each issue's updated_at, the open pull
-    requests' files and origin/main's commit."""
-    offered, _ = candidates()
+def fingerprint(exclude=(), number=None):
+    """sha256 of the candidates offered with EXCLUDE (or only issue NUMBER),
+    each with its updated_at, the open pull requests' files and origin/main's
+    commit. Without either it is the hash of the whole queue."""
+    offered, _ = candidates(exclude) if number is None else only(number)
     state = {"queue": [[i["number"], i.get("updated_at")] for i in offered],
              "files": [f"{path}\t#{pull}" for path, pull in open_pr_files()],
              "main": main_commit()}
+    if number is not None:
+        state["only"] = number
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
 
@@ -230,8 +250,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--verbose", action="store_true",
                     help="name each issue passed over on stderr")
-    ap.add_argument("--exclude", type=numbers_of, default=[], metavar='"N M ..."',
-                    help="issue numbers not to offer (already tried in this window)")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--exclude", type=numbers_of, default=[], metavar='"N M ..."',
+                       help="issue numbers not to offer (already tried in this window)")
+    which.add_argument("--only", type=int, metavar="N",
+                       help="offer issue N alone, when it is an offered checklist issue")
     ap.add_argument("--pr-comments", type=int, metavar="N",
                     help="print the number of inline review comments on pull request N")
     ap.add_argument("--review-level", type=int, metavar="N",
@@ -243,7 +266,8 @@ def main(argv=None):
     ap.add_argument("--open-prs", action="store_true",
                     help="print the open auto/ pull requests and whether they merge cleanly")
     ap.add_argument("--fingerprint", action="store_true",
-                    help="print a hash of the queue, the open pull requests' files and main")
+                    help="print a hash of the candidates, the open pull requests' files "
+                    "and main")
     args = ap.parse_args(argv)
     try:
         if args.pr_comments is not None:
@@ -264,9 +288,13 @@ def main(argv=None):
                 print(f"#{pull}\t{branch}\t{state}\t{title}")
             return 0
         if args.fingerprint:
-            print(fingerprint())
+            print(fingerprint(args.exclude, args.only))
             return 0
-        offered, passed = queue(args.exclude)
+        if args.only is not None:
+            issues, passed = only(args.only)
+            offered = [i["number"] for i in issues]
+        else:
+            offered, passed = queue(args.exclude)
     except (RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f"agent-queue: {exc}", file=sys.stderr)
         return 1

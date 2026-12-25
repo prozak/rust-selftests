@@ -10,13 +10,18 @@
 # `main` (leftovers committed as WIP on an auto/* branch, never pushed).
 # The window stops on an empty queue, too little time or money left, the
 # nightly or a gate starting, an item in trouble or an item that did
-# nothing. After an item that opened a pull request, a `/code-review` of it
+# nothing. Before it stops on an empty queue, an item that did nothing or
+# candidates unchanged since they found nothing (below), a checklist issue
+# whose items of this window ended in a comment or a park is offered alone
+# (agent_queue.py --only) for another item, up to $AGENT_CLASS_ITEMS items
+# of it a window. After an item that opened a pull request, a `/code-review` of it
 # (at the level the issue's agent-seed marker asks for, else
 # $AGENT_REVIEW_LEVEL) posts inline comments and, when there are any, one
 # fix round follows (docs/agent-fix-prompt.md); either step in trouble ends
-# the window too. When item 1 of a window did nothing, the queue's
-# fingerprint (agent_queue.py --fingerprint) goes to agent/nothing-fingerprint
-# and later windows skip without starting claude while it is unchanged.
+# the window too. When an item did nothing, the fingerprint of the
+# candidates it was offered (agent_queue.py --fingerprint) is added to
+# agent/nothing-fingerprint; for a day, an item whose candidates have that
+# fingerprint is not started (item 1: the window is skipped).
 # Every step is timed by the runner (`minutes=` in its meta file).
 # scripts/agent_report.py then records the window in agent/runs.tsv and
 # posts on #31. A window that does not start is recorded with
@@ -24,7 +29,7 @@
 # hand-named entries under agent/ are never deleted.
 # Environment (defaults): AGENT_BUDGET_USD=40 AGENT_WINDOW_MIN=230
 #   AGENT_MIN_LEFT_MIN=45 AGENT_MIN_LEFT_USD=8 AGENT_MAX_ITEMS=0 (no limit)
-#   AGENT_KEEP=30 AGENT_MODEL=fable; AGENT_REVIEW=1 (0: no review or fix)
+#   AGENT_KEEP=30 AGENT_MODEL=fable AGENT_CLASS_ITEMS=3; AGENT_REVIEW=1 (0: no review or fix)
 #   AGENT_REVIEW_LEVEL=medium (low|medium|high) AGENT_REVIEW_USD=6
 #   AGENT_REVIEW_MIN=30 AGENT_FIX_USD=10 AGENT_FIX_MIN=60;
 #   AGENT_PROC_ROOT=/proc (for the tests: where the attended-session check
@@ -77,6 +82,7 @@ REVIEW_USD=${AGENT_REVIEW_USD:-6}
 REVIEW_MIN=${AGENT_REVIEW_MIN:-30}
 FIX_USD=${AGENT_FIX_USD:-10}
 FIX_MIN=${AGENT_FIX_MIN:-60}
+CLASS_ITEMS=${AGENT_CLASS_ITEMS:-3}
 # A step after an item's pull request needs at least this much left.
 STEP_LEFT_MIN=5
 STEP_LEFT_USD=1
@@ -87,7 +93,8 @@ for v in BUDGET:AGENT_BUDGET_USD MIN_LEFT_USD:AGENT_MIN_LEFT_USD \
     || { echo "agent: ${v#*:} is not an amount: ${!var}" >&2; exit 2; }
 done
 for v in WINDOW_MIN:AGENT_WINDOW_MIN MIN_LEFT_MIN:AGENT_MIN_LEFT_MIN MAX_ITEMS:AGENT_MAX_ITEMS \
-         KEEP:AGENT_KEEP REVIEW_MIN:AGENT_REVIEW_MIN FIX_MIN:AGENT_FIX_MIN; do
+         KEEP:AGENT_KEEP REVIEW_MIN:AGENT_REVIEW_MIN FIX_MIN:AGENT_FIX_MIN \
+         CLASS_ITEMS:AGENT_CLASS_ITEMS; do
   var=${v%%:*}
   [[ ${!var} =~ ^[0-9]+$ ]] \
     || { echo "agent: ${v#*:} is not a whole number: ${!var}" >&2; exit 2; }
@@ -317,24 +324,71 @@ check_pushed() {
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 window="agent/$stamp"
 
-# `<fingerprint> <stamp>` of the last window whose item 1 did nothing, or an
-# empty line. Sets `fingerprint` (empty when agent_queue.py fails) and skips
-# when it is the stored one.
+# One `<fingerprint> <stamp>/<n>` line per item that did nothing, the
+# newest $NOTHING_KEEP; the candidates item n of window <stamp> was offered
+# had that fingerprint. A line `<fingerprint> <stamp>` (the format before
+# items other than item 1 were recorded) is item 1's.
 NOTHING="$AGENT/nothing-fingerprint"
-check_fingerprint() {
-  local last="" last_stamp=""
-  if ! fingerprint=$(python3 scripts/agent_queue.py --fingerprint) \
+NOTHING_KEEP=20
+NOTHING_HOURS=24
+
+# Sets `fingerprint` for the candidates the next item would be offered
+# (agent_queue.py --fingerprint ARGS; empty when that fails) and, when a
+# stored line younger than $NOTHING_HOURS has it, `seen_stamp` and `seen_n`
+# to that line's window and item (else both empty).
+find_fingerprint() {
+  local now fp entry s k t
+  seen_stamp="" seen_n=""
+  if ! fingerprint=$(python3 scripts/agent_queue.py --fingerprint "$@") \
      || ! [[ $fingerprint =~ ^[0-9a-f]{64}$ ]]; then
     fingerprint=""
     say "fingerprint unknown (agent_queue.py --fingerprint failed)"
     return 0
   fi
-  [ ! -f "$NOTHING" ] || read -r last last_stamp < "$NOTHING"
-  if [ -n "$last" ] && [ "$fingerprint" = "$last" ]; then
-    skip "nothing changed since window ${last_stamp:-?} found nothing to do"
+  [ -f "$NOTHING" ] || return 0
+  now=$(date -u +%s)
+  while read -r fp entry _; do
+    [ "$fp" = "$fingerprint" ] || continue
+    s=${entry%%/*} k=1
+    [[ $entry == */* ]] && k=${entry#*/}
+    [[ $s =~ $STAMP_RE ]] && [[ $k =~ ^[0-9]+$ ]] || continue
+    t=$(date -u -d "${s:0:4}-${s:4:2}-${s:6:2} ${s:9:2}:${s:11:2}:${s:13:2}" +%s 2> /dev/null) || continue
+    [ $(( now - t )) -lt $(( NOTHING_HOURS * 3600 )) ] || continue
+    seen_stamp=$s seen_n=$k
+  done < "$NOTHING"
+}
+
+# Why item N is not started when find_fingerprint found a line.
+nothing_reason() {
+  if [ "$1" = 1 ] && [ "$seen_n" = 1 ]; then
+    echo "nothing changed since window $seen_stamp found nothing to do"
+  else
+    echo "nothing changed since item $seen_n of window $seen_stamp found nothing to do"
+  fi
+}
+
+# Before the window: skips when the whole queue's fingerprint is stored.
+check_fingerprint() {
+  find_fingerprint --exclude ""
+  if [ -n "$seen_stamp" ]; then
+    skip "$(nothing_reason 1)"
   elif [ "$dry_run" = 1 ]; then
     say "fingerprint differs from the last empty window"
   fi
+}
+
+# Add `fingerprint` as item N's to the stored lines, keeping the newest.
+store_fingerprint() {
+  local lines=() line from
+  if [ -f "$NOTHING" ]; then
+    while IFS= read -r line; do
+      [ -n "$line" ] && lines+=("$line")
+    done < "$NOTHING"
+  fi
+  lines+=("$fingerprint $stamp/$1")
+  from=$(( ${#lines[@]} - NOTHING_KEEP ))
+  [ "$from" -gt 0 ] || from=0
+  printf '%s\n' "${lines[@]:$from}" > "$NOTHING" || exit 1
 }
 
 # The `claude -p` command for PROMPT with a MINUTES timeout and a USD budget;
@@ -347,8 +401,20 @@ claude_cmd() {
     --max-budget-usd "$usd" --session-id "$session"
     --output-format stream-json --verbose)
 }
+# Item N's prompt for CANDIDATES; ITEMS: the earlier items of this window
+# that took an instance of the one candidate, a checklist issue offered again.
 item_prompt() {
-  echo "Read docs/agent-run-prompt.md and follow it. Candidate issues: $2. The paths changed by open auto pull requests are listed in $window/$1.open-pr-files, one per line as \`path\` or \`path[row]\` followed by the pull request's number; if that file is empty there are none."
+  local text="Read docs/agent-run-prompt.md and follow it. Candidate issues: $2. The paths changed by open auto pull requests are listed in $window/$1.open-pr-files, one per line as \`path\` or \`path[row]\` followed by the pull request's number; if that file is empty there are none." ids earlier
+  if [ -n "${3:-}" ]; then
+    read -r -a ids <<< "$3"
+    if [ "${#ids[@]}" = 1 ]; then
+      earlier="item $3 of this window took one"
+    else
+      earlier="items $3 of this window each took one"
+    fi
+    text+=" This is another item of issue #$2 in this window: $earlier of its instances. Take the next instance; one already noted as parked or done in the issue's comments, including by earlier items of this window, is not to be taken again even while its checklist line is unticked."
+  fi
+  echo "$text"
 }
 # The review prompt at LEVEL for pull request PULL.
 review_prompt() { echo "/code-review $1 $2 --comment"; }
@@ -410,10 +476,72 @@ n=0
 tried=""
 spent=0
 stop=""
+# The phase: `queue` offers the queue less the issues tried in this window;
+# `class` (entered when that is empty, unchanged since it found nothing, or
+# an item of it did nothing) offers one tried checklist issue at a time for
+# another item. `if_none`: why the window stops when no issue is left there.
+phase=queue
+if_none=""
+# Per issue: the items of this window that took an instance of it and ended
+# in a comment or a park (`class_runs`, item numbers), and 1 in `class_done`
+# once an item of it ended otherwise or it may not be offered again.
+declare -A class_runs=() class_done=()
+offered=""
 add_tried() {
   [[ $1 =~ ^[0-9]+$ ]] || return 0
   [[ " $tried " == *" $1 "* ]] && return 0
   tried="${tried:+$tried }$1"
+}
+# Go to the class phase; REASON stops the window if no issue is left there.
+to_class_phase() {
+  phase=class
+  if_none=$1
+}
+# May issue I have another item in the class phase: it was tried, all its
+# items of this window ended in a comment or a park, fewer than $CLASS_ITEMS?
+class_may() {
+  local runs
+  [ -z "${class_done[$1]:-}" ] || return 1
+  read -r -a runs <<< "${class_runs[$1]:-}"
+  [ "${#runs[@]}" -gt 0 ] && [ "${#runs[@]}" -lt "$CLASS_ITEMS" ]
+}
+# Is there such an issue (asking nobody)?
+class_left() {
+  local i
+  for i in $tried; do class_may "$i" && return 0; done
+  return 1
+}
+# In the class phase, the first issue that class_may allow (in the order
+# tried), that agent_queue.py --only still offers and whose fingerprint is
+# not stored: sets `offered` and `candidates` and returns 0; with none left
+# sets `stop` and returns 1.
+pick_class_issue() {
+  local i words
+  for i in $tried; do
+    class_may "$i" || continue
+    if ! candidates=$(python3 scripts/agent_queue.py --verbose --only "$i"); then
+      stop="queue lookup failed"
+      return 1
+    fi
+    read -r -a words <<< "$candidates"
+    candidates="${words[*]}"
+    if [ "$candidates" != "$i" ]; then
+      say "item $n: issue #$i not offered again"
+      class_done[$i]=1
+      continue
+    fi
+    find_fingerprint --only "$i"
+    if [ -n "$seen_stamp" ]; then
+      if_none="$(nothing_reason "$n") (candidates $i)"
+      say "item $n: issue #$i not offered again: $if_none"
+      class_done[$i]=1
+      continue
+    fi
+    offered=$i
+    return 0
+  done
+  stop=$if_none
+  return 1
 }
 left() {
   left_min=$(( WINDOW_MIN - SECONDS / 60 ))
@@ -509,6 +637,11 @@ run_step() {
 }
 
 while :; do
+  # No issue to offer again: stop at once, before the checks below.
+  if [ "$phase" = class ] && ! class_left; then
+    stop=$if_none
+    break
+  fi
   n=$((n + 1))
   left
   if [ "$MAX_ITEMS" -gt 0 ] && [ "$n" -gt "$MAX_ITEMS" ]; then
@@ -529,15 +662,24 @@ while :; do
       break
     fi
   fi
-  if ! candidates=$(python3 scripts/agent_queue.py --verbose --exclude "$tried"); then
-    stop="queue lookup failed"
-    break
+  if [ "$phase" = queue ]; then
+    if ! candidates=$(python3 scripts/agent_queue.py --verbose --exclude "$tried"); then
+      stop="queue lookup failed"
+      break
+    fi
+    read -r -a words <<< "$candidates"
+    candidates="${words[*]}"
+    if [ -z "$candidates" ]; then
+      to_class_phase "queue empty"
+    elif [ "$n" -gt 1 ]; then
+      # Item 1's fingerprint was looked up before the window.
+      find_fingerprint --exclude "$tried"
+      [ -z "$seen_stamp" ] || to_class_phase "$(nothing_reason "$n") (candidates $candidates)"
+    fi
   fi
-  read -r -a words <<< "$candidates"
-  candidates="${words[*]}"
-  if [ -z "$candidates" ]; then
-    stop="queue empty"
-    break
+  offered=""
+  if [ "$phase" = class ]; then
+    pick_class_issue || break
   fi
   mkdir -p "$window" || exit 1
   if ! python3 scripts/agent_queue.py --open-pr-files > "$window/$n.open-pr-files"; then
@@ -546,7 +688,8 @@ while :; do
   fi
   before=$(auto_branches)
   session=$(new_session)
-  claude_cmd "$(item_prompt "$n" "$candidates")" "$left_min" "$left_usd" "$session"
+  claude_cmd "$(item_prompt "$n" "$candidates" "${offered:+${class_runs[$offered]}}")" \
+    "$left_min" "$left_usd" "$session"
   say "item $n: candidates $candidates; $left_min min, \$$left_usd left; session $session"
   run_cmd "$window/$n"
   cleanup=$(back_to_main "$n")
@@ -565,16 +708,14 @@ while :; do
   fi
   say "item $n: $line"
   parse_line "$line"
-  if [ "$n" = 1 ]; then
-    case $outcome in
-      nothing|none)
-        # Item 1 found nothing to do: later windows skip while nothing changes.
-        if [ "$trouble" = 0 ] && [ "$clean" = 0 ] && [ -n "$fingerprint" ]; then
-          printf '%s %s\n' "$fingerprint" "$stamp" > "$NOTHING" || exit 1
-        fi ;;
-      *) [ ! -s "$NOTHING" ] || printf '\n' > "$NOTHING" || exit 1 ;;
-    esac
-  fi
+  case $outcome in
+    nothing|none)
+      # Nothing to do among these candidates: not offered again while they
+      # stay the same.
+      if [ "$trouble" = 0 ] && [ "$clean" = 0 ] && [ -n "$fingerprint" ]; then
+        store_fingerprint "$n"
+      fi ;;
+  esac
   # A pull request does not end its issue for the window: the queue passes
   # it over while the pull request is open, unless it is a checklist issue.
   if [ "$outcome" != pr ]; then
@@ -585,6 +726,15 @@ while :; do
       [[ $b =~ ^auto/([0-9]+)- ]] && add_tried "${BASH_REMATCH[1]}"
     done < <(auto_branches)
   fi
+  # The issue the item took: the one its line names, else the one offered alone.
+  took=$issue
+  [[ $took =~ ^[0-9]+$ ]] || took=$offered
+  if [ -n "$took" ]; then
+    case $outcome in
+      commented|parked) class_runs[$took]="${class_runs[$took]:+${class_runs[$took]} }$n" ;;
+      *) class_done[$took]=1 ;;
+    esac
+  fi
   if [ "$clean" != 0 ]; then
     stop="the checkout is not back on a clean main after item $n"
     break
@@ -594,7 +744,8 @@ while :; do
     break
   fi
   case $outcome in
-    nothing|none) stop="item $n did nothing"; break ;;
+    none) stop="item $n did nothing"; break ;;
+    nothing) to_class_phase "item $n did nothing"; continue ;;
   esac
   [ "$outcome" = pr ] && [ "$REVIEW" = 1 ] || continue
   if ! [[ $pr =~ ^[0-9]+$ ]]; then

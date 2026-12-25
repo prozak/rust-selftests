@@ -198,6 +198,27 @@ def test_checklist_issue_is_offered_beside_its_open_pull_request(run):
     assert err == "#12: already tried in this window\n#89: open pull request #96 (auto/89-x)\n"
 
 
+def test_only_offers_one_checklist_issue(run):
+    issues = [labelled(12, "auto-ok", "checklist"), labelled(20, "auto-ok"),
+              labelled(30, "auto-ok", "checklist")]
+    pulls = [pull(94, "auto/12-first-item"), pull(96, "auto/20-x")]
+    code, out, err, _ = run(["--verbose", "--only", "12"], issues=issues, pulls=pulls)
+    assert code == 0 and out == "12\n" and err == ""
+    code, out, err, _ = run(["--verbose", "--only", "20"], issues=issues, pulls=pulls)
+    assert code == 0 and out == "\n" and err == "#20: open pull request #96 (auto/20-x)\n"
+    code, out, err, _ = run(["--verbose", "--only", "20"], issues=issues)
+    assert code == 0 and out == "\n" and err == "#20: not labelled checklist\n"
+    # Closed, or no longer auto-ok: not in the REST list.
+    code, out, err, _ = run(["--verbose", "--only", "40"], issues=issues)
+    assert code == 0 and out == "\n" and err == "#40: not an open auto-ok issue\n"
+
+
+def test_only_and_exclude_do_not_go_together(run, capsys):
+    with pytest.raises(SystemExit) as exc:
+        aq.main(["--only", "12", "--exclude", "12"])
+    assert exc.value.code == 2 and "not allowed with" in capsys.readouterr().err
+
+
 # ------------------------------------------------------- baseline row keys
 
 GATE = "qemu/gate/baseline.tsv"
@@ -324,9 +345,9 @@ def test_review_level_pull_gh_failure_exits_1(run):
 
 # ----------------------------------------------------------- --fingerprint
 
-def fingerprint_of(run, monkeypatch, main="c0ffee", **fake):
+def fingerprint_of(run, monkeypatch, main="c0ffee", args=(), **fake):
     monkeypatch.setattr(aq, "main_commit", lambda: main)
-    code, out, err, _ = run(["--fingerprint"], **fake)
+    code, out, err, _ = run(["--fingerprint", *args], **fake)
     assert code == 0 and err == "" and re.fullmatch(r"[0-9a-f]{64}\n", out)
     return out
 
@@ -345,6 +366,53 @@ def test_fingerprint_follows_queue_files_and_main(run, monkeypatch):
     assert fingerprint_of(run, monkeypatch, **state(main="deadbeef")) != base
     # An open pull request for issue 12 takes it out of the queue.
     assert fingerprint_of(run, monkeypatch, **state(pulls=[pull(94, "auto/12-x")])) != base
+
+
+def fingerprint_state(**fake):
+    return dict(main="c0ffee", issues=[labelled(12, "auto-ok", "checklist",
+                                                updated_at="2026-12-16T05:00:00Z"),
+                                       issue(20, updated_at="2026-12-01T00:00:00Z"),
+                                       issue(34, updated_at="2026-12-02T00:00:00Z")],
+                pulls=[pull(94, "auto/89-x")], files={94: ["progs/a.rs"]}, **fake)
+
+
+def test_fingerprint_without_exclude_is_the_whole_queues(run, monkeypatch):
+    # The value windows before --exclude stored: the hash of exactly this state.
+    state = fingerprint_state()
+    expected = aq.hashlib.sha256(json.dumps(
+        {"queue": [[12, "2026-12-16T05:00:00Z"], [20, "2026-12-01T00:00:00Z"],
+                   [34, "2026-12-02T00:00:00Z"]],
+         "files": ["progs/a.rs\t#94"], "main": "c0ffee"}, sort_keys=True).encode()).hexdigest()
+    assert fingerprint_of(run, monkeypatch, **state) == expected + "\n"
+    assert fingerprint_of(run, monkeypatch, args=["--exclude", ""], **state) == expected + "\n"
+
+
+def test_fingerprint_of_the_candidates_left_after_exclude(run, monkeypatch):
+    base = fingerprint_of(run, monkeypatch, **fingerprint_state())
+    left = fingerprint_of(run, monkeypatch, args=["--exclude", "12"], **fingerprint_state())
+    assert left != base
+    # Only what is offered counts: the excluded issue's updated_at does not.
+    later = fingerprint_state()
+    later["issues"][0]["updated_at"] = "2026-12-25T05:00:00Z"
+    assert fingerprint_of(run, monkeypatch, args=["--exclude", "12"], **later) == left
+    assert fingerprint_of(run, monkeypatch, **later) != base
+    assert fingerprint_of(run, monkeypatch, args=["--exclude", "12 34"],
+                          **fingerprint_state()) != left
+
+
+def test_fingerprint_of_one_class_issue(run, monkeypatch):
+    only = fingerprint_of(run, monkeypatch, args=["--only", "12"], **fingerprint_state())
+    # Not the queue holding issue 12 alone: --only is part of the hash.
+    alone = fingerprint_state()
+    alone["issues"] = alone["issues"][:1]
+    assert only != fingerprint_of(run, monkeypatch, **alone)
+    later = fingerprint_state()
+    later["issues"][0]["updated_at"] = "2026-12-25T05:00:00Z"
+    assert fingerprint_of(run, monkeypatch, args=["--only", "12"], **later) != only
+    # Another issue's change does not move it.
+    other = fingerprint_state()
+    other["issues"][1]["updated_at"] = "2026-12-25T05:00:00Z"
+    assert fingerprint_of(run, monkeypatch, args=["--only", "12"], **other) == only
 
 
 def test_fingerprint_failure_exits_1(run, monkeypatch):

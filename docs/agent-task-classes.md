@@ -6,6 +6,11 @@ A task class is a KIND of task the user approved once. Each class has one parent
 unattended run (docs/agent-run-prompt.md) takes ONE instance: the first unticked line that
 no open pull request claims (`python3 scripts/agent_queue.py --open-prs` lists them; a
 claim is the instance's name in a branch name or title, or its file among the changed files).
+A window offers a class issue with the queue once; when nothing else is left it may offer a
+`checklist` class issue again, alone, up to `AGENT_CLASS_ITEMS` (default 3) items of it a
+window, as long as its items ended in a comment or a park (docs/agent-runs.md, "The loop and
+its limits"). Each of those runs is told that an instance commented or parked earlier in the
+window (still unticked until the nightly's seed run) is not to be taken again.
 
 Rules for every class:
 

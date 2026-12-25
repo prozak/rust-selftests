@@ -1,5 +1,6 @@
 """scripts/agent-run.sh: skips, the window's loop, cleanup, retention, in a
 throwaway checkout with fakes for claude, the queue and the reporter."""
+import datetime
 import fcntl
 import json
 import os
@@ -62,18 +63,31 @@ print("claude noise", file=sys.stderr)
 sys.exit(item.get("exit", 0))
 """ % (DEFAULT_LINE, REVIEW_LINE, FIX_LINE)
 
+# FAKE_QUEUE: the answers to the queue lookups (--exclude), one per call;
+# FAKE_ONLY: {issue: answer} for --only (default: empty, not offered);
+# FAKE_FINGERPRINTS: {"<the arguments after --fingerprint>": answer}, else
+# FAKE_FINGERPRINT, else FP.
 FAKE_QUEUE = """import json, os, sys
 home = os.environ["HOME"]
 calls = os.path.join(home, "calls")
 before = 0
 if os.path.exists(calls):
     before = sum(1 for line in open(calls) if json.loads(line)[:1] == ["queue"]
-                 and "--exclude" in json.loads(line))
+                 and "--exclude" in json.loads(line) and "--fingerprint" not in json.loads(line))
 with open(calls, "a") as f:
     f.write(json.dumps(["queue", *sys.argv[1:]]) + "\\n")
 if "--fingerprint" in sys.argv:
-    answer = os.environ.get("FAKE_FINGERPRINT", "a" * 64)
+    key = " ".join(sys.argv[sys.argv.index("--fingerprint") + 1:])
+    answer = json.loads(os.environ.get("FAKE_FINGERPRINTS", "{}")).get(
+        key, os.environ.get("FAKE_FINGERPRINT", "a" * 64))
     if answer == "fail":
+        sys.exit(1)
+    print(answer)
+    sys.exit(0)
+if "--only" in sys.argv:
+    number = sys.argv[sys.argv.index("--only") + 1]
+    answer = json.loads(os.environ.get("FAKE_ONLY", "{}")).get(number, "")
+    if answer is None:
         sys.exit(1)
     print(answer)
     sys.exit(0)
@@ -182,7 +196,7 @@ def checkout(tmp_path):
 
     def run(*args, **extra):
         for key in ["FAKE_ITEMS", "FAKE_REVIEWS", "FAKE_FIXES", "FAKE_QUEUE",
-                    "FAKE_REVIEW_LEVELS", "FAKE_PULL_LEVELS"]:
+                    "FAKE_REVIEW_LEVELS", "FAKE_PULL_LEVELS", "FAKE_ONLY", "FAKE_FINGERPRINTS"]:
             if key in extra:
                 extra[key] = json.dumps(extra[key])
         proc = subprocess.run(["bash", str(repo / "scripts/agent-run.sh"), *args],
@@ -408,7 +422,7 @@ def test_dry_run_shows_every_skip_and_writes_nothing(checkout):
     assert any(line.startswith("agent: would skip: an attended Claude session") for line in out)
     assert "agent: would skip: queue empty" in out
     assert "agent: ok: no tracked file modified" in out
-    assert calls == [["queue", "--fingerprint"], ["queue", "--verbose", "--exclude", ""]]
+    assert calls == [["queue", "--fingerprint", "--exclude", ""], ["queue", "--verbose", "--exclude", ""]]
     assert claude == []
     assert not (checkout.repo / "agent").exists()
 
@@ -432,7 +446,7 @@ def test_dry_run_prints_the_command_and_fetches_nothing(checkout, tmp_path):
     assert "Candidate\\ issues:\\ 12\\ 34." in cmd[0]
     assert not any("would skip" in line for line in out)
     assert "agent: fingerprint differs from the last empty window" in out
-    assert calls == [["queue", "--fingerprint"], ["queue", "--verbose", "--exclude", ""]]
+    assert calls == [["queue", "--fingerprint", "--exclude", ""], ["queue", "--verbose", "--exclude", ""]]
     assert claude == []
     assert not (checkout.repo / "agent").exists()
     assert git(checkout.repo, "rev-parse", "origin/main") == before
@@ -441,7 +455,7 @@ def test_dry_run_prints_the_command_and_fetches_nothing(checkout, tmp_path):
 def test_queue_empty_at_first_item_reports_a_skip_only(checkout):
     proc, calls, claude = checkout(FAKE_QUEUE=[""])
     skipped(proc, calls, claude, "queue empty")
-    assert calls[:2] == [["queue", "--fingerprint"], ["queue", "--verbose", "--exclude", ""]]
+    assert calls[:2] == [["queue", "--fingerprint", "--exclude", ""], ["queue", "--verbose", "--exclude", ""]]
     assert windows(checkout.repo) == []
 
 
@@ -501,15 +515,19 @@ def test_two_items_until_the_queue_is_empty(checkout):
     window = f"agent/{stamp}"
     # Item 1's pull request leaves issue 12 to the queue (which passes it
     # over while the pull request is open, unless it is a checklist issue).
+    # Item 2's candidates are looked up in the stored fingerprints first;
+    # issue 34, parked, is asked whether it may have another item.
     assert calls == [
-        ["queue", "--fingerprint"],
+        ["queue", "--fingerprint", "--exclude", ""],
         ["queue", "--verbose", "--exclude", ""],
         ["queue", "--open-pr-files"],
         ["report", "--item", f"{window}/1.jsonl"],
         ["queue", "--verbose", "--exclude", ""],
+        ["queue", "--fingerprint", "--exclude", ""],
         ["queue", "--open-pr-files"],
         ["report", "--item", f"{window}/2.jsonl"],
         ["queue", "--verbose", "--exclude", "34"],
+        ["queue", "--verbose", "--only", "34"],
         ["report", window, "--stop", "queue empty"],
     ]
     assert len(claude) == 2
@@ -565,8 +583,8 @@ def test_item_limit(checkout):
     proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
     assert proc.returncode == 0, proc.stderr
     assert len(claude) == 1
-    assert [c for c in calls if c[0] == "queue" and "--exclude" in c] == \
-        [["queue", "--verbose", "--exclude", ""]]
+    assert [c for c in calls if c[0] == "queue" and "--exclude" in c
+            and "--fingerprint" not in c] == [["queue", "--verbose", "--exclude", ""]]
     assert calls[-1][-2:] == ["--stop", "item limit"]
 
 
@@ -876,7 +894,8 @@ def test_dry_run_shows_the_step_commands(checkout):
 
 
 @pytest.mark.parametrize("var, value", [("AGENT_REVIEW_LEVEL", "max"), ("AGENT_REVIEW", "2"),
-                                        ("AGENT_FIX_USD", "ten"), ("AGENT_REVIEW_MIN", "1.5")])
+                                        ("AGENT_FIX_USD", "ten"), ("AGENT_REVIEW_MIN", "1.5"),
+                                        ("AGENT_CLASS_ITEMS", "x")])
 def test_bad_step_settings_exit_2(checkout, var, value):
     proc, calls, claude = checkout("--dry-run", **{var: value})
     assert proc.returncode == 2 and var in proc.stderr and calls == []
@@ -886,6 +905,13 @@ def test_bad_step_settings_exit_2(checkout, var, value):
 
 FP = "a" * 64
 OLD = "20261216T050000Z"
+NOTHING_LINE = "cost=1.0000 minutes=1.0 trouble=0 outcome=nothing issue=-"
+
+
+def ago(hours):
+    """The window stamp of HOURS ago."""
+    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    return then.strftime("%Y%m%dT%H%M%SZ")
 
 
 def nothing_file(checkout):
@@ -897,24 +923,57 @@ def store(checkout, text):
     nothing_file(checkout).write_text(text)
 
 
-def test_unchanged_fingerprint_skips_without_claude(checkout):
-    store(checkout, f"{FP} {OLD}\n")
-    reason = f"nothing changed since window {OLD} found nothing to do"
+def prompt_of(call):
+    return call["argv"][call["argv"].index("-p") + 1]
+
+
+def candidates_of(call):
+    return prompt_of(call).split("Candidate issues: ", 1)[1].split(". ", 1)[0]
+
+
+# The format before every item was recorded (`<fp> <stamp>`), item 1's
+# entry in the new one, and the match among other lines (and the empty line
+# an older runner left).
+@pytest.mark.parametrize("entry", ["{fp} {stamp}\n", "{fp} {stamp}/1\n",
+                                   "\n{other} {stamp}/2\n{fp} {stamp}/1\n{other} {stamp}/1\n"])
+def test_unchanged_fingerprint_skips_without_claude(checkout, entry):
+    recent = ago(1)
+    text = entry.format(fp=FP, stamp=recent, other="b" * 64)
+    store(checkout, text)
+    reason = f"nothing changed since window {recent} found nothing to do"
     proc, calls, claude = checkout()
     skipped(proc, calls, claude, reason)
-    assert calls[0] == ["queue", "--fingerprint"]
-    assert not any("--exclude" in c for c in calls)
+    assert calls[0] == ["queue", "--fingerprint", "--exclude", ""]
+    assert not any("--exclude" in c and "--fingerprint" not in c for c in calls)
     assert windows(checkout.repo) == []
-    assert nothing_file(checkout).read_text() == f"{FP} {OLD}\n"
+    assert nothing_file(checkout).read_text() == text
     proc, calls, claude = checkout("--dry-run")
     assert proc.returncode == 0, proc.stderr
     assert f"agent: would skip: {reason}" in proc.stdout.splitlines()
     assert "agent: candidates: 12 34" in proc.stdout.splitlines()
 
 
+def test_item_1_matching_a_later_items_entry_names_that_item(checkout):
+    recent = ago(2)
+    store(checkout, f"{FP} {recent}/3\n")
+    skipped(*checkout(), f"nothing changed since item 3 of window {recent} found nothing to do")
+
+
+@pytest.mark.parametrize("hours, skips", [(23.5, True), (24.5, False), (24 * 9, False)])
+def test_an_entry_older_than_a_day_is_ignored(checkout, hours, skips):
+    then = ago(hours)
+    store(checkout, f"{FP} {then}/1\n")
+    proc, calls, claude = checkout(AGENT_MAX_ITEMS="1")
+    assert proc.returncode == 0, proc.stderr
+    if skips:
+        skipped(proc, calls, claude, f"nothing changed since window {then} found nothing to do")
+    else:
+        assert len(claude) == 1 and calls[-1][-2:] == ["--stop", "item limit"]
+
+
 @pytest.mark.parametrize("fingerprint", ["b" * 64, "fail", "not-a-hash"])
 def test_changed_or_unknown_fingerprint_runs(checkout, fingerprint):
-    store(checkout, f"{FP} {OLD}\n")
+    store(checkout, f"{FP} {ago(1)}\n")
     proc, calls, claude = checkout(AGENT_MAX_ITEMS="1", FAKE_FINGERPRINT=fingerprint)
     assert proc.returncode == 0, proc.stderr
     assert len(claude) == 1 and calls[-1][-2:] == ["--stop", "item limit"]
@@ -923,11 +982,12 @@ def test_changed_or_unknown_fingerprint_runs(checkout, fingerprint):
 
 
 def test_item_1_that_did_nothing_stores_the_fingerprint(checkout):
-    items = [{"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=nothing issue=-"}]
+    items = [{"line": NOTHING_LINE}]
     proc, calls, claude = checkout(FAKE_ITEMS=items)
     assert proc.returncode == 0, proc.stderr
+    assert calls[-1][-2:] == ["--stop", "item 1 did nothing"]
     [stamp] = windows(checkout.repo)
-    assert nothing_file(checkout).read_text() == f"{FP} {stamp}\n"
+    assert nothing_file(checkout).read_text() == f"{FP} {stamp}/1\n"
     # The next window sees the same fingerprint and does not start claude
     # (the call logs hold both windows).
     first_calls, first_claude = len(calls), len(claude)
@@ -937,29 +997,66 @@ def test_item_1_that_did_nothing_stores_the_fingerprint(checkout):
     assert windows(checkout.repo) == [stamp]
 
 
-@pytest.mark.parametrize("line, kept", [
-    # Nothing in trouble: stores nothing, deletes nothing.
-    ("cost=1.0000 minutes=1.0 trouble=1 outcome=nothing issue=-", True),
-    # Any other outcome: the stale state goes.
-    ("cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=12", False),
-    (PR_LINE, False),
+def test_the_newest_twenty_lines_are_kept(checkout):
+    old = [f"{i:064x} {OLD}/{i}" for i in range(1, 26)]
+    store(checkout, "\n".join(old) + "\n\n")
+    proc, calls, claude = checkout(FAKE_ITEMS=[{"line": NOTHING_LINE}])
+    assert proc.returncode == 0, proc.stderr
+    [stamp] = windows(checkout.repo)
+    assert nothing_file(checkout).read_text().splitlines() == old[-19:] + [f"{FP} {stamp}/1"]
+
+
+@pytest.mark.parametrize("line", [
+    # Nothing in trouble stores nothing; any other end deletes nothing.
+    "cost=1.0000 minutes=1.0 trouble=1 outcome=nothing issue=-",
+    "cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=12",
+    PR_LINE,
 ])
-def test_item_1_with_another_end_leaves_no_new_fingerprint(checkout, line, kept):
-    store(checkout, f"{'b' * 64} {OLD}\n")
+def test_another_end_leaves_the_stored_lines(checkout, line):
+    text = f"{'b' * 64} {OLD}\n{'c' * 64} {ago(1)}/2\n"
+    store(checkout, text)
     proc, calls, claude = checkout(AGENT_MAX_ITEMS="1", AGENT_REVIEW="0",
                                    FAKE_ITEMS=[{"line": line}])
     assert proc.returncode == 0, proc.stderr
     assert len(claude) == 1
-    assert nothing_file(checkout).read_text() == (f"{'b' * 64} {OLD}\n" if kept else "\n")
+    assert nothing_file(checkout).read_text() == text
 
 
-def test_later_item_that_did_nothing_stores_nothing(checkout):
+def test_later_item_that_did_nothing_stores_its_candidates(checkout):
     items = [{"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=12"},
-             {"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=nothing issue=-"}]
-    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=items)
+             {"line": NOTHING_LINE}]
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=items,
+                                   FAKE_FINGERPRINTS={"--exclude 12": "c" * 64})
     assert proc.returncode == 0, proc.stderr
     assert len(claude) == 2 and calls[-1][-2:] == ["--stop", "item 2 did nothing"]
-    assert not nothing_file(checkout).exists()
+    assert ["queue", "--fingerprint", "--exclude", "12"] in calls
+    [stamp] = windows(checkout.repo)
+    assert nothing_file(checkout).read_text() == f"{'c' * 64} {stamp}/2\n"
+
+
+def test_later_item_with_unchanged_candidates_is_not_started(checkout):
+    # The case of #205: item 1 has a finding for class issue 12, the rest of
+    # the queue is what an earlier item 2 found nothing in.
+    recent = ago(4)
+    store(checkout, f"{'c' * 64} {recent}/2\n")
+    items = [{"line": "cost=2.0000 minutes=1.0 trouble=0 outcome=commented issue=12"}]
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34"], FAKE_ITEMS=items,
+                                   FAKE_FINGERPRINTS={"--exclude 12": "c" * 64})
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    [stamp] = windows(checkout.repo)
+    window = f"agent/{stamp}"
+    reason = f"nothing changed since item 2 of window {recent} found nothing to do (candidates 34)"
+    assert calls[-4:] == [
+        ["queue", "--verbose", "--exclude", "12"],
+        ["queue", "--fingerprint", "--exclude", "12"],
+        # Issue 12 is asked whether it may have another item (here: no).
+        ["queue", "--verbose", "--only", "12"],
+        ["report", window, "--stop", reason]]
+    assert f"agent: window {window} stopped: {reason}" in proc.stdout.splitlines()
+    assert sorted(p.name for p in (checkout.repo / window).iterdir()) == \
+        ["1.jsonl", "1.meta", "1.open-pr-files", "1.stderr"]
+    assert nothing_file(checkout).read_text() == f"{'c' * 64} {recent}/2\n"
 
 
 def test_dry_run_without_a_stored_fingerprint_goes_on(checkout):
@@ -969,6 +1066,108 @@ def test_dry_run_without_a_stored_fingerprint_goes_on(checkout):
     out = proc.stdout.splitlines()
     assert "agent: fingerprint differs from the last empty window" in out
     assert not any("would skip" in line for line in out)
+
+
+# ------------------------------------- more than one item of a class issue
+
+COMMENTED_12 = {"line": "cost=2.0000 minutes=1.0 trouble=0 outcome=commented issue=12"}
+
+
+@pytest.mark.parametrize("limit", [None, "2", "1"])
+def test_class_issue_gets_more_items_up_to_the_limit(checkout, limit):
+    recent = ago(4)
+    store(checkout, f"{'c' * 64} {recent}/2\n")
+    env = {} if limit is None else {"AGENT_CLASS_ITEMS": limit}
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34", "34"], FAKE_ONLY={"12": "12"},
+                                   FAKE_ITEMS=[COMMENTED_12] * 4,
+                                   FAKE_FINGERPRINTS={"--exclude 12": "c" * 64}, **env)
+    assert proc.returncode == 0, proc.stderr
+    count = int(limit or 3)
+    assert [candidates_of(c) for c in claude] == ["12 34"] + ["12"] * (count - 1)
+    [stamp] = windows(checkout.repo)
+    window = f"agent/{stamp}"
+    assert "another item" not in prompt_of(claude[0])
+    for n, call in enumerate(claude[1:], start=2):
+        earlier = "item 1 of this window took" if n == 2 else \
+            f"items {' '.join(str(k) for k in range(1, n))} of this window each took"
+        assert prompt_of(call).endswith(
+            f"if that file is empty there are none. This is another item of issue #12 in this "
+            f"window: {earlier} one of its instances. Take the next instance; one already noted "
+            "as parked or done in the issue's comments, including by earlier items of this "
+            "window, is not to be taken again even while its checklist line is unticked.")
+        assert meta(checkout.repo / window / f"{n}.meta") == \
+            "exit=0\ncandidates=12\nminutes=M\n"
+    # The class phase does not go back to the queue.
+    assert [c for c in calls if "--exclude" in c and "--fingerprint" not in c] == [
+        ["queue", "--verbose", "--exclude", ""], ["queue", "--verbose", "--exclude", "12"]]
+    assert calls[-1] == ["report", window, "--stop", "nothing changed since item 2 of window "
+                         f"{recent} found nothing to do (candidates 34)"]
+    if count == 1:
+        assert not any("--only" in c for c in calls)
+
+
+def test_class_issue_items_after_an_empty_queue(checkout):
+    proc, calls, claude = checkout(FAKE_QUEUE=["12", ""], FAKE_ONLY={"12": "12"},
+                                   FAKE_ITEMS=[COMMENTED_12] * 3)
+    assert proc.returncode == 0, proc.stderr
+    assert [candidates_of(c) for c in claude] == ["12", "12", "12"]
+    assert calls[-1][-2:] == ["--stop", "queue empty"]
+    assert ["queue", "--fingerprint", "--only", "12"] in calls
+
+
+def test_nothing_in_the_class_phase_moves_to_the_next_issue(checkout):
+    items = [COMMENTED_12,
+             {"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=34"},
+             {"line": NOTHING_LINE},
+             {"line": "cost=1.0000 minutes=1.0 trouble=0 outcome=parked issue=34"},
+             {"line": NOTHING_LINE}]
+    proc, calls, claude = checkout(FAKE_QUEUE=["12 34", "34", ""],
+                                   FAKE_ONLY={"12": "12", "34": "34"}, FAKE_ITEMS=items,
+                                   FAKE_FINGERPRINTS={"--only 12": "d" * 64,
+                                                      "--only 34": "e" * 64})
+    assert proc.returncode == 0, proc.stderr
+    assert [candidates_of(c) for c in claude] == ["12 34", "34", "12", "34", "34"]
+    assert "item 2 of this window took one of its" in prompt_of(claude[3])
+    assert "items 2 4 of this window" in prompt_of(claude[4])
+    assert calls[-1][-2:] == ["--stop", "item 5 did nothing"]
+    [stamp] = windows(checkout.repo)
+    # Each class item that did nothing stores its own candidates' fingerprint.
+    assert nothing_file(checkout).read_text() == f"{'d' * 64} {stamp}/3\n{'e' * 64} {stamp}/5\n"
+
+
+def test_class_issue_that_found_nothing_is_skipped_for_free(checkout):
+    recent = ago(3)
+    store(checkout, f"{'d' * 64} {recent}/3\n")
+    proc, calls, claude = checkout(FAKE_QUEUE=["12", ""], FAKE_ONLY={"12": "12"},
+                                   FAKE_ITEMS=[COMMENTED_12],
+                                   FAKE_FINGERPRINTS={"--only 12": "d" * 64})
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 1
+    assert calls[-1][-2:] == ["--stop", f"nothing changed since item 3 of window {recent} "
+                              "found nothing to do (candidates 12)"]
+
+
+@pytest.mark.parametrize("second", [
+    # No OUTCOME line stays an end; a pull request or a refusal by the queue
+    # ends the issue's turn in the class phase.
+    "cost=1.0000 minutes=1.0 trouble=0 outcome=none issue=-",
+    "cost=1.0000 minutes=1.0 trouble=0 outcome=pr issue=- pr=-",
+])
+def test_class_phase_ends(checkout, second):
+    proc, calls, claude = checkout(FAKE_QUEUE=["12", ""], FAKE_ONLY={"12": "12"},
+                                   FAKE_ITEMS=[COMMENTED_12, {"line": second}] + [COMMENTED_12] * 2)
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 2
+    stop = "item 2 did nothing" if "none" in second else "queue empty"
+    assert calls[-1][-2:] == ["--stop", stop]
+
+
+def test_class_phase_keeps_the_limits(checkout):
+    proc, calls, claude = checkout(FAKE_QUEUE=["12", ""], FAKE_ONLY={"12": "12"},
+                                   FAKE_ITEMS=[COMMENTED_12] * 3, AGENT_BUDGET_USD="11")
+    assert proc.returncode == 0, proc.stderr
+    assert len(claude) == 2
+    assert calls[-1][-2:] == ["--stop", "too little left: 230 min, $7.00"]
 
 
 # ------------------------------------- a pull request keeps its issue offered
@@ -984,8 +1183,8 @@ def test_pull_request_leaves_the_issue_to_the_queue(checkout, outcome, second):
     proc, calls, claude = checkout(AGENT_REVIEW="0", FAKE_QUEUE=["12 34", "12 34", ""],
                                    FAKE_ITEMS=items)
     assert proc.returncode == 0, proc.stderr
-    assert [c[3] for c in calls if "--exclude" in c] == ["", second, " ".join(
-        x for x in [second, "34"] if x)]
+    assert [c[3] for c in calls if "--exclude" in c and "--fingerprint" not in c] == [
+        "", second, " ".join(x for x in [second, "34"] if x)]
     assert len(claude) == 2
 
 

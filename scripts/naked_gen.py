@@ -1031,6 +1031,7 @@ class Generator:
         self.obj = CObject(opath)
         self.errors = []
         self.funcs = []
+        self.inlined = []           # C-bodied functions the C object does not carry
         self.n_asm = 0              # asm statements using %= seen, in source order
         self.map_names, self.global_names, self.extern_names = [], [], []
         self.ksym_vars = []
@@ -1095,6 +1096,7 @@ class Generator:
             elif self.with_c_bodies:
                 if f.name not in self.obj.functions():
                     self.count("inlined")       # inlined away by clang
+                    self.inlined.append(f)
                     continue
                 self.n_asm += body.count("%=")
                 f.c_text = c_function_text(self.raw, f.name)
@@ -1150,7 +1152,7 @@ class Generator:
                 continue
             if f.rtype not in C_RETURN_TYPES:
                 try:
-                    f.ret_struct = self.struct_return(f)
+                    f.ret_struct = self.struct_return(f, parts)
                 except Unsupported as e:
                     self.errors.append(str(e))
                     continue
@@ -1188,9 +1190,11 @@ class Generator:
                     continue
             self.count("programs" if f.section else "subprogs")
 
-    def struct_return(self, f):
+    def struct_return(self, f, parts):
         """The Rust name of the `struct x` a naked function returns (in
-        R0:R2), defined from the prototype in the C object's BTF."""
+        R0:R2), defined from the prototype in the C object's BTF. Only an
+        asm `call` may reach the function: its Rust body is
+        options(noreturn), and Rust would pass a hidden result pointer."""
         btf = self.obj.btf
         m = re.fullmatch(r"struct (\w+)", f.rtype)
         # one asm statement only: asm_lines returns what is left in r0
@@ -1200,8 +1204,25 @@ class Generator:
                     tid = btf.strip(btf.types[t.size].size)
                     ret = btf.types[tid]
                     if ret.kind == K_STRUCT and ret.name == m.group(1):
+                        why = self.struct_return_refusal(f, parts)
+                        if why:
+                            raise Unsupported(f"{f.name}: return type {f.rtype!r} {why}")
                         return self.obj.types.rust(tid)
         raise Unsupported(f"{f.name}: return type {f.rtype!r}")
+
+    def struct_return_refusal(self, f, parts):
+        """Why naked function `f` cannot return its struct, or None."""
+        # scripts/naked_abi.py rewrites the parameter list to `()`
+        if f.rust_params:
+            return "with parameters"
+        # the clobber list, which decides the input's register, cannot be
+        # kept: asm! takes no outputs with options(noreturn)
+        if any(constraint == "r" for _t, ops, _c in parts for _op, constraint, _e in ops):
+            return "with a register operand"
+        for g in self.funcs + self.inlined:
+            if not g.naked and re.search(rf"\b{re.escape(f.name)}\b", g.body):
+                return f"named in the C body of {g.name}"
+        return None
 
     def lower_asm(self, f, template, ops, resolved, funcs, k, uid):
         """(statements, [(operand, binding), ...]) of asm statement `k` of
@@ -1493,7 +1514,9 @@ class Generator:
         f = next((f for f in self.funcs if f.name == name), None)
         if f is None:
             raise Unsupported(f"map slot names {name}, not a function of the source")
-        ret = f.ret_struct or C_RETURN_TYPES[f.rtype]
+        if f.ret_struct:
+            raise Unsupported(f"{f.name}: return type {f.rtype!r} in a map slot")
+        ret = C_RETURN_TYPES[f.rtype]
         params = ", ".join(p.split(": ", 1)[1] for p in f.rust_params)
         return f'extern "C" fn({params})' + (f" -> {ret}" if ret else "")
 

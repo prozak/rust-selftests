@@ -5,11 +5,13 @@
 # clean `main` and nothing else holds the gate, runs the prover or runs an
 # unattended agent window (agent/.lock, scripts/agent-run.sh), re-proves
 # alone the objects whose proof verdict moved between two non-proof verdicts
-# (scripts/nightly_recheck.py), then hands the summary to
+# (scripts/nightly_recheck.py), refreshes the task-class checklist issues
+# (scripts/agent_seed.py), then hands the summary to
 # scripts/nightly_report.py, which files or updates the `nightly` issue only
-# when the results differ from the committed baselines, and the
-# `nightly-unstable` issue for those moves, then refreshes the task-class
-# checklist issues (scripts/agent_seed.py; its failure is only logged).
+# when the results differ from the committed baselines or the recheck or
+# agent_seed.py exited non-zero (their exit statuses are in
+# nightly/<stamp>/post-steps.tsv), and the `nightly-unstable` issue for
+# those moves.
 # A night that does not run is recorded with nightly_report.py --skipped.
 # Before the run, deletes the local auto/* branches already merged into
 # origin/main (after a `git fetch --prune origin`; never fails the night).
@@ -50,6 +52,14 @@ report() {
     return 0
   fi
   python3 scripts/nightly_report.py "$@"
+}
+
+# Record step NAME's exit status RC in the run directory for the report.
+step() {
+  local name=$1 rc=$2 what=$1
+  [ "$name" = agent_seed ] && what=agent_seed.py
+  printf '%s\t%s\n' "$name" "$rc" >> "$out/post-steps.tsv"
+  [ "$rc" = 0 ] || echo "nightly: $what failed, exit $rc; see $out.log"
 }
 
 skip() {
@@ -142,20 +152,21 @@ out="nightly/$stamp"
 if [ "$dry_run" = 1 ]; then
   echo "would run: make ci-nightly NIGHTLY_OUT=$out > $out.log 2>&1"
   echo "would run: .venv/bin/python scripts/nightly_recheck.py $out >> $out.log 2>&1"
-  report "$out"
   echo "would run: python3 scripts/agent_seed.py"
+  report "$out"
 else
   mkdir -p "$NIGHTLY" || exit 1
   make ci-nightly NIGHTLY_OUT="$out" > "$out.log" 2>&1
   echo "nightly: $out finished, make exit $?"
   if [ -f "$out/summary.json" ]; then
-    # A failed recheck leaves its objects "not rechecked" in the report.
-    "$REPO/.venv/bin/python" scripts/nightly_recheck.py "$out" >> "$out.log" 2>&1 \
-      || echo "nightly: recheck failed, exit $?; see $out.log"
+    # A failed recheck leaves its objects "not rechecked" in the report;
+    # both failures are findings there (post-steps.tsv) and stop nothing.
+    "$REPO/.venv/bin/python" scripts/nightly_recheck.py "$out" >> "$out.log" 2>&1
+    step recheck $?
+    # Refill the task-class checklists.
+    python3 scripts/agent_seed.py >> "$out.log" 2>&1
+    step agent_seed $?
     report "$out" || exit 1
-    # Refill the task-class checklists; a failure changes nothing else.
-    python3 scripts/agent_seed.py >> "$out.log" 2>&1 \
-      || echo "nightly: agent_seed.py failed, exit $?; see $out.log"
   else
     report --skipped "no summary: see $out.log" || exit 1
   fi

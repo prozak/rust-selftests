@@ -113,10 +113,18 @@ and diff, a source archive including new/uncommitted scripts, existing
 known-bad-test exclusions, tool versions, and object/kernel/module hashes.
 The report is refreshed during execution so partial progress survives.
 
-Exit **0** means all required stages completed with no INEQUIV, checker
-ERROR, loss of a previously proved result, runtime FAIL, or loss of a
-previous runtime PASS to NO-ORACLE. Existing
-BAIL/TIMEOUT/UNKNOWN/NOPROGS results are limitations, not successful proofs.
+Exit **0** means all required stages completed with no new or changed
+INEQUIV or checker ERROR, no loss of a previously proved result, no runtime
+FAIL, no loss of a previous runtime PASS (to FAIL or NO-ORACLE) and no
+previous PASS whose passed or failed counts changed. An INEQUIV or ERROR
+row equal to its row in `equiv/results/baseline.tsv`, verdict and detail
+(the known `dynptr_success` INEQUIV, #80), does not fail the run; one whose
+detail changed (another program found not equivalent) does. A PASS is
+compared by its test_progs summary without the SKIPPED count, which the
+timer tests change from run to run; the seconds column is never compared.
+Existing BAIL/TIMEOUT/UNKNOWN/NOPROGS results are limitations, not
+successful proofs, and their detail (how many programs were proved before
+the proof stopped) is not compared, as it moves with machine load.
 An existing or newly added NO-ORACLE is reported separately and does not
 fail the pipeline. A PASS
 consumer can still skip assertions and exercise sibling C programs; retain
@@ -242,11 +250,17 @@ A run writes `nightly/<UTC stamp>/` and its make output to
 are kept and older ones deleted with their logs; directories under
 `nightly/` with any other name are never touched.
 
-`scripts/nightly_report.py` then reads `summary.json`. The exit status
-and PASS/FAIL do not decide anything, since the known INEQUIV fails every
-night. A finding is any proof verdict change, any runtime verdict change,
-a status of ERROR, INTERRUPTED or RUNNING, or a failed stage other than
-`proof` and `qemu-verifier-runtime`. A proof verdict that moves between
+After the solo recheck and `scripts/agent_seed.py` (below), each of
+which appends its name and exit status to `post-steps.tsv` in the run
+directory, `scripts/nightly_report.py` reads `summary.json`. The make's
+exit status and PASS/FAIL do not decide anything. A finding is any row of
+`proof_changes` (a verdict change, or a detail change of an EQUIV, INEQUIV
+or ERROR row), any row of `runtime_changes` (a verdict change, or a PASS
+whose passed or failed counts changed), a status of ERROR, INTERRUPTED or
+RUNNING, a failed stage other than `proof` and `qemu-verifier-runtime`
+(those two fail on what the change lists hold), or a non-zero exit of the
+recheck or of `agent_seed.py` in `post-steps.tsv`, listed with the failed
+stages. A proof verdict that moves between
 two non-proof verdicts (BAIL, TIMEOUT, UNKNOWN, NOPROGS) is not a finding:
 neither side is a proof or a disproof, and an object whose proof ends near
 the 180 s limit can get BAIL or TIMEOUT depending on machine load. When
@@ -260,8 +274,11 @@ report, `scripts/nightly_recheck.py` proves each of them again alone
 `check.py` command, environment and 180 s limit), logs the runs to
 `recheck/` in the run directory and writes `recheck.json` there. It
 refuses to start while `equiv/guard.py` or `equiv/check.py` runs or
-`nightly/.lock` is held, and its failure only puts a line in the unit's
-journal. Each object gets one of four conclusions:
+`nightly/.lock` is held. Its failure, like a failure of `agent_seed.py`
+(which runs after it, still before the report, and refreshes the task-class
+checklist issues), puts a line in the unit's journal and is a finding of
+the report; neither stops the night. Each object gets one of four
+conclusions:
 
 - `load-dependent`: every solo run gives the baseline verdict, so the
   nightly verdict came from the load of eight proofs at once;

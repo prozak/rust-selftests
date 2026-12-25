@@ -26,21 +26,24 @@ def stack(tmp_path, monkeypatch):
     (c_dir / "a.bpf.o").write_text("contaminated Rust")
     (c_dir / "a.bpf.o.corig").write_text("C")
     (repo / "bld/a.bpf.o").write_text("old Rust")
-    baseline = b"# baseline\na\tc\tr\tt\tEQUIV\told\n"
+    baseline = b"# baseline\na\tc\tr\tt\tEQUIV\ta: 1/1 program(s) proved\n"
     tracked = repo / "baseline.tsv"
     tracked.write_bytes(baseline)
+    # What `git show HEAD:<path>` returns; a test may replace an entry.
+    committed = {"HEAD:equiv/results/baseline.tsv": baseline,
+                 "HEAD:qemu/gate/baseline.tsv":
+                 b"# gate baseline\na\tr\tc\te\tPASS\tSummary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED\n"}
     monkeypatch.setattr(nightly, "REPO", repo)
     monkeypatch.setattr(nightly, "C_DIR", c_dir)
     monkeypatch.setattr(nightly, "KERNEL", kernel)
     monkeypatch.setattr(nightly.guard, "tool_hash", lambda: "tool")
-    monkeypatch.setattr(nightly, "git", lambda *args:
-                        baseline if "HEAD:equiv/results/baseline.tsv" in args else
-                        b"# gate baseline\na\tr\tc\te\tPASS\tSummary: 1/0 PASSED\n"
-                        if "HEAD:qemu/gate/baseline.tsv" in args else b"head\n")
+    monkeypatch.setattr(nightly, "git", lambda *args: next(
+        (text for path, text in committed.items() if path in args), b"head\n"))
     for key in ["FLAVOR", "KERNEL_SRC", "SELFTESTS_SRC", "SELFTESTS_OUTPUT", "VMLINUX_BTF", "QEMU_KERNEL", "TEST_RUNNER"]:
         monkeypatch.delenv(key, raising=False)
     calls = []
-    controls = dict(proof="EQUIV", runtime=0, restore=0, interrupt=False, build=0)
+    controls = dict(proof="EQUIV", runtime=0, restore=0, interrupt=False, build=0,
+                    committed=committed)
 
     def fake_run(argv, log, env, timeout=None):
         argv = [str(a) for a in argv]
@@ -69,7 +72,7 @@ def stack(tmp_path, monkeypatch):
                 if controls.get("no_oracle"):
                     log.write_text("no prog_tests consume a\n")
                     return 1
-                log.write_text("Summary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED\n")
+                log.write_text(controls.get("summary", "Summary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED") + "\n")
                 return controls["runtime"]
             (c_dir / "a.bpf.o").write_text("C")
             if controls.get("no_oracle"):
@@ -171,7 +174,10 @@ def test_runtime_failure_checks_c_and_returns_failure(stack):
     rc, report = execute(stack)
     assert rc == 1 and report["status"] == "FAIL"
     assert report["runtime"]["a"]["c_verdict"] == "PASS"
-    assert report["runtime_changes"] == [dict(name="a", before="PASS", after="FAIL")]
+    assert report["runtime_changes"] == [dict(
+        name="a", before="PASS", after="FAIL",
+        before_summary="Summary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED",
+        after_summary="Summary: 1/0 PASSED, 0 SKIPPED, 0/0 FAILED")]
 
 
 def test_timeout_does_not_hide_an_already_reported_divergence(stack):
@@ -251,6 +257,70 @@ def test_final_restore_exception_cannot_leave_pass_report(stack, monkeypatch):
     report = json.loads((stack[0] / "report/summary.json").read_text())
     assert rc == 1 and report["status"] == "ERROR"
     assert "cannot launch final restore" in report["error"]
+
+
+def test_a_baseline_equal_inequiv_is_quiet_and_exits_zero(stack):
+    # The known INEQUIV (#80): same verdict and detail as the baseline row.
+    stack[3]["committed"]["HEAD:equiv/results/baseline.tsv"] = (
+        b"# baseline\na\tc\tr\tt\tINEQUIV\tINEQUIV a\n")
+    stack[3]["proof"] = "INEQUIV"
+    rc, report = execute(stack)
+    assert report["proof"]["a"]["verdict"] == "INEQUIV"
+    assert rc == 0 and report["status"] == "PASS"
+    assert report["proof_changes"] == [] and report["runtime_changes"] == []
+    proof = next(s for s in report["stages"] if s["name"] == "proof")
+    assert proof["exit"] == 0
+
+
+def test_a_changed_detail_inside_an_inequiv_fails_and_is_listed(stack):
+    stack[3]["committed"]["HEAD:equiv/results/baseline.tsv"] = (
+        b"# baseline\na\tc\tr\tt\tINEQUIV\tINEQUIV other_program\n")
+    stack[3]["proof"] = "INEQUIV"
+    rc, report = execute(stack)
+    assert rc == 1 and report["status"] == "FAIL"
+    assert report["proof_changes"] == [dict(
+        name="a", before="INEQUIV", after="INEQUIV", regression=False,
+        before_detail="INEQUIV other_program", after_detail="INEQUIV a")]
+    assert "INEQUIV other_program" in (stack[0] / "report/REPORT.md").read_text()
+
+
+def test_proof_diff_compares_details_except_between_nonproof_verdicts():
+    def row(verdict, detail):
+        return {"verdict": verdict, "detail": detail}
+    before = {"e": row("EQUIV", "e: 2/2 program(s) proved"),
+              "b": row("BAIL", "b: 3/5 program(s) proved"),
+              "t": row("INEQUIV", "INEQUIV x\ty")}
+    after = {"e": row("EQUIV", "e: 1/1 program(s) proved"),
+             "b": row("BAIL", "b: 2/5 program(s) proved"),
+             "t": row("INEQUIV", "INEQUIV x y")}       # flattened as in the TSV
+    assert [c["name"] for c in nightly.proof_diff(before, after)] == ["e"]
+
+
+def test_a_pass_with_fewer_subtests_fails_and_is_listed(stack):
+    stack[3]["committed"]["HEAD:qemu/gate/baseline.tsv"] = (
+        b"# gate baseline\na\tr\tc\te\tPASS\t12.0\tSummary: 2/7 PASSED, 0 SKIPPED, 0/0 FAILED\n")
+    stack[3]["summary"] = "Summary: 2/5 PASSED, 0 SKIPPED, 0/0 FAILED"
+    rc, report = execute(stack)
+    assert report["runtime"]["a"]["verdict"] == "PASS"
+    assert rc == 1 and report["status"] == "FAIL"
+    assert report["runtime_changes"] == [dict(
+        name="a", before="PASS", after="PASS",
+        before_summary="Summary: 2/7 PASSED, 0 SKIPPED, 0/0 FAILED",
+        after_summary="Summary: 2/5 PASSED, 0 SKIPPED, 0/0 FAILED")]
+
+
+def test_a_pass_whose_skip_count_or_seconds_moved_is_quiet(stack):
+    stack[3]["committed"]["HEAD:qemu/gate/baseline.tsv"] = (
+        b"# gate baseline\na\tr\tc\te\tPASS\t99.0\tSummary: 1/0 PASSED, 1 SKIPPED, 0/0 FAILED\n")
+    rc, report = execute(stack)
+    assert rc == 0 and report["runtime_changes"] == []
+
+
+def test_runtime_changed_reads_bench_summaries():
+    old = {"verdict": "PASS", "summary": "Summary: 5/5 PASSED, 0 FAILED"}
+    assert not nightly.runtime_changed(old, dict(old))
+    assert nightly.runtime_changed(old, {"verdict": "PASS", "summary": "Summary: 5/5 PASSED, 1 FAILED"})
+    assert nightly.runtime_changed(None, {"verdict": "NO-ORACLE", "summary": ""})
 
 
 def test_runtime_requires_a_summary_and_distinguishes_no_oracle():

@@ -240,7 +240,70 @@ def test_nonproof_move_is_counted_outside_the_fingerprint(env):
                                           ("TIMEOUT", "ERROR"), ("WAIVED-EQUIV", "BAIL")])
 def test_move_touching_a_proof_side_is_a_finding(before, after):
     rows = [dict(name="a", before=before, after=after, regression=False)]
-    assert nr.finding_of(dict(proof_changes=rows)) == [["proof", "a", before, after, False]]
+    assert nr.finding_of(dict(proof_changes=rows)) == [
+        ["proof", "a", before, after, False, None, None]]
+
+
+INEQUIV_DETAIL = [dict(name="dynptr_success", before="INEQUIV", after="INEQUIV",
+                       regression=False, before_detail="INEQUIV  ?x:one",
+                       after_detail="INEQUIV  ?x:one; INEQUIV  ?x:two")]
+
+
+def test_a_changed_detail_inside_an_inequiv_is_a_finding(env, capsys):
+    assert nr.finding_of(dict(proof_changes=INEQUIV_DETAIL)) == [
+        ["proof", "dynptr_success", "INEQUIV", "INEQUIV", False,
+         "INEQUIV  ?x:one", "INEQUIV  ?x:one; INEQUIV  ?x:two"]]
+    other = [dict(INEQUIV_DETAIL[0], after_detail="INEQUIV  ?x:three")]
+    assert fp_of(proof_changes=INEQUIV_DETAIL) != fp_of(proof_changes=other)
+    fake = env([str(summary(env.repo, proof_changes=INEQUIV_DETAIL))])
+    [(args, body)] = fake.writes()
+    assert args[:2] == ["issue", "create"]
+    assert ("| dynptr_success | INEQUIV | INEQUIV | no | INEQUIV  ?x:one "
+            "| INEQUIV  ?x:one; INEQUIV  ?x:two |") in body
+
+
+def test_a_pass_with_fewer_subtests_is_a_finding(env):
+    rows = [dict(name="t", before="PASS", after="PASS",
+                 before_summary="Summary: 2/7 PASSED, 0 SKIPPED, 0/0 FAILED",
+                 after_summary="Summary: 2/5 PASSED, 0 SKIPPED, 0/0 FAILED")]
+    assert nr.finding_of(dict(runtime_changes=rows)) == [
+        ["runtime", "t", "PASS", "PASS", "Summary: 2/7 PASSED, 0 SKIPPED, 0/0 FAILED",
+         "Summary: 2/5 PASSED, 0 SKIPPED, 0/0 FAILED"]]
+    fake = env([str(summary(env.repo, runtime_changes=rows))])
+    [(args, body)] = fake.writes()
+    assert "| t | PASS | PASS | Summary: 2/7 PASSED" in body
+
+
+def test_a_failed_seed_step_is_a_finding(env, capsys):
+    run_dir = summary(env.repo)
+    (run_dir / nr.STEPS).write_text("recheck\t0\nagent_seed\t4\n")
+    fake = env([str(run_dir)])
+    [(args, body)] = fake.writes()
+    assert args[:2] == ["issue", "create"]
+    assert "| agent_seed | 4 |" in body and "| recheck |" not in body
+    assert "created issue #7" in capsys.readouterr().out
+
+
+def test_a_failed_recheck_step_is_a_finding_through_summary_mode(env):
+    run_dir = summary(env.repo)
+    (run_dir / nr.STEPS).write_text("recheck\t2\nagent_seed\t0\n")
+    [(args, body)] = env(["--summary", str(run_dir / "summary.json")]).writes()
+    assert "| recheck | 2 |" in body
+
+
+def test_steps_that_exited_zero_are_quiet(env, capsys):
+    run_dir = summary(env.repo)
+    (run_dir / nr.STEPS).write_text("recheck\t0\nagent_seed\t0\n")
+    assert env([str(run_dir)]).writes() == []
+    assert "quiet, nothing filed" in capsys.readouterr().out
+
+
+def test_read_steps(tmp_path, capsys):
+    path = tmp_path / nr.STEPS
+    assert nr.read_steps(path) == []
+    path.write_text("recheck\t0\n\nagent_seed\tx\n")
+    assert nr.read_steps(path) == [("recheck", 0), ("agent_seed", -1)]
+    assert "bad line" in capsys.readouterr().err
 
 
 def test_three_skips_file_an_issue(env, capsys):

@@ -160,7 +160,7 @@ def test_dry_run_runs_nothing(checkout):
     assert "would run: .venv/bin/python scripts/nightly_recheck.py nightly/" in proc.stdout
     lines = proc.stdout.splitlines()
     seed = lines.index("would run: python3 scripts/agent_seed.py")
-    assert lines[seed - 1].startswith("would run: python3 scripts/nightly_report.py nightly/")
+    assert lines[seed + 1].startswith("would run: python3 scripts/nightly_report.py nightly/")
     assert calls == [] and not (checkout.repo / "nightly").exists()
 
 
@@ -174,11 +174,13 @@ def test_run_reports_and_prunes(checkout):
         (nightly / name).mkdir()
     proc, calls = checkout()
     assert proc.returncode == 0, proc.stderr
-    make, recheck, report, seed = calls
+    make, recheck, seed, report = calls
     out = make.split("NIGHTLY_OUT=")[1]
     assert recheck == f"recheck scripts/nightly_recheck.py {out}"
     assert report == f"report {out}"
     assert seed == "seed "
+    # The steps' exit statuses, for the report to read.
+    assert (checkout.repo / out / "post-steps.tsv").read_text() == "recheck\t0\nagent_seed\t0\n"
     log = (checkout.repo / f"{out}.log").read_text()
     assert "recheck output" in log and "seed output" in log
     assert "recheck failed" not in proc.stdout and "agent_seed.py failed" not in proc.stdout
@@ -203,10 +205,11 @@ def test_missing_summary_is_reported_as_skip(checkout):
 def test_failing_recheck_does_not_stop_the_report(checkout):
     proc, calls = checkout(FAKE_RECHECK_EXIT="2")
     assert proc.returncode == 0, proc.stderr
-    make, recheck, report, seed = calls
+    make, recheck, seed, report = calls
     out = make.split("NIGHTLY_OUT=")[1]
     assert recheck.startswith("recheck ") and report == f"report {out}"
     assert f"nightly: recheck failed, exit 2; see {out}.log" in proc.stdout
+    assert (checkout.repo / out / "post-steps.tsv").read_text() == "recheck\t2\nagent_seed\t0\n"
 
 
 def test_failing_report_fails_the_unit(checkout):
@@ -214,7 +217,7 @@ def test_failing_report_fails_the_unit(checkout):
     git(checkout.repo, "commit", "-qam", "failing reporter")
     proc, calls = checkout()
     assert proc.returncode != 0
-    assert [c.split()[0] for c in calls] == ["make", "recheck"]
+    assert [c.split()[0] for c in calls] == ["make", "recheck", "seed"]
 
 
 def test_failing_seed_changes_neither_exit_nor_retention(checkout):
@@ -223,10 +226,12 @@ def test_failing_seed_changes_neither_exit_nor_retention(checkout):
         (nightly / stamp).mkdir(parents=True)
     proc, calls = checkout(FAKE_SEED_EXIT="4")
     assert proc.returncode == 0, proc.stderr
-    make, recheck, report, seed = calls
+    make, recheck, seed, report = calls
     out = make.split("NIGHTLY_OUT=")[1]
     assert report == f"report {out}" and seed == "seed "
     assert f"nightly: agent_seed.py failed, exit 4; see {out}.log" in proc.stdout
+    # The report runs after the seed and finds its status here.
+    assert (checkout.repo / out / "post-steps.tsv").read_text() == "recheck\t0\nagent_seed\t4\n"
     assert "seed output" in (checkout.repo / f"{out}.log").read_text()
     kept = sorted(p.name for p in nightly.iterdir() if p.is_dir())
     assert kept == sorted(SKIP_STAMPS[3:] + [Path(out).name])
@@ -267,7 +272,7 @@ def test_merged_auto_branch_is_deleted(merged):
     left = branches(merged.repo)
     assert "auto/x" not in left and "origin/auto/x" not in left
     assert {"main", "auto/y", "work", "origin/main"} <= left
-    assert [c.split()[0] for c in calls] == ["make", "recheck", "report", "seed"]
+    assert [c.split()[0] for c in calls] == ["make", "recheck", "seed", "report"]
 
 
 def test_dry_run_deletes_no_branch(merged):
@@ -288,7 +293,7 @@ def test_failing_fetch_does_not_change_the_run(merged, tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "nightly: branch cleanup skipped: fetch failed" in proc.stdout
     assert "auto/x" in branches(merged.repo)
-    make, recheck, report, seed = calls
+    make, recheck, seed, report = calls
     assert report == f"report {make.split('NIGHTLY_OUT=')[1]}"
 
 
@@ -307,4 +312,4 @@ def test_refused_delete_does_not_change_the_run(merged):
     assert "nightly: deleted merged branch auto/x" in proc.stdout
     assert "deleted merged branch auto/z" not in proc.stdout
     assert "auto/z" in proc.stderr and "auto/z" in branches(repo)
-    assert [c.split()[0] for c in calls] == ["make", "recheck", "report", "seed"]
+    assert [c.split()[0] for c in calls] == ["make", "recheck", "seed", "report"]

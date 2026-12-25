@@ -8,11 +8,15 @@ differs from the committed baselines; a quiet night writes nothing.
     --recheck FILE                     the solo recheck (default: recheck.json
                                        next to the summary)
 
-The finding is the list of proof verdict changes, runtime verdict changes, an
-unfinished status and the failed stages other than `proof` and
-`qemu-verifier-runtime` (those two fail every night on the known INEQUIV and
-are covered by the change lists). A proof row whose verdict moves between
-two non-proof verdicts (BAIL, TIMEOUT, UNKNOWN, NOPROGS) is left out: proofs
+The finding is the list of proof changes (verdict, or the detail of any
+verdict but a non-proof one: ci_nightly.proof_diff), runtime changes
+(verdict, or a PASS's passed/failed counts: ci_nightly.runtime_diff), an
+unfinished status, the failed stages other than `proof` and
+`qemu-verifier-runtime` (their content is in the change lists), and the
+steps scripts/nightly-run.sh ran after the make (the solo recheck,
+agent_seed.py) that exited non-zero, from post-steps.tsv next to the
+summary. A proof row whose verdict moves between two non-proof verdicts
+(BAIL, TIMEOUT, UNKNOWN, NOPROGS) is left out: proofs
 that end near the per-object time limit get BAIL or TIMEOUT by machine load.
 The issue body counts such rows in one line, outside the fingerprint. The
 fingerprint sits in the issue body as a hidden marker, so the same finding
@@ -48,9 +52,13 @@ UNSTABLE_LABELS = [UNSTABLE_LABEL, "auto-ok"]
 UNSTABLE_TITLE = "Nightly: unstable proof verdicts"
 NOT_RECHECKED = "not rechecked"
 QUIET = "none"
-# These two stages exit 1 whenever the run holds a known INEQUIV or a
-# runtime FAIL; their content is in proof_changes / runtime_changes.
+# These two stages exit 1 on a changed INEQUIV or ERROR row, a lost proof,
+# a runtime FAIL or a changed PASS; their content is in proof_changes /
+# runtime_changes.
 COVERED_STAGES = {"proof", "qemu-verifier-runtime"}
+# scripts/nightly-run.sh's record of the steps after the make: one
+# `name<TAB>exit` line each, in the run directory.
+STEPS = "post-steps.tsv"
 UNFINISHED = {"ERROR", "INTERRUPTED", "RUNNING"}
 # Mirrors guard.NONPROOF in equiv/guard.py (not imported: this script stays
 # stdlib-only). Neither side of a move inside this set is a proof or a
@@ -79,23 +87,53 @@ def nonproof_move(row):
     return row.get("before") in NONPROOF and row.get("after") in NONPROOF
 
 
-def finding_of(summary):
-    """The sorted list of everything in SUMMARY that differs from the baselines."""
+def finding_of(summary, steps=()):
+    """The sorted list of everything in SUMMARY that differs from the
+    baselines, and the failed STEPS ((name, exit) pairs, read_steps)."""
     items = []
     for row in summary.get("proof_changes") or []:
         if nonproof_move(row):
             continue
         items.append(["proof", row.get("name"), row.get("before"), row.get("after"),
-                      bool(row.get("regression"))])
+                      bool(row.get("regression")), row.get("before_detail"),
+                      row.get("after_detail")])
     for row in summary.get("runtime_changes") or []:
-        items.append(["runtime", row.get("name"), row.get("before"), row.get("after")])
+        items.append(["runtime", row.get("name"), row.get("before"), row.get("after"),
+                      row.get("before_summary"), row.get("after_summary")])
     status = summary.get("status")
     if status in UNFINISHED:
         items.append(["status", status, summary.get("error") or ""])
     for stage in summary.get("stages") or []:
         if stage.get("exit") and stage.get("name") not in COVERED_STAGES:
             items.append(["stage", stage.get("name"), stage.get("exit")])
+    for name, code in steps:
+        if code:
+            items.append(["stage", name, code])
     return sorted(items, key=lambda item: json.dumps(item))
+
+
+def read_steps(path):
+    """The (name, exit) pairs of PATH (post-steps.tsv); none when it is
+    absent. A line that is not `name<TAB>number` is reported on stderr and
+    counts as a failed step of exit -1."""
+    try:
+        lines = Path(path).read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        print(f"nightly-report: cannot read {path}: {exc}", file=sys.stderr)
+        return [(STEPS, -1)]
+    steps = []
+    for line in lines:
+        if not line.strip():
+            continue
+        name, _, code = line.partition("\t")
+        try:
+            steps.append((name, int(code)))
+        except ValueError:
+            print(f"nightly-report: bad line in {path}: {line!r}", file=sys.stderr)
+            steps.append((name or STEPS, -1))
+    return steps
 
 
 def marker(fp, label=LABEL):
@@ -117,7 +155,8 @@ def table(header, rows):
     if not rows:
         return ["None."]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    lines += ["| " + " | ".join(text(c) for c in row) + " |" for row in rows[:MAX_ROWS]]
+    lines += ["| " + " | ".join(text(c).replace("|", "\\|") for c in row) + " |"
+              for row in rows[:MAX_ROWS]]
     if len(rows) > MAX_ROWS:
         lines.append(f"… and {len(rows) - MAX_ROWS} more")
     return lines
@@ -132,16 +171,17 @@ def describe(items, summary, run_dir):
     proof = [i[1:] for i in items if i[0] == "proof"]
     runtime = [i[1:] for i in items if i[0] == "runtime"]
     stages = [i[1:] for i in items if i[0] == "stage"]
-    lines += ["", "### Proof verdict changes", ""]
-    lines += table(["object", "before", "after", "regression"], proof)
+    lines += ["", "### Proof verdict and detail changes", ""]
+    lines += table(["object", "before", "after", "regression", "detail before",
+                    "detail after"], proof)
     moves = sum(1 for row in summary.get("proof_changes") or [] if nonproof_move(row))
     if moves:
         rows, are = ("row", "is") if moves == 1 else ("rows", "are")
         lines += ["", f"{moves} proof {rows} moved between non-proof verdicts "
                   f"(BAIL/TIMEOUT/UNKNOWN/NOPROGS) and {are} not listed here; "
                   f"see the open `{UNSTABLE_LABEL}` issue."]
-    lines += ["", "### Runtime verdict changes", ""]
-    lines += table(["object", "before", "after"], runtime)
+    lines += ["", "### Runtime verdict and summary changes", ""]
+    lines += table(["object", "before", "after", "summary before", "summary after"], runtime)
     lines += ["", "### Failed stages", ""]
     lines += table(["stage", "exit"], stages)
     if summary.get("error"):
@@ -408,8 +448,8 @@ def shown(path, repo_dir):
         return str(path)
 
 
-def run_summary(summary, run_dir, dry_run, recheck=None, issues=None):
-    items = finding_of(summary)
+def run_summary(summary, run_dir, dry_run, recheck=None, issues=None, steps=()):
+    items = finding_of(summary, steps)
     fp = fingerprint(items)
     if fp == QUIET:
         done = report_quiet(summary, run_dir, dry_run, issues)
@@ -490,7 +530,7 @@ def main(argv=None):
         skips.write_text("")
     recheck = read_recheck(args.recheck or path.parent / "recheck.json", bool(args.recheck))
     result = run_summary(summary, shown(path.parent, args.repo_dir), args.dry_run, recheck,
-                         issues)
+                         issues, read_steps(path.parent / STEPS))
     print(prefix + result)
     return 0
 

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from qemu_gate import CANCELLED, CHILDREN, interrupted, run, runtime_result, sto
 C_DIR = Path(guard.DEFAULT_C_DIR).resolve()
 KERNEL = Path(paths.KERNEL_SRC).resolve()
 GOOD = {"EQUIV", "WAIVED-EQUIV"}
+FAILING = {"INEQUIV", "ERROR"}
 
 
 def read_baseline(text):
@@ -40,15 +42,59 @@ def read_baseline(text):
     return rows
 
 
+def flat(text):
+    """TEXT as one field of a baseline file: no tab, no newline."""
+    return (text or "").replace("\t", " ").replace("\n", " ")
+
+
+def detail_changed(old, new):
+    """Whether proof rows OLD and NEW, of one verdict, differ in their detail.
+    The detail of a non-proof verdict (BAIL, TIMEOUT, UNKNOWN, NOPROGS) is
+    not compared: how many programs a proof got through before it stopped
+    moves with machine load as the verdict word does, and every move among
+    those verdicts goes to the unstable-verdict issue (nightly_report.py)."""
+    return (old.get("verdict") not in guard.NONPROOF
+            and flat(old.get("detail")) != flat(new.get("detail")))
+
+
 def proof_diff(before, after):
+    """The objects whose proof verdict, or detail (detail_changed), differs."""
     changes = []
     for name in sorted(before.keys() | after.keys()):
-        old = before.get(name, {}).get("verdict")
-        new = after.get(name, {}).get("verdict")
-        if old != new:
-            changes.append(dict(name=name, before=old, after=new,
-                                regression=old in GOOD and new not in GOOD))
+        old_row, new_row = before.get(name), after.get(name)
+        old = (old_row or {}).get("verdict")
+        new = (new_row or {}).get("verdict")
+        if old != new or (old_row and new_row and detail_changed(old_row, new_row)):
+            changes.append(dict(
+                name=name, before=old, after=new,
+                regression=old in GOOD and new not in GOOD,
+                before_detail=None if old_row is None else flat(old_row.get("detail")),
+                after_detail=None if new_row is None else flat(new_row.get("detail"))))
     return changes
+
+
+def subtests(summary):
+    """A test_progs summary without its SKIPPED count, which the timer tests
+    change from run to run (one subtest skipped on some nights, not on
+    others), so the passed and failed counts are what is compared."""
+    return re.sub(r",\s*\d+ SKIPPED", "", summary or "").strip()
+
+
+def runtime_changed(old, new):
+    """Whether gate row NEW differs from baseline row OLD (None: no row): in
+    its verdict or, for a PASS, in the counts of its summary (subtests)."""
+    old = old or {}
+    if old.get("verdict") != new["verdict"]:
+        return True
+    return new["verdict"] == "PASS" and subtests(old.get("summary")) != subtests(new.get("summary"))
+
+
+def runtime_diff(before, after):
+    """The objects of AFTER whose gate row differs from BEFORE's (runtime_changed)."""
+    return [dict(name=name, before=(before.get(name) or {}).get("verdict"), after=row["verdict"],
+                 before_summary=(before.get(name) or {}).get("summary"),
+                 after_summary=row.get("summary"))
+            for name, row in after.items() if runtime_changed(before.get(name), row)]
 
 
 def pristine(tree=None):
@@ -85,14 +131,20 @@ def save_report(out, report):
         if row["verdict"] != "PASS":
             note = row["summary"].replace("|", "\\|")
             lines.append(f"| {name} | {row['verdict']} | {row['c_verdict']} | {note} |")
-    lines += ["", "## Proof verdict changes", "",
-              "| Object | Before | After | Regression |", "|---|---|---|---|"]
+    def cell(value):
+        return str(value or "").replace("|", "\\|")
+
+    lines += ["", "## Proof verdict and detail changes", "",
+              "| Object | Before | After | Regression | Detail before | Detail after |",
+              "|---|---|---|---|---|---|"]
     for row in report["proof_changes"]:
-        lines.append(f"| {row['name']} | {row['before']} | {row['after']} | {row['regression']} |")
-    lines += ["", "## Runtime verdict changes", "",
-              "| Object | Before | After |", "|---|---|---|"]
+        lines.append(f"| {row['name']} | {row['before']} | {row['after']} | {row['regression']} "
+                     f"| {cell(row.get('before_detail'))} | {cell(row.get('after_detail'))} |")
+    lines += ["", "## Runtime verdict and summary changes", "",
+              "| Object | Before | After | Summary before | Summary after |", "|---|---|---|---|---|"]
     for row in report.get("runtime_changes", []):
-        lines.append(f"| {row['name']} | {row['before']} | {row['after']} |")
+        lines.append(f"| {row['name']} | {row['before']} | {row['after']} "
+                     f"| {cell(row.get('before_summary'))} | {cell(row.get('after_summary'))} |")
     if report.get("error"):
         lines += ["", "## Error", "", report["error"]]
     write("REPORT.md", "\n".join(lines) + "\n")
@@ -184,8 +236,9 @@ def main(argv=None):
         # Called by the gate under its own lock.
         nonlocal runtime_failed
         report["runtime"][name] = row
+        # A lost PASS, or a PASS whose passed/failed counts moved.
         runtime_failed |= row["verdict"] == "FAIL" or (
-            old_gate.get(name) == "PASS" and row["verdict"] != "PASS")
+            old_gate.get(name) == "PASS" and runtime_changed(old_rows.get(name), row))
         print(f"runtime [{len(report['runtime'])}/{len(names)}] {name}: "
               f"{row['verdict']}; restore exit {row['c_exit']}", flush=True)
         save_report(out, report)
@@ -243,13 +296,15 @@ def main(argv=None):
                 print(f"proof [{len(report['proof'])}/{len(names)}] {name}: {row['verdict']}", flush=True)
                 save_report(out, report)
         report["proof_changes"] = proof_diff(before, report["proof"])
-        failed |= any(r["verdict"] in {"INEQUIV", "ERROR"} for r in report["proof"].values())
+        # An INEQUIV or ERROR fails the night only when it differs from its
+        # baseline row in verdict or detail: the known ones (#80) do not.
+        failed |= any(r["after"] in FAILING for r in report["proof_changes"])
         failed |= any(r["regression"] for r in report["proof_changes"])
         report["stages"].append(dict(name="proof", exit=int(failed), seconds=round(time.monotonic() - start, 1)))
         with (out / "baseline-after.tsv").open("w") as f:
             f.write("# name\tc_md5\trust_md5\ttool_md5\tverdict\tdetail\n")
             for name, row in sorted(report["proof"].items()):
-                detail = row["detail"].replace("\t", " ").replace("\n", " ")
+                detail = flat(row["detail"])
                 f.write(f"{name}\t{row['c']}\t{row['r']}\t{row['t']}\t{row['verdict']}\t{detail}\n")
         (out / "proof-diff.json").write_text(json.dumps(report["proof_changes"], indent=2) + "\n")
 
@@ -277,8 +332,7 @@ def main(argv=None):
         gate.run_all(names, workers, serial, qemu_gate.recorded_seconds(old_rows))
         failed |= runtime_failed
         report["stages"].append(dict(name="qemu-verifier-runtime", exit=int(runtime_failed), seconds=round(time.monotonic() - start, 1)))
-        report["runtime_changes"] = [dict(name=n, before=old_gate.get(n), after=r["verdict"])
-                                     for n, r in report["runtime"].items() if old_gate.get(n) != r["verdict"]]
+        report["runtime_changes"] = runtime_diff(old_rows, report["runtime"])
         # This run's verdicts in the gate baseline's format: gate.py --reseed
         # takes them over once they are reviewed. The committed baseline is
         # never written here.

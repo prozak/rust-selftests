@@ -525,15 +525,20 @@ def reconcile(cls, old_body, computed, merged, marks, limit=DEFAULT_LIMIT,
 
 def read_created():
     """{class letter: issue number} from the CREATED file (missing: empty;
-    malformed lines are ignored)."""
+    unreadable: empty, named on stderr and left as it is; malformed lines
+    are ignored)."""
     try:
         text = CREATED.read_text(errors="replace")
     except FileNotFoundError:
         return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"agent-seed: {CREATED} not read, taken as empty: {exc}", file=sys.stderr)
+        return {}
     created = {}
     for line in text.splitlines():
         parts = line.strip().split("\t")
-        if len(parts) == 2 and re.fullmatch(r"[A-Z]", parts[0]) and parts[1].isdigit():
+        if (len(parts) == 2 and re.fullmatch(r"[A-Z]", parts[0])
+                and re.fullmatch(r"[0-9]+", parts[1])):
             created[parts[0]] = int(parts[1])
     return created
 
@@ -574,7 +579,9 @@ def parent_issues(write=True):
         try:
             issue = aq.got(f"repos/{{owner}}/{{repo}}/issues/{number}")
         except RuntimeError as exc:
-            if "HTTP 404" in str(exc):
+            # gh ends its stderr with "(HTTP 404)" for a missing issue and
+            # "(HTTP 410)" for a deleted one; nr.gh() puts that in the error.
+            if "HTTP 404" in str(exc) or "HTTP 410" in str(exc):
                 continue
             raise
         mark, body = marker_of(issue.get("body"))

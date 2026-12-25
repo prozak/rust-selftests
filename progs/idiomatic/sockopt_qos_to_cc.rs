@@ -14,8 +14,8 @@
 //   bpf_getsockopt() on the buffer and hands out `Option<&[u8; 16]>`: `Some`
 //   only when the helper returned 0. The `unsafe` that turns the buffer into
 //   initialised bytes (`assume_init_ref`) lives in that one method.
-// - The getsockopt/strncmp failure exits are `let ... else { return 0 }`
-//   on that `Option`; the strncmp reads the borrowed `&[u8; 16]`.
+// - Exits: getsockopt failure is `let ... else { return 0 }` on the `Option`;
+//   strncmp is a plain `if` on its result, reading the borrowed `&[u8; 16]`.
 // - `cc_cubic` / `cc_reno` are passed by `.as_ptr()` on the immutable
 //   statics instead of `addr_of!`.
 //

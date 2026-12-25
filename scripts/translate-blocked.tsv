@@ -111,4 +111,3 @@ uptr_map_failure	86	naked_gen BTF_C_VOID marker breaks btf_rename (rustc __uptr 
 verifier_aggregate_arg	64	aggregate args by value: rustc BPF ABI differs from clang
 verifier_aggregate_ret	64	aggregate returns in R0:R2: rustc BPF ABI differs from clang
 verifier_bitfield_write	64	CO-RE bitfield write needs bitfield BTF Rust cannot define
-verifier_loop_need	86	naked_gen: aggregate struct return unsupported (#64)

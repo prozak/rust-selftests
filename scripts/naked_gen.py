@@ -316,6 +316,7 @@ class Func:
         # its C source line (a comment), and (filled by resolve) its
         # (statements, operands, clobbers)
         self.asm_uids, self.c_lines, self.parts = [], [], []
+        self.ret_struct = None  # the C's `struct x` return type (naked only)
 
 
 def parse_function(head, body):
@@ -1148,8 +1149,11 @@ class Generator:
                 self.errors.append(str(e))
                 continue
             if f.rtype not in C_RETURN_TYPES:
-                self.errors.append(f"{f.name}: return type {f.rtype!r}")
-                continue
+                try:
+                    f.ret_struct = self.struct_return(f)
+                except Unsupported as e:
+                    self.errors.append(str(e))
+                    continue
             per_func[f.name] = parts
             for k, (_template, ops, _clobbers) in enumerate(parts):
                 for opname, constraint, expr in ops:
@@ -1183,6 +1187,21 @@ class Generator:
                 if len(f.parts) != len(parts):
                     continue
             self.count("programs" if f.section else "subprogs")
+
+    def struct_return(self, f):
+        """The Rust name of the `struct x` a naked function returns (in
+        R0:R2), defined from the prototype in the C object's BTF."""
+        btf = self.obj.btf
+        m = re.fullmatch(r"struct (\w+)", f.rtype)
+        # one asm statement only: asm_lines returns what is left in r0
+        if m and len(f.asm_uids) < 2:
+            for t in btf.types.values():
+                if t.kind == K_FUNC and t.name == f.name:
+                    tid = btf.strip(btf.types[t.size].size)
+                    ret = btf.types[tid]
+                    if ret.kind == K_STRUCT and ret.name == m.group(1):
+                        return self.obj.types.rust(tid)
+        raise Unsupported(f"{f.name}: return type {f.rtype!r}")
 
     def lower_asm(self, f, template, ops, resolved, funcs, k, uid):
         """(statements, [(operand, binding), ...]) of asm statement `k` of
@@ -1474,7 +1493,7 @@ class Generator:
         f = next((f for f in self.funcs if f.name == name), None)
         if f is None:
             raise Unsupported(f"map slot names {name}, not a function of the source")
-        ret = C_RETURN_TYPES[f.rtype]
+        ret = f.ret_struct or C_RETURN_TYPES[f.rtype]
         params = ", ".join(p.split(": ", 1)[1] for p in f.rust_params)
         return f'extern "C" fn({params})' + (f" -> {ret}" if ret else "")
 
@@ -2017,7 +2036,7 @@ class Generator:
         lines.append(fn_attrs(f.name))
         lines.append("#[inline(never)]")
         lines.append(f"// BPF_NAKED: {f.name}")
-        ret = C_RETURN_TYPES[f.rtype]
+        ret = f.ret_struct or C_RETURN_TYPES[f.rtype]
         if "c_void" in ret:
             self.needs_cvoid = True
         params = ", ".join(f.rust_params)
@@ -2026,7 +2045,10 @@ class Generator:
             lines += self.asm_lines(f)
             lines.append("}")
             return "\n".join(lines)
-        if ret:
+        # a struct cannot be an asm output: that body is options(noreturn),
+        # as no Rust call can consume an R0:R2 return, only an asm `call`
+        r0 = ret and not f.ret_struct
+        if r0:
             lines.append(f"    let ret: {ret};")
         lines.append("    unsafe {")
         lines.append("        core::arch::asm!(")
@@ -2041,15 +2063,15 @@ class Generator:
         # cannot fold, and scripts/naked_abi.py turns the `ret` into
         # `unreachable`. With a register input, the C's clobber list decides
         # which register the input gets (clang's choice is the oracle).
-        if ret:
+        if r0:
             lines.append('            out("r0") ret,')
         if any(b.startswith("in(reg)") for _o, b in f.operands):
             for c in f.clobbers:
-                if re.fullmatch(r"r[0-9]", c) and not (ret and c == "r0"):
+                if re.fullmatch(r"r[0-9]", c) and not (r0 and c == "r0"):
                     lines.append(f'            out("{c}") _,')
-        lines.append("            options(nostack)")
+        lines.append("            options(nostack, noreturn)" if f.ret_struct else "            options(nostack)")
         lines += ["        );", "    }"]
-        if ret:
+        if r0:
             lines.append("    ret")
         lines.append("}")
         return "\n".join(lines)

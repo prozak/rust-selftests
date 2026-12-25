@@ -8,9 +8,10 @@ import pytest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "scripts"))
 import naked_gen
 from naked_gen import (K_FUNC, K_FUNC_PROTO, K_INT, K_STRUCT, K_UNION, Btf, BtfType, Generator,
-                       RustTypes, parse_function)
+                       RustTypes, Unsupported, parse_function)
 
 BODY = ' asm volatile ("r0 = 0;" "r2 = 27;" "exit;" ::: "r0", "r2"); '
+PAIR = "__attribute__((naked)) static struct pair f(void)"
 
 
 class _Obj:
@@ -31,14 +32,16 @@ class _Obj:
         return {}
 
 
-def resolved(head, monkeypatch, kind=K_STRUCT, name="pair", body=BODY, asm_uids=()):
+def resolved(head, monkeypatch, kind=K_STRUCT, name="pair", body=BODY, asm_uids=(),
+             others=(), inlined=()):
     # no C source: these bodies have no operands to probe
     monkeypatch.setattr(naked_gen, "probe_operands", lambda _cpath, entries: [])
     gen = Generator.__new__(Generator)
     gen.obj, gen.stats, gen.errors, gen.cpath, gen.needs_cvoid = _Obj(kind, name), {}, [], "", False
     f = parse_function(head, body)
     f.asm_uids = list(asm_uids)
-    gen.funcs = [f]
+    gen.funcs = [f] + [parse_function(h, b) for h, b in others]
+    gen.inlined = [parse_function(h, b) for h, b in inlined]
     gen.resolve()
     return gen, f
 
@@ -90,3 +93,41 @@ def test_struct_return_of_a_c_body_is_not_translated(monkeypatch):
     gen, f = resolved("static struct pair f(void)", monkeypatch, body=" return p; ")
     assert f.ret_struct is None and f.rtype == "void /* struct pair */"
     assert gen.obj.types.defs == []
+
+
+def test_struct_return_with_a_register_operand_is_refused(monkeypatch):
+    body = ' asm volatile ("r1 = %[m];" "exit;" :: [m]"r"(&m) : "r0", "r2"); '
+    gen, f = resolved(PAIR, monkeypatch, body=body)
+    assert gen.errors == ["f: return type 'struct pair' with a register operand"]
+    assert f.ret_struct is None and gen.obj.types.defs == []
+
+
+def test_struct_return_with_parameters_is_refused(monkeypatch):
+    gen, f = resolved("__attribute__((naked)) static struct pair f(int a)", monkeypatch)
+    assert gen.errors == ["f: return type 'struct pair' with parameters"]
+    assert f.ret_struct is None and gen.obj.types.defs == []
+
+
+@pytest.mark.parametrize("where", ["others", "inlined"])
+def test_struct_return_named_in_a_c_body_is_refused(where, monkeypatch):
+    # inlined: clang left no `g` in the C object, its caller's translation has the call
+    gen, f = resolved(PAIR, monkeypatch, **{where: [("static int g(void)", " return f().lo; ")]})
+    assert gen.errors == ["f: return type 'struct pair' named in the C body of g"]
+    assert f.ret_struct is None and gen.obj.types.defs == []
+
+
+def test_struct_return_called_from_naked_asm_is_accepted(monkeypatch):
+    others = [("__attribute__((naked)) static int g(void)", ' asm volatile ("call f;" "exit;"); '),
+              ("static int h(void)", " return off(1); ")]     # `f` only inside a word
+    gen, f = resolved(PAIR, monkeypatch, others=others)
+    assert gen.errors == [] and f.ret_struct == "pair"
+    assert gen.funcs[1].operands == [("f", "sym f")]
+
+
+def test_struct_return_in_a_map_slot_is_refused(monkeypatch):
+    others = [("__attribute__((naked)) static int g(void)", ' asm volatile ("exit;"); ')]
+    gen, _f = resolved(PAIR, monkeypatch, others=others)
+    assert gen.errors == []
+    assert gen.fn_type("g") == 'extern "C" fn() -> i32'
+    with pytest.raises(Unsupported, match="^f: return type 'struct pair' in a map slot$"):
+        gen.fn_type("f")

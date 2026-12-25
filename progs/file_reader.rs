@@ -61,6 +61,10 @@ static mut err: i32 = 0;
 static mut run_success: i32 = 0;
 #[no_mangle]
 static mut beyond_eof_offset: u64 = 0;
+// translint: allow(bool-global) — the C object tests `done` with `w1 &= 1`
+// and `jne 0`; rustc emits the same two instructions for this `bool`.
+#[no_mangle]
+static mut done: bool = false;
 
 extern "C" {
     fn bpf_get_task_exe_file(task: *mut c_void) -> *mut c_void;
@@ -135,9 +139,12 @@ extern "C" fn on_open_non_sleepable_first(_c: *const c_void) -> i32 {
     let dp = &mut dynptr as *mut bpf_dynptr as *mut c_void;
     let key: i32 = 0;
 
-    if (bpf_get_current_pid_tgid() >> 32) as i32 != unsafe { pid } {
+    // On overlayfs, file_open runs again for the backing file, while the work
+    // scheduled by the first call is still pending.
+    if (bpf_get_current_pid_tgid() >> 32) as i32 != unsafe { pid } || unsafe { done } {
         return 0;
     }
+    unsafe { done = true };
 
     let file = unsafe { bpf_get_task_exe_file(task) };
     if file.is_null() {

@@ -26,8 +26,11 @@ include!("specs.rs");
 // test_pid, input and the helper return (annotations: one bit-vector lemma
 // `forall x: u64. (x & 0xf) < 16`, and a `requires` on each of the 3 access
 // wrappers input_rd, stack_wr, stack_rd, discharged at their 5 call sites;
-// the `for` loop's range gives i < 4 with no invariant). The stack wrappers take the buffer as
-// `&mut [u8; 16]`, so `off < 16` is a bound on that very object.
+// the `for` loop's range gives i < 4 with no invariant). One constant,
+// STACK_BUF_LEN, is the length in the types of stack_buf and of the stack
+// wrappers' `&mut [u8; STACK_BUF_LEN]` parameter, and the bound in their
+// `requires 0 <= off < STACK_BUF_LEN as isize`, so `off` is bounded by the
+// length of the buffer passed (rustc rejects a buffer of another length).
 // Trusted = the 5 VERUS_TRUSTED wrappers below (static mut load of
 // test_pid, volatile load of input[i], volatile store and volatile load of
 // stack_buf[off], static mut store of probe_res; their bodies are not
@@ -47,7 +50,7 @@ static mut input: [u8; 4] = [0; 4];
 static mut test_pid: i32 = 0;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const STACK_BUF_LEN: isize = 16;
+const STACK_BUF_LEN: usize = 16;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const INPUT_LEN: isize = 4;
 
@@ -67,18 +70,18 @@ fn input_rd(i: isize) -> u8 {
 }
 
 // VERUS_TRUSTED: one volatile store to stack_buf[off]; the requires is the claim checked at each call
-#[cfg_attr(verus_keep_ghost, verus_spec(requires 0 <= off < STACK_BUF_LEN))]
+#[cfg_attr(verus_keep_ghost, verus_spec(requires 0 <= off < STACK_BUF_LEN as isize))]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[inline(always)]
-fn stack_wr(buf: &mut [u8; 16], off: isize, v: u8) {
+fn stack_wr(buf: &mut [u8; STACK_BUF_LEN], off: isize, v: u8) {
     unsafe { core::ptr::write_volatile(buf.as_mut_ptr().offset(off), v) }
 }
 
 // VERUS_TRUSTED: one volatile load of stack_buf[off]; the requires is the claim checked at each call
-#[cfg_attr(verus_keep_ghost, verus_spec(requires 0 <= off < STACK_BUF_LEN))]
+#[cfg_attr(verus_keep_ghost, verus_spec(requires 0 <= off < STACK_BUF_LEN as isize))]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[inline(always)]
-fn stack_rd(buf: &mut [u8; 16], off: isize) -> u8 {
+fn stack_rd(buf: &mut [u8; STACK_BUF_LEN], off: isize) -> u8 {
     unsafe { core::ptr::read_volatile(buf.as_mut_ptr().offset(off)) }
 }
 
@@ -99,7 +102,7 @@ extern "C" fn probe(_ctx: *const c_void) -> i32 {
         return 0;
     }
 
-    let mut stack_buf: [u8; 16] = [0; 16];
+    let mut stack_buf: [u8; STACK_BUF_LEN] = [0; STACK_BUF_LEN];
 
     // Copy the input to the stack.
     for i in 0..4isize {

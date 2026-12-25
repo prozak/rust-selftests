@@ -101,6 +101,17 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  lowers the alignment to 1), or when the type is not in the
                  Rust object's BTF. `#[btf]` types are not compared. Each
                  message opens with the type name: allow(packed:<type>).
+  zero-init      [WARN]  the C object zeroes a stack buffer before a helper
+                 writes into it (`char buf[16] = {};`) and the Rust object
+                 does not, or only in part. A helper that fails, or fills
+                 less than the buffer, may leave the rest as it was, so the
+                 two programs can then read different bytes. The other way
+                 round is a NOTE: dead stores the C has not (issue #2), use
+                 MaybeUninit. Read from the instructions in one linear pass,
+                 per function of both objects; only a constant size at a
+                 known stack offset is compared, and only where both sides
+                 call the helper equally often with that size. Each message
+                 opens with the function name: allow(zero-init:<program>).
   ptr-scaling    [NOTE]  C source does pointer arithmetic with sizeof or
                  `ptr += n`: remember C scales by the ELEMENT size
                  (`tuple + sizeof *tuple` = +1296 bytes, `sk += 1` = +80).
@@ -116,6 +127,7 @@ every class on. Without names: every translation, then every variant.
 """
 import os
 import re
+import struct
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -128,7 +140,7 @@ C_PROGS = os.path.join(paths.SELFTESTS_SRC, "progs")
 C_OBJ_DIR = paths.SELFTESTS_OUTPUT
 
 sys.path.insert(0, os.path.join(REPO, "scripts"))
-from bpfelf import BpfElf, SHF_EXECINSTR
+from bpfelf import BpfElf, SHF_EXECINSTR, STT_FUNC
 from bpfcore import Btf
 import btf_test_tags
 import guard
@@ -390,6 +402,227 @@ def check_packed(name, rs):
         seen.add(n)
         out += compare_packed(n, want.get(n), got.get(n), kind, pack)
     return out
+
+
+# Helpers that write into a caller's buffer of a caller-given size: id ->
+# (name, pointer argument, size argument), arguments counted from 1. Derived
+# by hand from kernel 7a632bb2cc8f (kernel-commit): every bpf_func_proto in
+# kernel/ and net/ with an `.argN_type` of ARG_PTR_TO_UNINIT_MEM, or of
+# ARG_PTR_TO_MEM[_OR_NULL] | MEM_UNINIT, whose next argument is ARG_MEM_SIZE or
+# ARG_MEM_SIZE_OR_ZERO (ARG_CONST_SIZE* in older kernels); ids from FN() in
+# include/uapi/linux/bpf.h. Protos that differ per program type share the id
+# (get_stack, getsockopt, skb_load_bytes; probe_read[_str] are the _compat
+# protos). Out of scope, having no size argument: fixed-size outputs
+# (ARG_PTR_TO_FIXED_SIZE_MEM: strtol, strtoul, kallsyms_lookup_name,
+# get_func_arg, get_func_ret), map values (map_pop_elem, map_peek_elem) and
+# dynptrs (ringbuf_reserve_dynptr, dynptr_from_mem's fourth argument).
+UNINIT_MEM_HELPERS = {
+    4: ("bpf_probe_read", 1, 2),
+    16: ("bpf_get_current_comm", 1, 2),
+    20: ("bpf_skb_get_tunnel_key", 2, 3),
+    26: ("bpf_skb_load_bytes", 3, 4),
+    29: ("bpf_skb_get_tunnel_opt", 2, 3),
+    45: ("bpf_probe_read_str", 1, 2),
+    55: ("bpf_perf_event_read_value", 3, 4),
+    56: ("bpf_perf_prog_read_value", 2, 3),
+    57: ("bpf_getsockopt", 4, 5),
+    66: ("bpf_skb_get_xfrm_state", 3, 4),
+    67: ("bpf_get_stack", 2, 3),
+    68: ("bpf_skb_load_bytes_relative", 3, 4),
+    101: ("bpf_sysctl_get_name", 2, 3),
+    102: ("bpf_sysctl_get_current_value", 2, 3),
+    103: ("bpf_sysctl_get_new_value", 2, 3),
+    112: ("bpf_probe_read_user", 1, 2),
+    113: ("bpf_probe_read_kernel", 1, 2),
+    114: ("bpf_probe_read_user_str", 1, 2),
+    115: ("bpf_probe_read_kernel_str", 1, 2),
+    119: ("bpf_read_branch_records", 2, 3),
+    120: ("bpf_get_ns_current_pid_tgid", 3, 4),
+    141: ("bpf_get_task_stack", 2, 3),
+    147: ("bpf_d_path", 2, 3),
+    148: ("bpf_copy_from_user", 1, 2),
+    149: ("bpf_snprintf_btf", 1, 2),
+    161: ("bpf_ima_inode_hash", 2, 3),
+    165: ("bpf_snprintf", 1, 2),
+    176: ("bpf_get_branch_snapshot", 1, 2),
+    189: ("bpf_xdp_load_bytes", 3, 4),
+    191: ("bpf_copy_from_user_task", 1, 2),
+    193: ("bpf_ima_file_hash", 2, 3),
+    197: ("bpf_dynptr_from_mem", 1, 2),
+    201: ("bpf_dynptr_read", 1, 2),
+}
+
+STORE_WIDTH = {0x00: 4, 0x08: 2, 0x10: 1, 0x18: 8}      # BPF_W, H, B, DW
+
+
+def jump_targets(code):
+    """Indexes the jumps of decoded instructions go to."""
+    out, i = set(), 0
+    while i < len(code):
+        op, _dst, _src, off, imm = code[i]
+        if op == 0x06:                                  # gotol
+            out.add(i + 1 + imm)
+        elif op & 7 in (5, 6) and op & 0xF0 not in (0x80, 0x90):
+            out.add(i + 1 + off)                        # not call, not exit
+        i += 2 if op == 0x18 else 1
+    return out
+
+
+def output_buffer_sites(insns, relocated):
+    """[(helper id, size, state)] of a function's calls to the helpers in
+    UNINIT_MEM_HELPERS, in instruction order. `insns` is its bytecode,
+    `relocated` the indexes of the instructions that carry a relocation.
+    State: `zeroed`, `partly` or `not`, by how much of the stack buffer
+    the stores before the call left zero; (id, None, 'unknown') when the
+    buffer is not at a known stack offset or its size not a known constant.
+
+    One linear pass, no path analysis: registers are forgotten at a jump
+    target, the stack is not."""
+    code = [(op, regs & 0xF, regs >> 4, off, imm)
+            for op, regs, off, imm in struct.iter_unpack("<BBhi", insns)]
+    targets = jump_targets(code)
+    fp = {10: ("fp", 0)}
+    regs = dict(fp)                # register -> ("const", n) or ("fp", offset)
+    zero = set()                   # stack offsets holding a zero byte
+    sites = []
+    i = 0
+    while i < len(code):
+        op, dst, src, off, imm = code[i]
+        if i in targets:
+            regs = dict(fp)
+        cls, mode = op & 7, op & 0xE0
+        if op == 0x85 or op == 0x8D:                    # call, callx
+            if op == 0x85 and src == 0 and i not in relocated \
+                    and imm in UNINIT_MEM_HELPERS:
+                _name, ptr_arg, size_arg = UNINIT_MEM_HELPERS[imm]
+                ptr, size = regs.get(ptr_arg), regs.get(size_arg)
+                # a buffer that runs past the frame's top is no buffer
+                if ptr and size and ptr[0] == "fp" and size[0] == "const" \
+                        and 0 < size[1] <= -ptr[1]:
+                    n = len(zero.intersection(range(ptr[1], ptr[1] + size[1])))
+                    sites.append((imm, size[1], "zeroed" if n == size[1]
+                                  else "partly" if n else "not"))
+                else:
+                    sites.append((imm, None, "unknown"))
+            for r in range(6):
+                regs.pop(r, None)
+        elif cls in (2, 3):                             # ST, STX
+            load_acquire = cls == 3 and mode == 0xC0 and imm == 0x100
+            base = regs.get(dst)
+            if base and base[0] == "fp" and not load_acquire:
+                at = base[1] + off
+                span = range(at, at + STORE_WIDTH[op & 0x18])
+                is_zero = mode == 0x60 and (
+                    imm == 0 if cls == 2 else regs.get(src) == ("const", 0))
+                if is_zero:
+                    zero.update(span)
+                else:
+                    zero.difference_update(span)
+            if load_acquire:
+                regs.pop(dst, None)
+            elif cls == 3 and mode == 0xC0 and imm & 1:  # fetching atomics
+                regs.pop(0 if imm == 0xF1 else src, None)
+        elif cls in (4, 7):                             # ALU, ALU64
+            new = None
+            if op == 0xB7 and off == 0:                 # mov r, imm
+                new = ("const", imm)
+            elif op == 0xB4 and off == 0:               # mov w, imm
+                new = ("const", imm & 0xFFFFFFFF)
+            elif op in (0xAF, 0xAC) and dst == src:     # xor r, r
+                new = ("const", 0)
+            elif op == 0xBF and off == 0:               # mov r, r
+                new = regs.get(src)
+            elif op == 0xBC and off == 0:               # mov w, w
+                new = regs.get(src)
+                new = ("const", new[1] & 0xFFFFFFFF) \
+                    if new and new[0] == "const" else None
+            elif op == 0x07 and regs.get(dst, ("",))[0] == "fp":
+                new = ("fp", regs[dst][1] + imm)        # add r, imm
+            if new:
+                regs[dst] = new
+            else:
+                regs.pop(dst, None)
+        elif op == 0x18:                                # lddw, two slots
+            if src == 0 and i not in relocated and i + 1 < len(code):
+                regs[dst] = ("const", code[i + 1][4] << 32 | imm & 0xFFFFFFFF)
+            else:
+                regs.pop(dst, None)
+            i += 1
+        elif cls == 0:                                  # LD_ABS, LD_IND: calls
+            for r in range(6):
+                regs.pop(r, None)
+        elif cls == 1:                                  # LDX
+            regs.pop(dst, None)
+        i += 1
+    return sites
+
+
+def zero_init_sites(obj_path):
+    """Function symbol name -> output_buffer_sites() for each function of a
+    compiled object, .text subprograms included. None when the object can't
+    be read."""
+    if not os.path.exists(obj_path):
+        return None
+    try:
+        elf = BpfElf(obj_path)
+    except Exception:
+        return None
+    out = {}
+    for sec in elf.exec_sections():
+        relocs = elf.relocs.get(sec.idx, {})
+        for y in elf.symbols:
+            if y.shndx != sec.idx or y.type != STT_FUNC or not y.size:
+                continue
+            relocated = {(o - y.value) // 8 for o in relocs
+                         if y.value <= o < y.value + y.size}
+            out[y.name] = output_buffer_sites(
+                sec.data[y.value:y.value + y.size], relocated)
+    return out
+
+
+def compare_zero_init(c_sites, rust_sites):
+    """(level, text) findings for the functions both objects have; the
+    arguments are what zero_init_sites() returns. Each text opens with
+    `program:` so `allow(zero-init:<program>)` silences one."""
+    def grouped(sites):
+        out = {}
+        for helper, size, state in sites:
+            if state != "unknown":
+                out.setdefault((helper, size), []).append(state)
+        return out
+
+    out = []
+    for prog, sites in c_sites.items():
+        if prog not in rust_sites:
+            continue                      # the Rust may inline differently
+        rust = grouped(rust_sites[prog])
+        for (helper, size), want in grouped(sites).items():
+            got = rust.get((helper, size), [])
+            if len(got) != len(want):
+                continue                  # no pairing of the call sites
+            head = (f"{prog}: {UNINIT_MEM_HELPERS[helper][0]} fills a "
+                    f"{size}-byte stack buffer the ")
+            for i, (c, r) in enumerate(zip(want, got), 1):
+                at = f"(site {i} of {len(want)})"
+                if c == "zeroed" and r != "zeroed":
+                    out.append(("WARN", f"{head}C zero-initializes and the "
+                                        f"Rust does not {at}"))
+                elif c == "not" and r == "zeroed":
+                    out.append(("NOTE", f"{head}Rust zero-initializes and the "
+                                        f"C does not: dead stores, use "
+                                        f"MaybeUninit (#2) {at}"))
+    return out
+
+
+def check_zero_init(name):
+    c_obj = c_object(name)
+    if os.path.exists(c_obj + ".corig"):
+        c_obj = c_obj + ".corig"
+    want = zero_init_sites(c_obj)
+    got = zero_init_sites(rust_object(name))
+    if want is None or got is None:
+        return []
+    return compare_zero_init(want, got)
 
 
 def count_trace_printk(obj_path):
@@ -1049,6 +1282,10 @@ def lint(name):
     # packed: a repr(packed) type against the same-named C type
     for level, text in check_packed(name, rs):
         emit(level, "packed", text)
+
+    # zero-init: stack buffers zeroed before a helper fills them
+    for level, text in check_zero_init(name):
+        emit(level, "zero-init", text)
 
     # narrow-cast
     for m in re.finditer(r"as \*mut u(8|16|32)\b", rs):

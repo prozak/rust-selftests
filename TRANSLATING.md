@@ -805,6 +805,18 @@ has is a note (it is not in the Rust object's BTF, so it cannot be
 checked). A `#[btf]` type is not compared at all: it is a partial CO-RE
 view of a kernel struct whose offsets are relocated at load.
 
+translint's `zero-init` class compares, per function of both compiled
+objects, whether a stack buffer is all zero when a helper that writes into
+it (`bpf_get_current_comm`, `bpf_probe_read_*`, `bpf_getsockopt`, ...) is
+called. The C zeroes it (`char buf[16] = {};`) and the Rust does not: a
+warning, because a helper that fails or fills less may leave the rest as it
+was; write `[0u8; 16]`. The Rust zeroes it and the C does not: a note, the
+stores are dead; use `MaybeUninit` (#2). The pass over the instructions is
+linear and knows no paths, so check a finding in the disassembly before
+acting on it; `// translint: allow(zero-init:<program>)` silences one
+program. A buffer off the stack, a size that is not a constant and a helper
+the two sides call a different number of times are not compared.
+
 When the C consumer requires a plain `char` array (for example a string
 assertion compiled with `-Werror=pointer-sign`), declare byte storage with
 `u8` and add `// BTF_C_CHAR: u8` on its own line. The BTF normalizer then

@@ -118,17 +118,24 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  allow(zero-init:<program>).
   core-field     [WARN]  the C object finds a field of a kernel struct by name
                  (a CO-RE field byte-offset relocation) and no field
-                 relocation of the Rust object names that member, under any
-                 root struct and in any section: the Rust may read it at a
-                 fixed offset, which is wrong on a kernel with another layout
-                 (issue #213). Not reported (CORE_FIELD_ALLOWANCES): UAPI
-                 structs, the programs' context structs (CORE_FIELD_CONTEXT
-                 names two more), bitfields, an access at byte 0 of its root
-                 both in the C object and in the pinned kernel's BTF
+                 relocation of the Rust object, in any section and at any
+                 place of its path, names that member of that struct: the
+                 Rust may read it at a fixed offset, which is wrong on a
+                 kernel with another layout (issue #213). The same name in
+                 another struct does not count (the message lists them),
+                 unless the member before it on the path is the same too (a
+                 stand-in for C's anonymous struct, `icsk_ack.pending`). In
+                 a path that enters a UAPI struct the member to name is the
+                 last one a non-UAPI struct owns. Not reported
+                 (CORE_FIELD_ALLOWANCES): fields whose root is a UAPI struct,
+                 context structs (a program's first parameter if it is a
+                 `bpf_iter__*` or UAPI struct, and the two of
+                 CORE_FIELD_CONTEXT), bitfields, an access at byte 0 of its
+                 root both in the C object and in the pinned kernel's BTF
                  (VMLINUX_BTF; without that file the C object's offset alone
                  decides, and a NOTE at the end says so), bpf_iter_meta, and
-                 the structs of CORE_FIELD_OWNED. Each message opens with the
-                 C section name: allow(core-field:<section>).
+                 the structs of CORE_FIELD_OWNED. One finding per C section,
+                 each opening with its name: allow(core-field:<section>).
   ptr-scaling    [NOTE]  C source does pointer arithmetic with sizeof or
                  `ptr += n`: remember C scales by the ELEMENT size
                  (`tuple + sizeof *tuple` = +1296 bytes, `sk += 1` = +80).
@@ -692,11 +699,12 @@ def check_zero_init(name):
 
 # One CO-RE field relocation: its section, the root struct, the member names
 # from the root to the leaf (array indices and anonymous steps left out), the
-# relocation kind, the innermost named struct/union holding the leaf, whether
-# the leaf is a bitfield, and the byte offset from the root of the whole
-# access, array indices included (in the object's own BTF).
+# relocation kind, for each member of the path the innermost named
+# struct/union holding it (no `___suffix` flavour), whether the leaf is a
+# bitfield, and the byte offset from the root of the whole access, array
+# indices included (in the object's own BTF).
 CoreField = namedtuple("CoreField",
-                       "section root path kind owner bitfield offset")
+                       "section root path kind owners bitfield offset")
 
 # Context structs that the C object's BTF does not show as a program's first
 # parameter: name -> why.
@@ -757,18 +765,18 @@ def core_field(btf, section, type_id, access, kind):
     """The CoreField of one relocation record, None when it names no member."""
     spec = parse_spec(btf, type_id, access, kind)
     root = composite_name(btf, type_id)
-    path, holder, owner, bitfield = [], root, root, False
+    path, owners, holder, bitfield = [], [], root or "(anon)", False
     for parent, acc in zip(spec.accessors, spec.accessors[1:]):
         holder = composite_name(btf, parent.type_id) or holder
         if acc.name:
             path.append(acc.name)
-            owner = holder
+            owners.append(holder)
             bitfield = is_bitfield(
                 btf, btf.resolve(parent.type_id).members[acc.idx])
     if not path:
         return None
-    return CoreField(section, root or "(anon)", tuple(path), kind, owner,
-                     bitfield, spec.bit_offset // 8)
+    return CoreField(section, root or "(anon)", tuple(path), kind,
+                     tuple(owners), bitfield, spec.bit_offset // 8)
 
 
 def context_structs(elf, btf):
@@ -873,17 +881,22 @@ def kernel_offsets(root, path):
 
 
 # Why a field no Rust relocation names is not reported. Each takes the
-# CoreField, the UAPI struct names, the C programs' context structs and
-# kernel_offsets().
+# CoreField, the UAPI struct names, the first-parameter structs of the C
+# programs and kernel_offsets().
 
 def is_uapi(field, uapi, _contexts, _kernel):
-    """The kernel never moves a member of a UAPI struct."""
-    return field.root in uapi or field.owner in uapi
+    """The kernel never moves a member of a UAPI struct. A UAPI struct inside
+    a kernel struct is no reason: the way to it moves (core_field_target)."""
+    return field.root in uapi
 
 
-def is_context(field, _uapi, contexts, _kernel):
-    """The verifier checks and rewrites context accesses."""
-    return field.root in contexts or field.root in CORE_FIELD_CONTEXT
+def is_context(field, uapi, contexts, _kernel):
+    """The verifier checks and rewrites context accesses. A first parameter
+    of another kernel struct (a task_struct argument, a tracepoint record) is
+    no such context."""
+    return field.root in CORE_FIELD_CONTEXT or (
+        field.root in contexts
+        and (field.root.startswith("bpf_iter__") or field.root in uapi))
 
 
 def is_core_bitfield(field, _uapi, _contexts, _kernel):
@@ -923,22 +936,45 @@ def core_field_allowance(field, uapi, contexts, kernel):
                  if holds(field, uapi, contexts, kernel)), None)
 
 
+def core_field_target(field, uapi):
+    """(struct, member, parent) a Rust relocation has to name for a C field:
+    the last member on the path that a non-UAPI struct owns, and the member
+    before it on the path (None for the first). What follows it lies in a
+    UAPI struct, whose layout is fixed."""
+    steps = list(zip(field.owners, field.path, (None, *field.path)))
+    return next((s for s in reversed(steps) if s[0] not in uapi), steps[-1])
+
+
 def compare_core_fields(c_fields, rust_fields, uapi, contexts, kernel):
-    """(level, text) findings, one per root struct and member path: the C's
-    byte-offset relocations whose leaf member no field relocation of the Rust
-    has anywhere in its path. `contexts`: the C programs' context structs;
-    `kernel`: kernel_offsets(). Each text opens with `section:`, the first C
-    section that has it, so `allow(core-field:<section>)` silences one."""
-    named = {member for f in rust_fields for member in f.path}
+    """(level, text) findings, one per C section, root struct and member
+    path: the C's byte-offset relocations whose core_field_target() no field
+    relocation of the Rust has anywhere in its path. The same member name
+    under another struct does not count, and the text names those structs,
+    unless the member before it on the path is the same too: the Rust has to
+    give C's anonymous struct behind a named member (`icsk_ack.pending`) a
+    name of its own. The first member of a path has no such fallback.
+    `contexts`: the first-parameter structs of the C programs; `kernel`:
+    kernel_offsets(). Each text opens with its own `section:`, so
+    `allow(core-field:<section>)` silences that section only."""
+    named, steps = {}, set()
+    for f in rust_fields:
+        steps.update(zip(f.path, f.path[1:]))
+        for owner, member in zip(f.owners, f.path):
+            named.setdefault(member, set()).add(owner)
     out = {}
     for f in c_fields:
-        if (f.kind != R_FIELD_BYTE_OFFSET or f.path[-1] in named
+        owner, member, parent = core_field_target(f, uapi)
+        others = named.get(member, set())
+        if (f.kind != R_FIELD_BYTE_OFFSET or owner in others
+                or (parent and (parent, member) in steps)
                 or core_field_allowance(f, uapi, contexts, kernel)):
             continue
-        out.setdefault((f.root, f.path), (
-            "WARN", f"{f.section}: C relocates {f.root}::{'.'.join(f.path)} "
-                    f"by name (CO-RE); no Rust relocation names "
-                    f"'{f.path[-1]}'"))
+        text = (f"{f.section}: C relocates {f.root}::{'.'.join(f.path)} by "
+                f"name (CO-RE); no Rust relocation names {owner}::{member}")
+        if others:
+            text += (f"; the Rust relocates `{member}` only in "
+                     + ", ".join(f"`{o}`" for o in sorted(others)))
+        out.setdefault((f.section, f.root, f.path), ("WARN", text))
     return list(out.values())
 
 

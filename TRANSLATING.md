@@ -823,12 +823,21 @@ finding in the disassembly before acting on it;
 translint's `core-field` class compares the CO-RE relocations of both
 compiled objects. Where the C finds a struct field by name (a field
 byte-offset relocation) and no field relocation of the Rust object names that
-member, it warns: the Rust may read the field at a fixed offset, which is
-wrong on a kernel with another layout, and neither the gate nor the prover
-sees it (#213). Read the field through a `#[btf]` struct. Any Rust relocation
-with the member in its path counts, whatever its root struct and section;
-array indices, anonymous steps and `___suffix` flavours are left out. Not
-reported: UAPI structs; the struct a program takes as its context, and the
+member of that struct, it warns: the Rust may read the field at a fixed
+offset, which is wrong on a kernel with another layout, and neither the gate
+nor the prover sees it (#213). Read the field through a `#[btf]`
+struct. Any Rust relocation with the struct and member at some place of its
+path counts, whatever its root struct and section; the same member name in another struct does not
+(`kernfs_node::id` is not `cgroup_subsys::id`), and the message lists those
+structs. A stand-in struct name is fine where the member directly before it on
+the path is the same too: C's `icsk_ack.pending` lies in an anonymous struct,
+which the Rust has to name; the first member of a path has no such fallback.
+Array indices, anonymous steps and `___suffix` flavours are left out.
+Where the path goes from a kernel struct into a UAPI one, the Rust has to name
+the last member a non-UAPI struct owns: `unix_address::name` for
+`unix_address::name.sun_path`. There is one finding per C section. Not
+reported: fields whose root is a UAPI struct; context structs, that is a
+program's first parameter when it is a `bpf_iter__*` or UAPI struct, and the
 two of `CORE_FIELD_CONTEXT` (`pt_regs`, `bpf_nf_ctx`); bitfields (the anchor
 byte); an access at byte 0 of its root, which a cast to the first member also
 gives; `bpf_iter_meta` (left open in #213); and the program's own memory or a
@@ -838,7 +847,8 @@ Byte 0 must hold in the C object and in the pinned kernel's BTF
 the kernel at 84, and a struct the kernel lacks is reported. Without that
 file the C object's offset alone decides, and a NOTE at the end says so. A read that has to stay at
 a fixed offset gets `// translint: allow(core-field)` and the reason;
-`// translint: allow(core-field:<section>)` silences one C section.
+`// translint: allow(core-field:<section>)` silences that C section only, one
+line per section.
 
 When the C consumer requires a plain `char` array (for example a string
 assertion compiled with `-Werror=pointer-sign`), declare byte storage with

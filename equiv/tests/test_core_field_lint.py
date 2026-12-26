@@ -1,6 +1,7 @@
 """Hermetic tests for translint's core-field class: a kernel struct field the
 C object finds by name (a CO-RE field byte-offset relocation) must be named by
-some relocation of the Rust object too (issue #213). The Rust may otherwise
+some relocation of the Rust object too, as a member of the same struct (issue
+#213). The Rust may otherwise
 read it at a fixed offset, wrong on a kernel with another layout.
 
 No build tree: the comparison and the allowances run on hand-made fields, the
@@ -25,10 +26,13 @@ from bpfcore import Btf  # noqa: E402
 BYTE_OFFSET, FIELD_EXISTS, TYPE_EXISTS = 0, 2, 8
 
 
-def field(root, path, section="iter/task", kind=BYTE_OFFSET, owner=None,
+def field(root, path, section="iter/task", kind=BYTE_OFFSET, owners=(),
           bitfield=False, offset=8):
-    return translint.CoreField(section, root, tuple(path.split(".")), kind,
-                               owner or root, bitfield, offset)
+    """owners: the structs of the path's later members (default: the root)"""
+    path = tuple(path.split("."))
+    owners = (root, *owners) + (root,) * (len(path) - 1 - len(owners))
+    return translint.CoreField(section, root, path, kind, owners, bitfield,
+                               offset)
 
 
 def compare(c, rust=(), uapi=(), contexts=(),
@@ -45,35 +49,108 @@ PID = field("task_struct", "pid")
 def test_a_field_no_rust_relocation_names_is_a_warning():
     assert compare([PID], [field("task_struct", "tgid")]) == [
         ("WARN", "iter/task: C relocates task_struct::pid by name (CO-RE); "
-                 "no Rust relocation names 'pid'")]
+                 "no Rust relocation names task_struct::pid")]
 
 
 @pytest.mark.parametrize("rust", [
     PID, field("task_struct", "pid", section=".text"),
-    field("other", "a.pid"), field("task_struct", "pid.val"),
+    field("other", "a.pid", owners=["task_struct"]),
+    field("task_struct", "pid.val", owners=["pid_t"]),
     field("task_struct", "pid", kind=FIELD_EXISTS),
-], ids=["same", "accessor", "other-root", "deeper-path", "exists"])
+], ids=["same", "accessor", "deeper-root", "deeper-path", "exists"])
 def test_any_rust_relocation_with_the_member_covers_it(rust):
     assert compare([PID], [rust]) == []
 
 
+def test_the_same_member_name_in_another_struct_does_not_cover():
+    c = field("cgroup_subsys", "id")
+    (_level, text), = compare([c], [
+        field("kernfs_node", "id"), field("cgroup_subsys", "root"),
+        field("cgroup", "kn.id", owners=["a_node"])])
+    assert text == (
+        "iter/task: C relocates cgroup_subsys::id by name (CO-RE); no Rust "
+        "relocation names cgroup_subsys::id; the Rust relocates `id` only in "
+        "`a_node`, `kernfs_node`")
+    # the root of the path does not own its later members
+    assert len(compare([c], [
+        field("cgroup_subsys", "kn.id", owners=["kernfs_node"])])) == 1
+
+
+@pytest.mark.parametrize("c, rust, covered", [
+    (field("icsk", "ack.pending"),
+     field("icsk", "ack.pending", owners=["ack_t"]), True),
+    (field("sk_buff", "users.refs.counter", owners=["refcount", "atomic_t"]),
+     field("other", "refs.counter.x", owners=["atomic_local"]), True),
+    (field("tuple", "dst.u3"),
+     field("tuple", "src.u3", owners=["man"]), False),
+    (field("tuple", "dst.u3"),
+     field("tuple", "dst.x.u3", owners=["d", "x_t"]), False),
+    (field("icsk", "ack.pending"), field("ack_t", "pending"), False),
+    (field("cgroup_subsys", "id"),
+     field("cgroup", "kn.id", owners=["kernfs_node"]), False),
+    (field("icsk", ".pending"),
+     field("icsk", ".pending", owners=["ack_t"]), False),
+], ids=["stand-in", "deeper", "other-parent", "not-adjacent", "no-parent",
+        "first-member", "empty-parent"])
+def test_a_stand_in_struct_needs_the_same_parent_member(c, rust, covered):
+    assert (compare([c], [rust]) == []) is covered
+
+
+def test_the_parent_member_counts_on_the_way_to_a_uapi_struct():
+    c = field("nh", "common.gw.addr", owners=["nh", "in6_addr"])
+    for path, covered in (("common.gw", True), ("other.gw", False)):
+        got = compare([c], [field("nh", path, owners=["common_t"])],
+                      {"in6_addr"})
+        assert (got == []) is covered
+
+
 def test_only_the_leaf_has_to_be_named():
-    f = field("sock", "__sk_common.skc_state")
+    f = field("sock", "__sk_common.skc_state", owners=["sock_common"])
     assert compare([f], [field("sock_common", "skc_state")]) == []
     (_level, text), = compare([f], [field("sock", "__sk_common")])
     assert "sock::__sk_common.skc_state" in text
-    assert text.endswith("names 'skc_state'")
+    assert text.endswith("names sock_common::skc_state")
+
+
+@pytest.mark.parametrize("f, target", [
+    (field("Qdisc", "qstats.backlog", owners=["gnet_stats_queue"]),
+     ("Qdisc", "qstats")),
+    (field("sock", "__sk_common.skc_v6_rcv_saddr.in6_u.u6_addr32",
+           owners=["sock_common", "in6_addr", "in6_addr"]),
+     ("sock_common", "skc_v6_rcv_saddr")),
+    (field("unix_address", "name.sun_path", owners=["sockaddr_un"]),
+     ("unix_address", "name")),
+], ids=["leaf", "two-deep", "array"])
+def test_a_uapi_struct_in_a_kernel_struct_needs_the_way_to_it(f, target):
+    uapi = {"gnet_stats_queue", "in6_addr", "sockaddr_un"}
+    leaf = field(f.owners[-1], f.path[-1])
+    for rust in ([], [leaf], [field("other", target[1])]):
+        (_level, text), = compare([f], rust, uapi)
+        assert f"{f.root}::{'.'.join(f.path)} by name" in text
+        assert f"no Rust relocation names {'::'.join(target)}" in text
+    assert compare([f], [field(*target)], uapi) == []
+
+
+def test_the_other_allowances_hold_on_the_way_to_a_uapi_struct():
+    f = field("bpf_ct_opts", "a.b", owners=["iphdr"])
+    assert compare([f], uapi={"iphdr"}) == []
+    f = field("sock", "a.b", owners=["iphdr"])
+    assert len(compare([f], uapi={"iphdr"})) == 1
+    assert compare([f._replace(bitfield=True)], uapi={"iphdr"}) == []
+    assert compare([f._replace(offset=0)], uapi={"iphdr"},
+                   kernel=lambda _root, _path: {0}) == []
 
 
 def test_only_byte_offset_relocations_of_the_c_count():
     assert compare([field("task_struct", "pid", kind=FIELD_EXISTS)]) == []
 
 
-def test_one_warning_per_root_and_path():
-    got = compare([PID, PID._replace(section="tc"), field("pid_ns", "pid"),
+def test_one_warning_per_section_root_and_path():
+    got = compare([PID, PID._replace(section="tc"), PID, field("pid_ns", "pid"),
                    field("task_struct", "x.pid")])
     assert [t.split(" by name")[0] for _l, t in got] == [
         "iter/task: C relocates task_struct::pid",
+        "tc: C relocates task_struct::pid",
         "iter/task: C relocates pid_ns::pid",
         "iter/task: C relocates task_struct::x.pid"]
 
@@ -87,7 +164,6 @@ def test_a_kernel_struct_field_has_no_allowance():
 
 @pytest.mark.parametrize("f, why", [
     (field("iphdr", "ttl"), "uapi"),
-    (field("unix_address", "name.sun_path", owner="sockaddr_un"), "uapi"),
     (field("bpf_iter__task", "task"), "context"),
     (field("pt_regs", "di"), "context"),
     (field("bpf_nf_ctx", "skb"), "context"),
@@ -98,7 +174,7 @@ def test_a_kernel_struct_field_has_no_allowance():
     (field("flow_ports", "dest"), "owned"),
 ])
 def test_each_allowance(f, why):
-    uapi, contexts = {"iphdr", "sockaddr_un"}, {"bpf_iter__task"}
+    uapi, contexts = {"iphdr"}, {"bpf_iter__task"}
     def kernel(_root, _path):
         return {0}
     assert translint.core_field_allowance(f, uapi, contexts, kernel) == why
@@ -122,9 +198,20 @@ def test_offset_0_has_to_hold_in_the_kernel_too(local, kernel, reported):
 
 
 def test_uapi_and_context_come_from_the_arguments():
-    f = field("iphdr", "ttl")
-    assert len(compare([f])) == 1
-    assert compare([f], contexts={"iphdr"}) == []
+    for f, given in ((field("iphdr", "ttl"), {"uapi": {"iphdr"}}),
+                     (field("bpf_iter__x", "x"),
+                      {"contexts": {"bpf_iter__x"}})):
+        assert len(compare([f])) == 1
+        assert compare([f], **given) == []
+
+
+@pytest.mark.parametrize("root, context", [
+    ("bpf_iter__x", True), ("__sk_buff", True), ("pt_regs", True),
+    ("task_struct", False), ("trace_event_raw_sched_switch", False)])
+def test_a_first_parameter_is_a_context_only_by_its_kind(root, context):
+    f = field(root, "x")
+    assert translint.is_context(f, {"__sk_buff"}, {root}, None) is context
+    assert (compare([f], uapi={"__sk_buff"}, contexts={root}) == []) is context
 
 
 def test_the_named_contexts():
@@ -190,10 +277,10 @@ class BtfBuilder:
 
 def read(b, type_id, access):
     f = translint.core_field(Btf(b.data()), "tc", type_id, access, BYTE_OFFSET)
-    return f and (f.root, ".".join(f.path), f.owner, f.bitfield, f.offset)
+    return f and (f.root, ".".join(f.path), f.owners[-1], f.bitfield, f.offset)
 
 
-def test_a_nested_path_and_the_owner_of_its_leaf():
+def test_a_nested_path_and_its_owners():
     b = BtfBuilder()
     i = b.int()
     inner = b.struct("sock_common", 8, ("skc_family", i, 0),
@@ -201,6 +288,9 @@ def test_a_nested_path_and_the_owner_of_its_leaf():
     sock = b.struct("sock", 16, ("lock", i, 0), ("__sk_common", inner, 64))
     assert read(b, sock, "0:1:1") == (
         "sock", "__sk_common.skc_state", "sock_common", False, 12)
+    assert translint.core_field(
+        Btf(b.data()), "tc", sock, "0:1:1", BYTE_OFFSET).owners == (
+        "sock", "sock_common")
     assert read(b, sock, "0:1:0")[4] == 8
     assert read(b, sock, "0:0")[4] == 0
 
@@ -223,6 +313,19 @@ def test_a_flavour_suffix_is_stripped():
     s = b.struct("bpf_ct_opts___local", 8, ("a", b.int(), 0),
                  ("error", b.int(), 32))
     assert read(b, s, "0:1")[:3] == ("bpf_ct_opts", "error", "bpf_ct_opts")
+
+
+def test_a_flavour_on_either_side_still_matches():
+    b = BtfBuilder()
+    i = b.int()
+    ids = [b.struct(n, 8, ("flags", i, 0), ("pid", i, 32))
+           for n in ("task_struct", "task_struct___c", "task_struct___rust")]
+    btf = Btf(b.data())
+    plain, c, rust = (translint.core_field(btf, "tc", tid, "0:1", BYTE_OFFSET)
+                      for tid in ids)
+    assert len(compare([c])) == 1
+    for want, got in ((c, plain), (plain, rust), (c, rust)):
+        assert compare([want], [got]) == []
 
 
 def test_an_anonymous_struct_takes_its_typedef_name():
@@ -401,7 +504,8 @@ def scratch(tmp_path, monkeypatch):
     monkeypatch.setattr(translint, "C_OBJ_DIR", str(tmp_path / "c"))
     monkeypatch.setattr(translint, "C_PROGS", str(tmp_path / "c"))
     monkeypatch.setattr(translint, "uapi_structs", lambda _kernel: {"iphdr"})
-    objs = {"c": ([PID, field("iphdr", "ttl"), field("ctx", "a")], {"ctx"}),
+    objs = {"c": ([PID, field("iphdr", "ttl"),
+                   field("bpf_iter__task", "task")], {"bpf_iter__task"}),
             "rust": ([], set())}
     calls = []
 
@@ -435,6 +539,15 @@ def test_lint_honours_allow(scratch, allow, silent):
     run, _objs, _calls = scratch
     got = run(f"// translint: allow({allow}) — reason\n")
     assert (got == []) is silent
+
+
+def test_a_scoped_allow_silences_one_of_two_sections(scratch):
+    run, objs, _calls = scratch
+    objs["c"][0].append(PID._replace(section="tc"))
+    assert len(run()) == 2
+    (_level, _cls, text), = run(
+        "// translint: allow(core-field:iter/task) — reason\n")
+    assert text.startswith("tc: ")
 
 
 @pytest.mark.parametrize("missing", ["c", "rust"])

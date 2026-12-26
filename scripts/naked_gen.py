@@ -316,7 +316,7 @@ class Func:
         # its C source line (a comment), and (filled by resolve) its
         # (statements, operands, clobbers)
         self.asm_uids, self.c_lines, self.parts = [], [], []
-        self.ret_struct = None  # the C's `struct x` return type (naked only)
+        self.ret_wide = None  # a return type wider than r0: `struct x` or 128-bit (naked only)
 
 
 def parse_function(head, body):
@@ -1014,6 +1014,8 @@ C_RETURN_TYPES = {
     "short": "i16", "unsigned short": "u16", "bool": "bool", "_Bool": "bool",
     "void *": "*mut c_void", "void*": "*mut c_void",
 }
+# returned in the pair R0:R2, by a naked function only (Generator.wide_return)
+C_INT128_TYPES = {"__int128": "i128", "unsigned __int128": "u128"}
 
 
 class Generator:
@@ -1152,7 +1154,7 @@ class Generator:
                 continue
             if f.rtype not in C_RETURN_TYPES:
                 try:
-                    f.ret_struct = self.struct_return(f, parts)
+                    f.ret_wide = self.wide_return(f, parts)
                 except Unsupported as e:
                     self.errors.append(str(e))
                     continue
@@ -1190,28 +1192,34 @@ class Generator:
                     continue
             self.count("programs" if f.section else "subprogs")
 
-    def struct_return(self, f, parts):
-        """The Rust name of the `struct x` a naked function returns (in
-        R0:R2), defined from the prototype in the C object's BTF. Only an
-        asm `call` may reach the function: its Rust body is
-        options(noreturn), and Rust would pass a hidden result pointer."""
+    def wide_return(self, f, parts):
+        """The Rust name of the type a naked function returns in R0:R2: a
+        128-bit integer, or a `struct x` defined from the prototype in the C
+        object's BTF. Only an asm `call` may reach the function: its Rust
+        body is options(noreturn), and Rust would pass a hidden result
+        pointer for a struct."""
         btf = self.obj.btf
         m = re.fullmatch(r"struct (\w+)", f.rtype)
         # one asm statement only: asm_lines returns what is left in r0
+        if f.rtype in C_INT128_TYPES and len(f.asm_uids) < 2:
+            why = self.wide_return_refusal(f, parts)
+            if why:
+                raise Unsupported(f"{f.name}: return type {f.rtype!r} {why}")
+            return C_INT128_TYPES[f.rtype]
         if m and len(f.asm_uids) < 2:
             for t in btf.types.values():
                 if t.kind == K_FUNC and t.name == f.name:
                     tid = btf.strip(btf.types[t.size].size)
                     ret = btf.types[tid]
                     if ret.kind == K_STRUCT and ret.name == m.group(1):
-                        why = self.struct_return_refusal(f, parts)
+                        why = self.wide_return_refusal(f, parts)
                         if why:
                             raise Unsupported(f"{f.name}: return type {f.rtype!r} {why}")
                         return self.obj.types.rust(tid)
         raise Unsupported(f"{f.name}: return type {f.rtype!r}")
 
-    def struct_return_refusal(self, f, parts):
-        """Why naked function `f` cannot return its struct, or None."""
+    def wide_return_refusal(self, f, parts):
+        """Why naked function `f` cannot return its R0:R2 pair, or None."""
         # scripts/naked_abi.py rewrites the parameter list to `()`
         if f.rust_params:
             return "with parameters"
@@ -1514,7 +1522,7 @@ class Generator:
         f = next((f for f in self.funcs if f.name == name), None)
         if f is None:
             raise Unsupported(f"map slot names {name}, not a function of the source")
-        if f.ret_struct:
+        if f.ret_wide:
             raise Unsupported(f"{f.name}: return type {f.rtype!r} in a map slot")
         ret = C_RETURN_TYPES[f.rtype]
         params = ", ".join(p.split(": ", 1)[1] for p in f.rust_params)
@@ -2059,7 +2067,7 @@ class Generator:
         lines.append(fn_attrs(f.name))
         lines.append("#[inline(never)]")
         lines.append(f"// BPF_NAKED: {f.name}")
-        ret = f.ret_struct or C_RETURN_TYPES[f.rtype]
+        ret = f.ret_wide or C_RETURN_TYPES[f.rtype]
         if "c_void" in ret:
             self.needs_cvoid = True
         params = ", ".join(f.rust_params)
@@ -2068,9 +2076,10 @@ class Generator:
             lines += self.asm_lines(f)
             lines.append("}")
             return "\n".join(lines)
-        # a struct cannot be an asm output: that body is options(noreturn),
-        # as no Rust call can consume an R0:R2 return, only an asm `call`
-        r0 = ret and not f.ret_struct
+        # a struct or a 128-bit integer cannot be an asm output: that body is
+        # options(noreturn), as no Rust call can consume an R0:R2 return,
+        # only an asm `call`
+        r0 = ret and not f.ret_wide
         if r0:
             lines.append(f"    let ret: {ret};")
         lines.append("    unsafe {")
@@ -2092,7 +2101,7 @@ class Generator:
             for c in f.clobbers:
                 if re.fullmatch(r"r[0-9]", c) and not (r0 and c == "r0"):
                     lines.append(f'            out("{c}") _,')
-        lines.append("            options(nostack, noreturn)" if f.ret_struct else "            options(nostack)")
+        lines.append("            options(nostack, noreturn)" if f.ret_wide else "            options(nostack)")
         lines += ["        );", "    }"]
         if r0:
             lines.append("    ret")

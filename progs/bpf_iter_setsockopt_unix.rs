@@ -32,6 +32,7 @@ const SO_SNDBUF: i32 = 7;
 
 // offsetof(struct unix_address, name): refcount_t refcnt (4 bytes) + int len
 // (4 bytes), no padding.
+// translint: allow(core-field:iter/unix) — `unix_address::name` is read at fixed offset 8 (pahole); the `[T; 1]` wrapper of bpf_iter_ipv6_route.rs has not been tried here
 const NAME_OFFSET: usize = 8;
 // offsetof(struct sockaddr_un, sun_path): __kernel_sa_family_t sun_family is
 // 2 bytes, no padding.

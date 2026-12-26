@@ -116,6 +116,26 @@ one program's findings with `// translint: allow(<class>:<program>)`):
                  value the pass does not know stored in the buffer. Each
                  message opens with the function name:
                  allow(zero-init:<program>).
+  core-field     [WARN]  the C object finds a field of a kernel struct by name
+                 (a CO-RE field byte-offset relocation) and no field
+                 relocation of the Rust object, in any section and at any
+                 place of its path, names that member of that struct: the
+                 Rust may read it at a fixed offset, which is wrong on a
+                 kernel with another layout (issue #213). The same name in
+                 another struct does not count (the message lists them),
+                 unless the member before it on the path is the same too (a
+                 stand-in for C's anonymous struct, `icsk_ack.pending`). In
+                 a path that enters a UAPI struct the member to name is the
+                 last one a non-UAPI struct owns. Not reported
+                 (CORE_FIELD_ALLOWANCES): fields whose root is a UAPI struct,
+                 context structs (a program's first parameter if it is a
+                 `bpf_iter__*` or UAPI struct, and the two of
+                 CORE_FIELD_CONTEXT), bitfields, an access at byte 0 of its
+                 root both in the C object and in the pinned kernel's BTF
+                 (VMLINUX_BTF; without that file the C object's offset alone
+                 decides, and a NOTE at the end says so), bpf_iter_meta, and
+                 the structs of CORE_FIELD_OWNED. One finding per C section,
+                 each opening with its name: allow(core-field:<section>).
   ptr-scaling    [NOTE]  C source does pointer arithmetic with sizeof or
                  `ptr += n`: remember C scales by the ELEMENT size
                  (`tuple + sizeof *tuple` = +1296 bytes, `sk += 1` = +80).
@@ -129,10 +149,12 @@ A name `idiomatic/<n>` lints the variant progs/idiomatic/<n>.rs and its
 object bld/idiomatic/<n>.bpf.o against the C source and object of <n>, with
 every class on. Without names: every translation, then every variant.
 """
+import functools
 import os
 import re
 import struct
 import sys
+from collections import namedtuple
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "equiv"))
@@ -145,7 +167,9 @@ C_OBJ_DIR = paths.SELFTESTS_OUTPUT
 
 sys.path.insert(0, os.path.join(REPO, "scripts"))
 from bpfelf import BpfElf, SHF_EXECINSTR, STT_FUNC, normalize_name
-from bpfcore import Btf
+from bpfcore import (COMPOSITE, FIELD_RELOS, K_ARRAY, K_FUNC, K_PTR,
+                     MODIFIERS, R_FIELD_BYTE_OFFSET, Btf, CoreError,
+                     core_relo_records, essential_name, load_kernel_btf, parse_spec)
 import btf_test_tags
 import guard
 import naked_verbatim
@@ -671,6 +695,312 @@ def check_zero_init(name):
     if want is None or got is None:
         return []
     return compare_zero_init(want, got)
+
+
+# One CO-RE field relocation: its section, the root struct, the member names
+# from the root to the leaf (array indices and anonymous steps left out), the
+# relocation kind, for each member of the path the innermost named
+# struct/union holding it (no `___suffix` flavour), whether the leaf is a
+# bitfield, and the byte offset from the root of the whole access, array
+# indices included (in the object's own BTF).
+CoreField = namedtuple("CoreField",
+                       "section root path kind owners bitfield offset")
+
+# Context structs that the C object's BTF does not show as a program's first
+# parameter: name -> why.
+CORE_FIELD_CONTEXT = {
+    "pt_regs": "read at fixed offsets, a documented idiom",
+    "bpf_nf_ctx": "netfilter program context; the C programs are __naked "
+                  "f(void), so BTF has no first parameter",
+}
+
+# Structs that are, at every place a C selftest relocates them, the program's
+# own memory (stack, map value, global) or a wire format, never kernel-owned
+# memory: name -> why. Not for a fixed-offset read of kernel memory.
+CORE_FIELD_OWNED = {
+    "bpf_crypto_params": "crypto_bench, crypto_sanity: a static global, the "
+                         "argument of bpf_crypto_ctx_create",
+    "bpf_ct_opts": "test_bpf_nf, xdp_synproxy_kern: on the stack, the options "
+                   "argument of the conntrack kfuncs",
+    "bpf_fou_encap": "test_tunnel_kern: on the stack, the argument of "
+                     "bpf_skb_{set,get}_fou_encap",
+    "bpf_ksock_create_opts": "ksock_lsm: on the stack, the argument of "
+                             "bpf_ksock_create",
+    "bpf_tcp_req_attrs": "test_tcp_custom_syncookie: in the program's struct "
+                         "tcp_syncookie on the stack, the argument of "
+                         "bpf_sk_assign_tcp_reqsk",
+    "bpf_xfrm_info": "xfrm_info: on the stack, the argument of "
+                     "bpf_skb_{set,get}_xfrm_info",
+    "bpf_xfrm_state_opts": "test_tunnel_kern: on the stack, the argument of "
+                           "bpf_xdp_get_xfrm_state",
+    "flow_ports": "packet bytes (wire layout), read from the packet in "
+                  "xdp_flowtable",
+    "geneve_opt": "test_tunnel_kern: on the stack, the buffer of "
+                  "bpf_skb_{set,get}_tunnel_opt",
+    "siphash_key_t": "test_tcp_custom_syncookie: a static global, never "
+                     "passed to the kernel",
+    "vxlanhdr": "test_lwt_ip_encap: in the header built on the stack for "
+                "bpf_lwt_push_encap",
+}
+
+
+def composite_name(btf, tid):
+    """The name of the struct/union a type id leads to, without its
+    `___suffix` flavour; an anonymous one takes the name of its typedef.
+    None when it has neither, or the type is no struct/union."""
+    named = None
+    for _ in range(64):
+        t = btf.types.get(tid)
+        if t is None:
+            return None
+        named = named or t.name
+        if t.kind not in MODIFIERS:
+            return (essential_name(t.name or named)
+                    if t.kind in COMPOSITE and (t.name or named) else None)
+        tid = t.type
+    return None
+
+
+def core_field(btf, section, type_id, access, kind):
+    """The CoreField of one relocation record, None when it names no member."""
+    spec = parse_spec(btf, type_id, access, kind)
+    root = composite_name(btf, type_id)
+    path, owners, holder, bitfield = [], [], root or "(anon)", False
+    for parent, acc in zip(spec.accessors, spec.accessors[1:]):
+        holder = composite_name(btf, parent.type_id) or holder
+        if acc.name:
+            path.append(acc.name)
+            owners.append(holder)
+            bitfield = is_bitfield(
+                btf, btf.resolve(parent.type_id).members[acc.idx])
+    if not path:
+        return None
+    return CoreField(section, root or "(anon)", tuple(path), kind,
+                     tuple(owners), bitfield, spec.bit_offset // 8)
+
+
+def context_structs(elf, btf):
+    """The structs the programs of an object take a pointer to as their first
+    parameter."""
+    programs = program_names(elf)
+    out = set()
+    for t in btf.types.values():
+        if t.kind != K_FUNC or t.name not in programs:
+            continue
+        params = btf.types[t.type].proto[1]
+        ptr = btf.resolve(params[0]) if params else None
+        if ptr is not None and ptr.kind == K_PTR:
+            out.add(composite_name(btf, ptr.type))
+    return out - {None}
+
+
+def core_fields(obj_path):
+    """([CoreField, ...], context_structs()) of a compiled object; None when
+    it can't be read."""
+    if not os.path.exists(obj_path):
+        return None
+    try:
+        elf = BpfElf(obj_path)
+        btf = Btf(elf.section_by_name(".BTF").data)
+        records = core_relo_records(elf)
+        contexts = context_structs(elf, btf)
+    except Exception:
+        return None
+    fields = []
+    for section, recs in records.items():
+        for _insn, type_id, access, kind in recs:
+            if kind not in FIELD_RELOS:
+                continue
+            try:
+                field = core_field(btf, section, type_id, access, kind)
+            except CoreError:
+                continue
+            if field:
+                fields.append(field)
+    return fields, contexts
+
+
+UAPI_DIRS = ("include/uapi", "tools/include/uapi")
+UAPI_STRUCT = re.compile(r"\b(?:struct|union)\s+(\w+)\s*\{")
+
+
+@functools.lru_cache(maxsize=None)
+def uapi_structs(kernel):
+    """Names of the structs and unions a kernel tree's UAPI headers define."""
+    names = set()
+    for top in UAPI_DIRS:
+        for d, _dirs, files in os.walk(os.path.join(kernel, top)):
+            for f in files:
+                if f.endswith(".h"):
+                    with open(os.path.join(d, f), errors="replace") as fh:
+                        names.update(UAPI_STRUCT.findall(fh.read()))
+    return frozenset(names)
+
+
+def member_offsets(btf, tid, path):
+    """The byte offsets of a member path in a struct/union type, looking
+    through anonymous members and arrays (at index 0). Empty when the path
+    does not resolve."""
+    t = btf.resolve(tid)
+    while t.kind == K_ARRAY:
+        t = btf.resolve(t.array[0])
+    if t.kind not in COMPOSITE:
+        return set()
+    out = set()
+    for mb in t.members:
+        if not mb.name:
+            rest = path
+        elif mb.name == path[0]:
+            rest = path[1:]
+        else:
+            continue
+        inner = member_offsets(btf, mb.type, rest) if rest else {0}
+        out |= {mb.bit_offset // 8 + off for off in inner}
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def kernel_btf(path):
+    """The pinned kernel's BTF; None when it can't be read."""
+    try:
+        return load_kernel_btf(path)
+    except Exception:
+        return None
+
+
+@functools.lru_cache(maxsize=None)
+def kernel_offsets(root, path):
+    """The byte offsets of a member path in the pinned kernel's types of the
+    name `root` (BTF may hold several); empty when it has none, None when the
+    kernel's BTF can't be read."""
+    btf = kernel_btf(paths.VMLINUX_BTF)
+    if btf is None:
+        return None
+    return frozenset(off for tid in btf.by_name(root)
+                     for off in member_offsets(btf, tid, path))
+
+
+# Why a field no Rust relocation names is not reported. Each takes the
+# CoreField, the UAPI struct names, the first-parameter structs of the C
+# programs and kernel_offsets().
+
+def is_uapi(field, uapi, _contexts, _kernel):
+    """The kernel never moves a member of a UAPI struct. A UAPI struct inside
+    a kernel struct is no reason: the way to it moves (core_field_target)."""
+    return field.root in uapi
+
+
+def is_context(field, uapi, contexts, _kernel):
+    """The verifier checks and rewrites context accesses. A first parameter
+    of another kernel struct (a task_struct argument, a tracepoint record) is
+    no such context."""
+    return field.root in CORE_FIELD_CONTEXT or (
+        field.root in contexts
+        and (field.root.startswith("bpf_iter__") or field.root in uapi))
+
+
+def is_core_bitfield(field, _uapi, _contexts, _kernel):
+    """rust-bpf cannot relocate a bitfield: TRANSLATING.md's anchor byte."""
+    return field.bitfield
+
+
+def is_at_offset_0(field, _uapi, _contexts, kernel):
+    """A cast to the first member cannot be told from it. The C object's own
+    offset is not enough: a cut-down local declaration (`struct bpf_map { int
+    id; }`) can put first what the kernel has elsewhere. Every kernel type of
+    the name must have it at 0; a struct or member the kernel lacks is not
+    allowed. Without the kernel's BTF the C object's offset decides."""
+    return field.offset == 0 and kernel(field.root, field.path) in ({0}, None)
+
+
+def is_bpf_iter_meta(field, _uapi, _contexts, _kernel):
+    """A policy call #213 left open: 29 objects read `ctx->meta->seq` and
+    the like without a relocation, and are not reported."""
+    return field.root == "bpf_iter_meta"
+
+
+def is_owned(field, _uapi, _contexts, _kernel):
+    """The program's own memory or a wire format, by the table above."""
+    return field.root in CORE_FIELD_OWNED
+
+
+CORE_FIELD_ALLOWANCES = (
+    ("uapi", is_uapi), ("context", is_context),
+    ("bpf_iter_meta", is_bpf_iter_meta), ("bitfield", is_core_bitfield),
+    ("offset-0", is_at_offset_0), ("owned", is_owned))
+
+
+def core_field_allowance(field, uapi, contexts, kernel):
+    """The name of the first allowance that covers a field, or None."""
+    return next((name for name, holds in CORE_FIELD_ALLOWANCES
+                 if holds(field, uapi, contexts, kernel)), None)
+
+
+def core_field_target(field, uapi):
+    """(struct, member, parent) a Rust relocation has to name for a C field:
+    the last member on the path that a non-UAPI struct owns, and the member
+    before it on the path (None for the first). What follows it lies in a
+    UAPI struct, whose layout is fixed."""
+    steps = list(zip(field.owners, field.path, (None, *field.path)))
+    return next((s for s in reversed(steps) if s[0] not in uapi), steps[-1])
+
+
+def compare_core_fields(c_fields, rust_fields, uapi, contexts, kernel):
+    """(level, text) findings, one per C section, root struct and member
+    path: the C's byte-offset relocations whose core_field_target() no field
+    relocation of the Rust has anywhere in its path. The same member name
+    under another struct does not count, and the text names those structs,
+    unless the member before it on the path is the same too: the Rust has to
+    give C's anonymous struct behind a named member (`icsk_ack.pending`) a
+    name of its own. The first member of a path has no such fallback.
+    `contexts`: the first-parameter structs of the C programs; `kernel`:
+    kernel_offsets(). Each text opens with its own `section:`, so
+    `allow(core-field:<section>)` silences that section only."""
+    named, steps = {}, set()
+    for f in rust_fields:
+        steps.update(zip(f.path, f.path[1:]))
+        for owner, member in zip(f.owners, f.path):
+            named.setdefault(member, set()).add(owner)
+    out = {}
+    for f in c_fields:
+        owner, member, parent = core_field_target(f, uapi)
+        others = named.get(member, set())
+        if (f.kind != R_FIELD_BYTE_OFFSET or owner in others
+                or (parent and (parent, member) in steps)
+                or core_field_allowance(f, uapi, contexts, kernel)):
+            continue
+        text = (f"{f.section}: C relocates {f.root}::{'.'.join(f.path)} by "
+                f"name (CO-RE); no Rust relocation names {owner}::{member}")
+        if others:
+            text += (f"; the Rust relocates `{member}` only in "
+                     + ", ".join(f"`{o}`" for o in sorted(others)))
+        out.setdefault((f.section, f.root, f.path), ("WARN", text))
+    return list(out.values())
+
+
+def check_core_field(name):
+    c_obj = c_object(name)
+    if os.path.exists(c_obj + ".corig"):
+        c_obj = c_obj + ".corig"
+    want = core_fields(c_obj)
+    got = core_fields(rust_object(name))
+    if want is None or got is None:
+        return []
+    c_fields, contexts = want
+    return compare_core_fields(c_fields, got[0],
+                               uapi_structs(paths.KERNEL_SRC), contexts,
+                               kernel_offsets)
+
+
+def core_field_fallback():
+    """The line that says this run compared without the kernel's BTF; None
+    when it had it, or no field needed it."""
+    if not kernel_btf.cache_info().currsize or \
+            kernel_btf(paths.VMLINUX_BTF) is not None:
+        return None
+    return (f"  NOTE  [core-field] no kernel BTF at {paths.VMLINUX_BTF}: a "
+            f"field at byte 0 of the C object's own struct is not reported, "
+            f"wherever the kernel has it")
 
 
 def count_trace_printk(obj_path):
@@ -1335,6 +1665,10 @@ def lint(name):
     for level, text in check_zero_init(name):
         emit(level, "zero-init", text)
 
+    # core-field: kernel struct fields the C relocates by name
+    for level, text in check_core_field(name):
+        emit(level, "core-field", text)
+
     # narrow-cast
     for m in re.finditer(r"as \*mut u(8|16|32)\b", rs):
         line = rs[:m.start()].count("\n") + 1
@@ -1377,6 +1711,9 @@ def main():
             print(f"== {name}")
             for level, cls, text in msgs:
                 print(f"  {level:5s} [{cls}] {text}")
+    fallback = core_field_fallback()
+    if fallback:
+        print(f"\n{fallback}")
     print(f"\n{n_err} error(s), {n_warn} warning(s) across {len(names)} "
           f"translation(s)")
     return 1 if n_err else 0

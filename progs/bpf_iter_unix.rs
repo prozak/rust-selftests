@@ -20,6 +20,7 @@
 // `sun_path` at byte 2 of `sockaddr_un`). Reads through that hand-computed
 // address use `bpf_probe_read_kernel`, matching the C's direct load through
 // a stable UAPI struct layout.
+// translint: allow(core-field:iter/unix) — `unix_address::name` is read at fixed offset 8 (pahole); the `[T; 1]` wrapper of bpf_iter_ipv6_route.rs has not been tried here
 
 use core::ffi::c_void;
 

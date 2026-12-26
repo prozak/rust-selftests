@@ -7,6 +7,8 @@ import stat
 import sys
 import textwrap
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import verus_same_code as vsc  # noqa: E402
@@ -137,7 +139,9 @@ def test_external_body_without_marker_is_a_finding():
     findings, n = vsc.lint("verus/a.rs", text)
     assert n == 1
     assert findings == ["verus/a.rs:5: external_body outside a VERUS_TRUSTED function "
-                        "(and outside verus/specs.rs)"]
+                        "(and outside verus/specs.rs)",
+                        "verus/a.rs:7: fn ctx_read has neither verus_verify nor a VERUS_TRUSTED "
+                        "line: Verus skips it silently"]
 
 
 def test_marker_must_be_directly_above_the_attributes():
@@ -181,8 +185,102 @@ def test_lint_files_skip_specs_and_fail_on_findings(tmp_path, capsys):
     assert "external_body outside" in capsys.readouterr().err
 
 
-def test_the_repository_copies_pass_the_lint():
-    for path in sorted((ROOT / "verus").glob("*.rs")):
-        if path.name != "specs.rs":
-            findings, n = vsc.lint(str(path), path.read_text())
-            assert findings == [] and n > 0, (path, findings)
+COPIES = sorted(p for p in (ROOT / "verus").glob("*.rs") if p.name != "specs.rs")
+
+
+@pytest.mark.parametrize("path", COPIES, ids=lambda p: p.stem)
+def test_the_repository_copies_pass_the_lint(path):
+    findings, n = vsc.lint(str(path), path.read_text())
+    assert findings == [] and n > 0
+
+
+# ------------------------------------------- functions outside the proof
+
+STACK_VAR_OFF = (ROOT / "verus" / "test_stack_var_off.rs").read_text()
+PROBE_ATTR = ("#[cfg_attr(verus_keep_ghost, verus_verify, verifier::assume_unsupported_attributes)]\n"
+              '#[link_section = "tracepoint/syscalls/sys_enter_nanosleep"]\n')
+
+
+def line_of(text, needle):
+    return text[:text.index(needle)].count("\n") + 1
+
+
+def unmarked(text):
+    """The names of the functions the lint reports as unmarked."""
+    findings, _ = vsc.lint("a.rs", text)
+    assert all(" has neither verus_verify nor " in f for f in findings), findings
+    return [f.split(": fn ")[1].split(" ")[0] for f in findings]
+
+
+def test_probe_without_verus_verify_is_a_finding():
+    assert STACK_VAR_OFF.count(PROBE_ATTR) == 1
+    text = STACK_VAR_OFF.replace(PROBE_ATTR, PROBE_ATTR.replace("verus_verify, ", ""))
+    findings, _ = vsc.lint("a.rs", text)
+    line = line_of(text, 'extern "C" fn probe')
+    assert findings == [f"a.rs:{line}: fn probe has neither verus_verify nor a VERUS_TRUSTED "
+                        "line: Verus skips it silently"]
+
+
+def test_probe_with_verifier_external_is_a_finding():
+    text = STACK_VAR_OFF.replace(PROBE_ATTR, PROBE_ATTR.replace("verus_verify, ", "verus_verify, verifier::external, "))
+    findings, _ = vsc.lint("a.rs", text)
+    assert len(findings) == 1
+    assert findings[0].startswith(f"a.rs:{line_of(text, 'verifier::external, ')}: verifier::external ")
+
+
+@pytest.mark.parametrize("attribute", [
+    "#[verifier::external]", "#[verifier(external)]", "#[ verifier :: external ]",
+    "#[cfg_attr(verus_keep_ghost, verifier::external)]",
+    "#[cfg_attr(verus_keep_ghost,\n    verifier::external)]"])
+def test_external_is_a_finding_everywhere(attribute):
+    trusted = f"// VERUS_TRUSTED: r\n{attribute}\nfn f() {{}}\n"
+    for text in (trusted, f"{attribute}\nstruct S;\n", f"verus! {{\n{attribute}\nfn f() {{}}\n}}\n"):
+        findings, _ = vsc.lint("a.rs", text)
+        assert len(findings) == 1 and ": verifier::external drops" in findings[0], (text, findings)
+
+
+@pytest.mark.parametrize("name", ["external_body", "external_type_specification",
+                                  "external_fn_specification", "external_trait_specification"])
+def test_other_external_attributes_are_not_verifier_external(name):
+    for attribute in (f"verifier::{name}", f"verifier({name})"):
+        assert vsc.lint("a.rs", f"// VERUS_TRUSTED: r\n#[{attribute}]\nfn f() {{}}\n") == ([], 1)
+
+
+def test_fn_inside_a_verus_block_needs_no_mark_but_outside_does():
+    text = "fn a() {}\nverus! {\nspec fn s() -> bool { true }\nfn b() { if true {} }\n}\nfn c() {}\n"
+    assert unmarked(text) == ["a", "c"]
+
+
+@pytest.mark.parametrize("item", [
+    "fn f() {}", "pub fn f() {}", "pub(crate) const fn f() {}", "unsafe fn f() {}",
+    'pub unsafe extern "C" fn f() {}', "#[inline(always)] fn f() {}", "#[inline(always)]\nfn f() {}",
+    "impl S { fn f(&self) {} }", "impl S {\n    pub fn f(&self) {}\n}", "pub\nfn\nf() {}",
+    "#[cfg_attr(not(verus_keep_ghost), verus_verify)]\nfn f() {}",
+    "#[cfg_attr(verus_keep_ghost, verus_spec(requires verus_verify))]\nfn f() {}",
+    "#[verus_verify]\nstruct S;\nfn f() {}", "#[verus_verify] fn a() {} fn f() {}",
+    "// VERUS_TRUSTED: r\nfn a() {} fn f() {}",
+    "#[verus_verify]\nfn a() {\n    fn f() {}\n}"])
+def test_an_unmarked_fn_is_a_finding(item):
+    assert unmarked(item + "\n") == ["f"]
+
+
+@pytest.mark.parametrize("item", [
+    "#[verus_verify]\nfn f() {}", "#[verus_verify] fn f() {}",
+    '#[cfg_attr(verus_keep_ghost, verus_verify)]\n#[link_section = "a]b"]\nextern "C" fn f() {}',
+    "#[cfg_attr(verus_keep_ghost, verus_spec(requires a[0] < 4,\n    b), verus_verify)]\n#[inline]\nfn f() {}",
+    "#[verus_verify]\n// why\n\npub fn f() {}",
+    "impl S {\n    #[verus_verify]\n    fn f(&self) {}\n}",
+    "// VERUS_TRUSTED: r\n#[inline(always)]\npub unsafe fn f() {}"])
+def test_a_marked_fn_is_not_a_finding(item):
+    assert unmarked(item + "\n") == []
+
+
+def test_a_backslash_ending_a_raw_string_does_not_hide_the_next_fn():
+    assert unmarked('const R: &str = r"\\";\nfn f() {}\nconst Q: &str = "";\n') == ["f"]
+
+
+def test_fn_in_comments_strings_and_types_is_not_a_function():
+    assert unmarked("// fn a() {}\n/* fn b() {} */\n/// fn c()\n"
+                    'const S: &str = "fn d() {}";\nconst R: &str = r#"fn e() {}"#;\n'
+                    'type T = fn(u32) -> u32;\ntype U = unsafe extern "C" fn(*mut u8) -> i32;\n'
+                    "struct H<F: Fn(u32), G: FnMut (u32)> { f: F, g: G, h: fn (u32) }\n") == []

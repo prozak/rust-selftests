@@ -66,6 +66,14 @@ saying so. `make verus` runs every `verus/*.rs` except `specs.rs`.
    inside `cfg_attr`) are allowed only in `verus/specs.rs` and inside a function
    with a `// VERUS_TRUSTED: <reason>` line directly above it (above its
    attributes). It prints the number of trusted wrappers.
+
+   Two more ways out of the proof are findings. Every `fn` outside a
+   `verus! { ... }` block needs `verus_verify` (plain or in
+   `cfg_attr(verus_keep_ghost, ...)`) or a `VERUS_TRUSTED` line: Verus skips an
+   unmarked function silently, still prints "0 errors", and the lower
+   "N verified" count is the only other sign. `verifier::external` is not
+   allowed on anything, not even in a trusted wrapper: it drops the item from
+   Verus, contract included, where `external_body` keeps the contract.
 2. **Verus** on the copy, for the host target, `--num-threads 4`, against a
    host build of the bindings `bld/verus/libbpf_rs_core.rlib` (made by a rule:
    plain `rustc` on `bpf-rs-core/src/lib.rs`; the BPF `asm!` templates are only

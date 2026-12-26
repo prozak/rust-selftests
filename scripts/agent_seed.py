@@ -2,7 +2,7 @@
 """Keep one parent issue per approved task class up to date: a checklist of
 the class's open instances, computed from what the tools already report.
 
-    agent_seed.py [--dry-run] [--verbose] [--class A,D,F,G] [--limit N]
+    agent_seed.py [--dry-run] [--verbose] [--class B,D,F,G] [--limit N]
 
 A task class (docs/agent-task-classes.md) is a kind of work the unattended
 runner may take without a hand-written issue per item. For each class this
@@ -25,10 +25,11 @@ allows several open pull requests at once), and reconciles its checklist:
 The body stays under 60000 characters (GitHub takes 65536). The issue is
 edited only when its body changes (the runner fingerprints it), never
 relabelled and never closed. Default classes: every enabled one. A class
-whose instances cannot be computed (or that is not approved yet) is named
-on stderr and skipped; the others still run; the exit status is then 1, as
-it is when gh fails. --dry-run reads but writes nothing and prints what it
-would do; --verbose also prints the would-be body.
+whose instances cannot be computed (or, asked for with --class, that is
+retired or not approved yet) is named on stderr and skipped; the others still
+run; the exit status is then 1, as it is when gh fails. The open issue of a
+class that is not enabled is left as it is. --dry-run reads but writes nothing
+and prints what it would do; --verbose also prints the would-be body.
 
 GitHub's listing by label can lag a minute behind a create, so each parent
 this script creates is also recorded in agent/seed-created.tsv (class letter,
@@ -36,10 +37,12 @@ tab, issue number); a class the listing does not show yet is looked up there
 by number. The file is only a cache: deleting it is safe.
 
 Every gh call goes through nightly_report.gh(), which the tests replace;
-class D's translint run goes through run_translint(). Class G reads the C
-sources under .build/ (a worktree has none: the class is skipped there) and
-leaves out the names in scripts/non-targets.tsv and
-scripts/translate-blocked.tsv (name, issue, reason; may be missing).
+class D's translint run goes through run_translint(). Class B reads the
+candidate table of docs/idiomatic-survey.md and leaves out the rows whose gate
+column is not PASS. Class G reads the C sources under .build/ (a worktree has
+none: the class is skipped there) and leaves out the names in
+scripts/non-targets.tsv and scripts/translate-blocked.tsv (name, issue,
+reason; may be missing).
 """
 import argparse
 from collections import Counter
@@ -242,6 +245,73 @@ def class_a_instances(repo=None):
     return [(name, why) for _, name, why in sorted(ranked)]
 
 
+SURVEY = "docs/idiomatic-survey.md"
+SURVEY_HEADING = "## The candidates"
+SURVEY_COLUMNS = ["object", "structure", "where", "why it is natural there", "difficulty",
+                  "consumer checks", "consumer", "gate"]
+DIFFICULTY = ["small", "medium", "large"]
+
+
+def survey_rows(repo=None):
+    """[(object, structure, difficulty, consumer kind, gate)] of the survey's
+    candidate table. A remark after the difficulty, the kind or the gate
+    verdict is dropped."""
+    path = (repo or REPO) / SURVEY
+    lines = path.read_text().splitlines()
+    if SURVEY_HEADING not in lines:
+        raise RuntimeError(f"no \"{SURVEY_HEADING}\" section in {path}")
+    table = []
+    for line in lines[lines.index(SURVEY_HEADING) + 1:]:
+        if line.startswith("## "):
+            break
+        if line.startswith("|"):
+            cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+            table.append([cell.strip().strip("`") for cell in cells])
+    if len(table) < 3 or table[0] != SURVEY_COLUMNS:
+        raise RuntimeError(f"no candidate table under \"{SURVEY_HEADING}\" in {path}")
+    rows = []
+    for cells in table[2:]:
+        if len(cells) != len(SURVEY_COLUMNS):
+            raise RuntimeError(f"{path}: {len(cells)} cells in the row of {cells[0]!r}, "
+                               f"not {len(SURVEY_COLUMNS)}")
+        kind = "behaviour" if cells[5].startswith("behaviour") else "load only"
+        rows.append((cells[0], cells[1], cells[4].split(" ")[0], kind,
+                     cells[7].split(" ")[0]))
+    return rows
+
+
+def class_b_instances(repo=None):
+    """The survey's objects with no idiomatic variant yet; an object's best
+    row decides its place: easiest first, a consumer that checks behaviour
+    before one that only loads, then by name. Rows for an arena collection
+    are left out: they need an allocator (prozak/libarena-rs#3). So are rows
+    whose gate verdict is not PASS: with no passing oracle for the first
+    version, the variant cannot meet the class's done check."""
+    repo = repo or REPO
+    found = {}
+    for name, structure, difficulty, kind, gate in survey_rows(repo):
+        if structure.startswith("arena:") or gate != "PASS":
+            continue
+        if (repo / "progs" / "idiomatic" / f"{name}.rs").exists():
+            continue
+        if not (repo / "progs" / f"{name}.rs").exists():
+            continue
+        rank = DIFFICULTY.index(difficulty) if difficulty in DIFFICULTY else len(DIFFICULTY)
+        found.setdefault(name, []).append((rank, kind != "behaviour", structure,
+                                           f"{difficulty}, {kind}"))
+    ranked = []
+    for name, rows in found.items():
+        rank, load_only, _, how = min(rows)
+        structures = " + ".join(dict.fromkeys(row[2] for row in rows))
+        ranked.append((rank, load_only, name, f"{structures}, {how}"))
+    return [(name, why) for _, _, name, why in sorted(ranked)]
+
+
+def variant_files(name):
+    """The source of object NAME's idiomatic variant."""
+    return [f"progs/idiomatic/{name}.rs"]
+
+
 def run_translint(repo=None):
     """translint's stdout over the whole corpus (exit 1 = ERRORs, still a report)."""
     proc = subprocess.run(["python3", "scripts/translint.py"], cwd=repo or REPO,
@@ -362,7 +432,14 @@ def not_approved(letter):
     return instances
 
 
+def retired(letter, why):
+    def instances(repo=None):
+        raise NotImplementedError(f"class {letter} is retired ({why})")
+    return instances
+
+
 CLASSES = {c.letter: c for c in [
+    # Retired for now: the ranking, class_a_instances(), is kept but not wired.
     Class("A", "Task class A: clean-up that leaves the built object unchanged (#83)",
           ["One pull request per window, with up to 10 of the files listed below; "
            "never a behaviour change.",
@@ -370,10 +447,17 @@ CLASSES = {c.letter: c for c in [
            "md5 of its `rust_md5` in `qemu/gate/baseline.tsv`, before and after.",
            "No baseline row changes: an object whose md5 moves is not a clean-up; "
            "undo it or park it."],
-          class_a_instances, object_files, enabled=True, multi_pr=False, review="low"),
-    Class("B", "Task class B: idiomatic variants",
-          ["(not approved yet)", "(not approved yet)", "(not approved yet)"],
-          not_approved("B")),
+          retired("A", "decision 2026-12-25, #126"), object_files, enabled=False,
+          multi_pr=False, review="low"),
+    Class("B", "Task class B: idiomatic variants (#110)",
+          ["One variant per pull request: `progs/idiomatic/<name>.rs`; `progs/<name>.rs` is not "
+           "edited; same programs, sections, maps, globals and test tags.",
+           "Done: `scripts/accept.sh idiomatic/<name>` exits 0; a prover verdict other than "
+           "EQUIV is described, not hidden.",
+           "A variant that will not build, load or pass after two attempts is a finding: post "
+           "``Finding: `name` `` here with the smallest reproducer; do not bend it until it "
+           "passes."],
+          class_b_instances, variant_files, enabled=True, multi_pr=True),
     Class("C", "Task class C: Verus copies",
           ["(not approved yet)", "(not approved yet)", "(not approved yet)"],
           not_approved("C")),
@@ -702,7 +786,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true",
                     help="read, but write nothing: print what would be created or edited")
     ap.add_argument("--verbose", action="store_true", help="also print each new body")
-    ap.add_argument("--class", dest="classes", type=letters, metavar="A,D,F,G",
+    ap.add_argument("--class", dest="classes", type=letters, metavar="B,D,F,G",
                     help="the classes to seed (default: every enabled one)")
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT, metavar="N",
                     help=f"unticked instances listed per class (default {DEFAULT_LIMIT})")

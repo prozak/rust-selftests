@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import agent_seed as sd  # noqa: E402
 import nightly_report as nr  # noqa: E402
 
-A, D, F, G = sd.CLASSES["A"], sd.CLASSES["D"], sd.CLASSES["F"], sd.CLASSES["G"]
+A, B, D, F, G = (sd.CLASSES[letter] for letter in "ABDFG")
 
 
 class Gh:
@@ -90,10 +90,11 @@ def section(body, title):
 
 def test_marker_lines_are_exact():
     assert A.marker() == "<!-- agent-seed class=A review=low -->"
+    assert B.marker() == "<!-- agent-seed class=B -->"
     assert D.marker() == "<!-- agent-seed class=D review=low -->"
     assert F.marker() == "<!-- agent-seed class=F -->"
     assert G.marker() == "<!-- agent-seed class=G -->"
-    for cls in (A, D, F, G):
+    for cls in (A, B, D, F, G):
         assert sd.MARKER_RE.match(cls.marker()).group(1) == cls.letter
 
 
@@ -251,7 +252,7 @@ def run(monkeypatch, capsys, created):
     return go
 
 
-SOME = {"A": [("a1", "1 allow attribute")], "D": [("d1", "padding")],
+SOME = {"B": [("b1", "option-result, small, behaviour")], "D": [("d1", "padding")],
         "F": [("#7", "a finding"), ("f1", "BAIL: x")],
         "G": [("g1", "12 lines, 1 program, 0 failure tests")]}
 
@@ -262,17 +263,19 @@ def test_missing_parents_are_created_with_their_labels(run):
     creates = [(args, body) for args, body in gh.writes if args[1] == "create"]
     assert len(creates) == 4 and len(gh.writes) == 4
     by_title = {args[args.index("--title") + 1]: (args, body) for args, body in creates}
-    for cls, labels in [(A, ["auto-ok", "task-class"]),
+    for cls, labels in [(B, ["auto-ok", "task-class", "checklist"]),
                         (D, ["auto-ok", "task-class", "checklist"]),
                         (F, ["auto-ok", "task-class", "checklist"]),
                         (G, ["auto-ok", "task-class", "checklist"])]:
         args, body = by_title[cls.title]
         assert [args[i + 1] for i, a in enumerate(args) if a == "--label"] == labels
         assert body.splitlines()[0] == cls.marker()
+    # Only a class with several open pull requests gets the checklist label.
+    assert not A.multi_pr and A.labels() == ["auto-ok", "task-class"]
     # Without a parent there are no comments or pulls to read.
     assert [c[2] for c in gh.calls if c[0] == "api"] == [sd.PARENTS]
-    assert "class A: created https://github.com/o/r/issues/200" in out
-    assert "class A: 1 open, 0 ticked, 1 new, 0 newly ticked" in out
+    assert "class B: created https://github.com/o/r/issues/200" in out
+    assert "class B: 1 open, 0 ticked, 1 new, 0 newly ticked" in out
 
 
 def test_unchanged_body_writes_nothing(run):
@@ -296,16 +299,16 @@ def test_changed_body_is_edited_body_only(run):
 
 
 def test_parent_is_found_by_its_marker_line(run):
-    a_body = body_of(A, SOME["A"]).split("\n", 1)[1]
-    other = dict(number=5, labels=[], body="see <!-- agent-seed class=A review=low -->")
-    code, out, err, gh = run(["--class", "A"], instances=SOME,
-                             parents=[other, parent(140, A, a_body), parent(141, A, "x\n")])
+    d_body = body_of(D, SOME["D"]).split("\n", 1)[1]
+    other = dict(number=5, labels=[], body="see <!-- agent-seed class=D review=low -->")
+    code, out, err, gh = run(["--class", "D"], instances=SOME,
+                             parents=[other, parent(140, D, d_body), parent(141, D, "x\n")])
     assert code == 0, err
     assert gh.writes == [] and "#140 unchanged" in out
 
 
 def test_merged_pulls_and_comments_tick(run):
-    old = body_of(A, [("a1", "w"), ("a2", "w"), ("a3", "w"), ("a4", "w")])
+    old = body_of(D, [("a1", "w"), ("a2", "w"), ("a3", "w"), ("a4", "w")])
     pulls = [dict(number=50, merged_at="2026-12-01T00:00:00Z", head=dict(ref="auto/140-tidy")),
              dict(number=51, merged_at=None, head=dict(ref="auto/140-closed")),
              dict(number=52, merged_at="2026-12-02T00:00:00Z", head=dict(ref="auto/14-other")),
@@ -314,8 +317,8 @@ def test_merged_pulls_and_comments_tick(run):
              51: ["progs/a3.rs"], 52: ["progs/a3.rs"]}
     comments = {140: ["Parked by an unattended run: `a4` (the md5 moved)", "chatter"]}
     computed = [("a1", "w"), ("a2", "w"), ("a3", "w"), ("a4", "w")]
-    code, out, err, gh = run(["--class", "A"], instances={"A": computed},
-                             parents=[parent(140, A, old.split("\n", 1)[1])],
+    code, out, err, gh = run(["--class", "D"], instances={"D": computed},
+                             parents=[parent(140, D, old.split("\n", 1)[1])],
                              pulls=pulls, files=files, comments=comments)
     assert code == 0, err
     (args, body), = gh.writes
@@ -325,7 +328,7 @@ def test_merged_pulls_and_comments_tick(run):
     fetched = [c[2] for c in gh.calls if c[0] == "api"]
     assert "repos/{owner}/{repo}/pulls/51/files?per_page=100" not in fetched
     assert "repos/{owner}/{repo}/pulls/52/files?per_page=100" not in fetched
-    assert "class A: 1 open, 3 ticked, 0 new, 3 newly ticked" in out
+    assert "class D: 1 open, 3 ticked, 0 new, 3 newly ticked" in out
 
 
 def test_class_f_reads_no_pulls(run):
@@ -345,7 +348,8 @@ def test_dry_run_writes_nothing(run):
                              parents=[parent(130, D, old.split("\n", 1)[1])])
     assert code == 0, err
     assert gh.writes == [] and all(c[0] == "api" for c in gh.calls)
-    assert 'class A: would create an issue "' + A.title + '" (labels auto-ok, task-class)' in out
+    assert ('class B: would create an issue "' + B.title
+            + '" (labels auto-ok, task-class, checklist)') in out
     assert "class D: would edit #130" in out
     assert "class F: would create an issue" in out and "checklist" in out
     assert "class D: 1 open, 1 ticked, 1 new, 1 newly ticked" in out
@@ -353,13 +357,27 @@ def test_dry_run_writes_nothing(run):
 
 
 def test_disabled_class_asked_explicitly_exits_1(run):
-    code, out, err, gh = run(["--class", "B"])
-    assert code == 1 and "class B is not approved yet" in err
+    code, out, err, gh = run(["--class", "C"])
+    assert code == 1 and "class C is not approved yet" in err
     assert gh.writes == []
-    assert [c.letter for c in sd.CLASSES.values() if c.enabled] == ["A", "D", "F", "G"]
-    for letter in "BCE":
+    assert [c.letter for c in sd.CLASSES.values() if c.enabled] == ["B", "D", "F", "G"]
+    for letter in "ACE":
         with pytest.raises(NotImplementedError):
             sd.CLASSES[letter].instances()
+
+
+def test_retired_class_a_is_never_written(run):
+    # Its open issue lists something else than the tools would compute now.
+    old = body_of(A, [("gone", "1 allow attribute")]).split("\n", 1)[1]
+    parents = [parent(126, A, old)]
+    code, out, err, gh = run(["--class", "A"], parents=parents)
+    assert code == 1 and "agent-seed: class A is retired (decision 2026-12-25, #126)" in err
+    assert gh.writes == [] and out == ""
+    code, out, err, gh = run(instances=SOME, parents=parents)
+    assert code == 0 and "class A" not in out + err
+    assert [args[1] for args, _ in gh.writes] == ["create"] * 4
+    assert not any("126" in arg for call in gh.calls for arg in call)
+    assert A.title not in [args[args.index("--title") + 1] for args, _ in gh.writes]
 
 
 def test_unknown_class_is_a_usage_error(run, capsys):
@@ -369,9 +387,9 @@ def test_unknown_class_is_a_usage_error(run, capsys):
 
 
 def test_one_failing_class_does_not_stop_the_others(run):
-    code, out, err, gh = run(instances=dict(SOME, A=RuntimeError("translint: exit 2")))
+    code, out, err, gh = run(instances=dict(SOME, B=RuntimeError("translint: exit 2")))
     assert code == 1
-    assert "agent-seed: class A skipped: translint: exit 2" in err
+    assert "agent-seed: class B skipped: translint: exit 2" in err
     titles = [args[args.index("--title") + 1] for args, _ in gh.writes]
     assert titles == [D.title, F.title, G.title]
 
@@ -456,16 +474,16 @@ def test_listing_caught_up_drops_the_entry_without_a_get(run, created):
 
 def test_dry_run_reads_the_state_file_and_leaves_it(run, created):
     created.parent.mkdir()
-    created.write_text("D\t200\nA\t201\n")
+    created.write_text("D\t200\nG\t201\n")
     old = body_of(D, [("d0", "big-hex")])
-    code, out, err, gh = run(["--dry-run", "--class", "A,D"], instances=SOME,
+    code, out, err, gh = run(["--dry-run", "--class", "G,D"], instances=SOME,
                              issues={200: dict(number=200, state="open", body=old)})
     assert code == 0, err
     assert gh.writes == [] and all(c[0] == "api" for c in gh.calls)
     assert "class D: would edit #200" in out and "class D: would create" not in out
-    # A's entry is a 404 and would be dropped, but a dry run writes nothing.
-    assert "class A: would create" in out
-    assert created.read_text() == "D\t200\nA\t201\n"
+    # G's entry is a 404 and would be dropped, but a dry run writes nothing.
+    assert "class G: would create" in out
+    assert created.read_text() == "D\t200\nG\t201\n"
 
 
 @pytest.mark.parametrize("status", ["HTTP 502", "gh: Forbidden (HTTP 403)"])
@@ -603,6 +621,104 @@ def test_item_splitter_skips_strings_comments_and_nested_items():
         "const A: u32 = 1;", "pub struct S { x: [u8; 4] }", "struct T(u32);",
         "pub(crate) enum E { A = 1, B }", "const S2: S = S { x: [0; 4] };",
         "type P = *mut u8;"]
+
+
+# --- class B: idiomatic variants --------------------------------------------
+
+SURVEY = """# Survey
+
+| object | structure |
+|---|---|
+| `elsewhere` | `slice-iter` |
+
+## The candidates
+
+Sorted by object.
+
+| object | structure | where | why it is natural there | difficulty | consumer checks | consumer | gate |
+|---|---|---|---|---|---|---|---|
+| `both` | `arena:HashMap` | f.rs:1 | x | small | behaviour | t.c | PASS |
+| `both` | `maybeuninit` | f.rs:1 | x | large | behaviour | t.c | PASS |
+| `done` | `slice-iter` | f.rs:1 | x | small | behaviour | t.c | PASS |
+| `heap` | `arena:BTreeMap` | f.rs:1 | x | small | behaviour | t.c | PASS |
+| `load` | `slice-iter` | f.rs:1 | x | small | load only (runs) | t.c | PASS |
+| `mid` | `enum-data` | f.rs:1 | a \\| b | medium (bounds) | behaviour | t.c | PASS (1 SKIPPED) |
+| `no_oracle` | `slice-iter` | f.rs:1 | x | small | behaviour | tool.c | NO-ORACLE (no consumer) |
+| `two` | `enum-data` | f.rs:1 | x | medium | load only | t.c | PASS |
+| `two` | `option-result` | f.rs:1 | x | small | behaviour (err == 0) | t.c | PASS |
+| `untranslated` | `slice-iter` | f.rs:1 | x | small | behaviour | t.c | PASS |
+| `zero` | `slice-iter` | f.rs:1 | x | small | behaviour | t.c | PASS |
+
+## Later
+
+| `later` | `slice-iter` | f.rs:1 | x | small | behaviour | t.c | PASS |
+"""
+
+
+@pytest.fixture
+def survey(tmp_path):
+    write(tmp_path, "docs/idiomatic-survey.md", SURVEY)
+    for name in ("both", "done", "elsewhere", "heap", "later", "load", "mid", "no_oracle",
+                 "two", "zero"):
+        write(tmp_path, f"progs/{name}.rs", "// first version\n")
+    write(tmp_path, "progs/idiomatic/done.rs", "// variant\n")
+    return tmp_path
+
+
+def test_class_b_instances_from_the_survey(survey, monkeypatch):
+    # `no_oracle` is translated and has no variant, but its gate row is not PASS.
+    want = [
+        ("two", "enum-data + option-result, small, behaviour"),
+        ("zero", "slice-iter, small, behaviour"),
+        ("load", "slice-iter, small, load only"),
+        ("mid", "enum-data, medium, behaviour"),
+        ("both", "maybeuninit, large, behaviour"),
+    ]
+    assert sd.class_b_instances(survey) == want
+    monkeypatch.setattr(sd, "REPO", survey)
+    assert sd.class_b_instances() == want
+
+
+@pytest.mark.parametrize("text, message", [
+    ("# Survey\n", "no \"## The candidates\" section"),
+    ("## The candidates\n\nNothing.\n\n## Later\n" + SURVEY.split("Sorted by object.")[1],
+     "no candidate table"),
+    (SURVEY.replace("| difficulty | consumer checks |", "| consumer checks | difficulty |"),
+     "no candidate table"),
+    (SURVEY.replace("| `zero` | `slice-iter` |", "| `zero` |"), "7 cells in the row of 'zero'"),
+], ids=["no-heading", "no-table", "other-columns", "short-row"])
+def test_class_b_unreadable_survey_raises(survey, text, message):
+    write(survey, "docs/idiomatic-survey.md", text)
+    with pytest.raises(RuntimeError, match=message):
+        sd.class_b_instances(survey)
+
+
+def test_class_b_without_a_survey_skips_the_class(run, monkeypatch, tmp_path):
+    monkeypatch.setattr(sd, "REPO", tmp_path)
+    old = body_of(B, SOME["B"]).split("\n", 1)[1]
+    code, out, err, gh = run(["--class", "B,D"], instances={"D": SOME["D"]},
+                             parents=[parent(170, B, old)])
+    assert code == 1 and "agent-seed: class B skipped:" in err and "idiomatic-survey.md" in err
+    assert [args[args.index("--title") + 1] for args, _ in gh.writes] == [D.title]
+
+
+def test_class_b_merged_variant_is_ticked(run, survey, monkeypatch):
+    # The merged pull request added progs/idiomatic/done.rs; the one that
+    # changed only the first version of `zero` ticks nothing.
+    monkeypatch.setattr(sd, "REPO", survey)
+    assert B.files("done") == ["progs/idiomatic/done.rs"]
+    old = body_of(B, [("done", "slice-iter, small, behaviour")]).split("\n", 1)[1]
+    pulls = [dict(number=70, merged_at="2026-12-26T00:00:00Z", head=dict(ref="auto/170-done")),
+             dict(number=71, merged_at="2026-12-27T00:00:00Z", head=dict(ref="auto/170-zero"))]
+    files = {70: ["progs/idiomatic/done.rs", "qemu/gate/baseline.tsv"], 71: ["progs/zero.rs"]}
+    code, out, err, gh = run(["--class", "B"], parents=[parent(170, B, old)],
+                             pulls=pulls, files=files)
+    assert code == 0, err
+    (args, body), = gh.writes
+    assert args == ["issue", "edit", "170"]
+    assert "Full rules: docs/agent-task-classes.md, class B." in body.splitlines()
+    assert section(body, "Done") == ["- [x] `done`: slice-iter, small, behaviour (merged #70)"]
+    assert "- [ ] `zero`: slice-iter, small, behaviour" in section(body, "Instances")
 
 
 # --- class D: translint -----------------------------------------------------

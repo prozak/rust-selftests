@@ -27,30 +27,41 @@ Rules for every class:
   tried, the error text and what a person must decide. The label of the parent issue stays.
   `OUTCOME: parked #<parent>`.
 - A class issue labelled `checklist` may have several open pull requests at once, one per
-  instance. One without it (class A) has one open pull request at a time.
+  instance. One without it has one open pull request at a time. Live classes: B, D, F, G
+  (E is hand-written lists); A is retired, C not approved.
 
-## A. Clean-up that leaves the built object unchanged (#83)
+## A. Clean-up that leaves the built object unchanged (#83): RETIRED (2026-12-25, #126)
 
-- **Instance:** one translation file, ranked by `agent_seed.py` (copied definitions,
-  `allow` attributes, `unsafe` count). Generated files and `progs/idiomatic/` are not
-  instances.
-- **Work:** shared definitions in place of copies, formatting, fewer `unsafe` blocks,
-  dropped `#![allow]` lines that are no longer needed. Nothing that changes behaviour.
-- **Batch:** ONE pull request per window, with up to 10 files from the top of the list;
-  while it is open the class is passed over.
-- **Done check:** for every file in the batch the md5 of `bld/<name>.bpf.o` after the
-  change equals its `rust_md5` in `qemu/gate/baseline.tsv`, and `scripts/accept.sh <names>`
-  exits 0. No baseline row changes: a pull request of this class that touches a baseline
-  file is wrong.
-- **Never:** keep a file in the batch whose object changed. Take the change back for that
-  file (it stays unticked) or, when the reason is worth a person's look, park it.
-- **A shared definition** goes where TRANSLATING.md says shared code lives; a new shared
-  file used by fewer than three translations is not worth it.
+The done check was the md5 of the whole `bld/<name>.bpf.o`, and any real clean-up moves the
+debug sections (line numbers, source text) even when no instruction changes; the
+measurements are in the parked note on #126. The bit-for-bit rule is not loosened for
+unattended runs. Shared type definitions, one home per family of tests, become a separate
+attended design task. `agent_seed.py` no longer creates or refreshes this class's issue (its
+ranking code is kept, unused).
 
-## B. Idiomatic variant (#110): NOT APPROVED YET
+## B. Idiomatic variant (#110)
 
-Waits for the pilot #122. Instances will come from the survey (#112); done check
-`scripts/accept.sh idiomatic/<n>`; a variant that will not build, load or pass is a finding.
+A second version of a translated test, written with natural Rust data structures. The pilot
+#122 passed (three variants).
+
+- **Instance:** one object from the candidate table of `docs/idiomatic-survey.md` (#112)
+  that has no `progs/idiomatic/<n>.rs` yet and whose first version is PASS in the survey's
+  gate column; small ones whose consumer checks behaviour come first. The line names the
+  structures the survey saw. Arena collections are left out until prozak/libarena-rs#3.
+- **Work:** one `translator` writes `progs/idiomatic/<n>.rs` by TRANSLATING.md "Idiomatic
+  variants". `progs/<n>.rs` is not edited; same programs, sections, maps, globals and test
+  tags. The header comment says what replaced what, what stayed C-shaped and why, and what
+  the original tested that the variant no longer does.
+- **Pull request:** one variant each, branch `auto/<parent>-<n>`. It reports the `unsafe`
+  count and the instruction count per program for C, first version and variant.
+- **Done check:** `scripts/accept.sh idiomatic/<n>` exits 0. The pull request adds the
+  `idiomatic/<n>` baseline rows and changes no other row. A prover verdict other than EQUIV
+  is described with the reason, not hidden.
+- **Finding:** a variant that will not build, load or pass after two attempts is a result: a
+  comment on the parent issue that contains ``Finding: `<n>` ``, then the smallest
+  reproducer and where the bug is (rustc, LLVM BPF backend, our build passes, the
+  verifier). No pull request. `OUTCOME: commented #<parent>`.
+- **Never:** bend the variant until it passes; use an allocator or `alloc` collections.
 
 ## C. Verus copy (#111): NOT APPROVED YET
 

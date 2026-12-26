@@ -154,8 +154,8 @@ Claude session has its cwd in the project (a hand start from inside it
 passes; `agent/observer-ok` allows windows beside a session that only reads),
 the nightly or a gate runs, or the checkout is not a clean `main`.
 Task classes (`docs/agent-task-classes.md`): class issues kept by
-`scripts/agent_seed.py`, run by the nightly; A, D, F, G live, B and C not
-approved; `scripts/translate-blocked.tsv` keeps known-blocked objects out of G.
+`scripts/agent_seed.py`, run by the nightly; B, D, F, G live, A retired, C
+not approved; `scripts/translate-blocked.tsv` keeps known-blocked objects out of G.
 Files: `agent/<stamp>/<n>.{jsonl,meta,stderr}`, `agent/runs.tsv`; report: one
 comment on #31 per window, trouble on the open `agent-run` issue. Stop it all:
 `scripts/agent-install.sh --uninstall`; a running window:

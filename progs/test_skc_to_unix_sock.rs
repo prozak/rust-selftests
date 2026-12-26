@@ -26,6 +26,7 @@
 // `bpf_probe_read_kernel`, not a direct load: once arithmetic leaves the
 // `#[btf]`-relocated chain the pointer is an ordinary scalar to the
 // verifier, not a trusted `PTR_TO_BTF_ID`.
+// translint: allow(core-field) — `unix_address::name` is a flexible array member the pipeline cannot relocate; offset 8 confirmed with pahole
 
 use core::ffi::c_void;
 

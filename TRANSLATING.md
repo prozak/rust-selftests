@@ -820,6 +820,26 @@ The pass over the instructions is linear and knows no paths, so check a
 finding in the disassembly before acting on it;
 `// translint: allow(zero-init:<program>)` silences one program.
 
+translint's `core-field` class compares the CO-RE relocations of both
+compiled objects. Where the C finds a struct field by name (a field
+byte-offset relocation) and no field relocation of the Rust object names that
+member, it warns: the Rust may read the field at a fixed offset, which is
+wrong on a kernel with another layout, and neither the gate nor the prover
+sees it (#213). Read the field through a `#[btf]` struct. Any Rust relocation
+with the member in its path counts, whatever its root struct and section;
+array indices, anonymous steps and `___suffix` flavours are left out. Not
+reported: UAPI structs; the struct a program takes as its context, and the
+two of `CORE_FIELD_CONTEXT` (`pt_regs`, `bpf_nf_ctx`); bitfields (the anchor
+byte); an access at byte 0 of its root, which a cast to the first member also
+gives; `bpf_iter_meta` (left open in #213); and the program's own memory or a
+wire format, by struct name in `CORE_FIELD_OWNED` in `scripts/translint.py`.
+Byte 0 must hold in the C object and in the pinned kernel's BTF
+(`VMLINUX_BTF`): a cut-down local `struct bpf_map { int id; }` has `id` at 0,
+the kernel at 84, and a struct the kernel lacks is reported. Without that
+file the C object's offset alone decides, and a NOTE at the end says so. A read that has to stay at
+a fixed offset gets `// translint: allow(core-field)` and the reason;
+`// translint: allow(core-field:<section>)` silences one C section.
+
 When the C consumer requires a plain `char` array (for example a string
 assertion compiled with `-Werror=pointer-sign`), declare byte storage with
 `u8` and add `// BTF_C_CHAR: u8` on its own line. The BTF normalizer then

@@ -20,6 +20,7 @@
 // `sun_path` at byte 2 of `sockaddr_un`). Reads through that hand-computed
 // address use `bpf_probe_read_kernel`, matching the C's direct load through
 // a stable UAPI struct layout.
+// translint: allow(core-field) — `unix_address::name` is a flexible array member the pipeline cannot relocate; offset 8 confirmed with pahole
 
 use core::ffi::c_void;
 

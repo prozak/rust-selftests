@@ -32,6 +32,7 @@ const SO_SNDBUF: i32 = 7;
 
 // offsetof(struct unix_address, name): refcount_t refcnt (4 bytes) + int len
 // (4 bytes), no padding.
+// translint: allow(core-field) — `unix_address::name` is a flexible array member the pipeline cannot relocate; offset 8 confirmed with pahole (test_skc_to_unix_sock.rs)
 const NAME_OFFSET: usize = 8;
 // offsetof(struct sockaddr_un, sun_path): __kernel_sa_family_t sun_family is
 // 2 bytes, no padding.

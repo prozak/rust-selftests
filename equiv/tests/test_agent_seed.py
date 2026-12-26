@@ -655,9 +655,22 @@ Sorted by object.
 """
 
 
+def gate_baseline(repo, **verdicts):
+    """A gate baseline with one row per NAME=VERDICT."""
+    write(repo, "qemu/gate/baseline.tsv",
+          "# name\trust_md5\tc_md5\tenv_md5\tverdict\tseconds\tsummary\n"
+          + "".join(f"{name}\tr\tc\te\t{verdict}\t4\tSummary: x\n"
+                    for name, verdict in verdicts.items()))
+
+
+GATE = dict.fromkeys(("both", "done", "elsewhere", "heap", "later", "load", "mid", "two",
+                      "untranslated", "zero"), "PASS") | {"no_oracle": "NO-ORACLE"}
+
+
 @pytest.fixture
 def survey(tmp_path):
     write(tmp_path, "docs/idiomatic-survey.md", SURVEY)
+    gate_baseline(tmp_path, **GATE)
     for name in ("both", "done", "elsewhere", "heap", "later", "load", "mid", "no_oracle",
                  "two", "zero"):
         write(tmp_path, f"progs/{name}.rs", "// first version\n")
@@ -666,7 +679,7 @@ def survey(tmp_path):
 
 
 def test_class_b_instances_from_the_survey(survey, monkeypatch):
-    # `no_oracle` is translated and has no variant, but its gate row is not PASS.
+    # `no_oracle` is translated and has no variant, but its baseline row is not PASS.
     want = [
         ("two", "enum-data + option-result, small, behaviour"),
         ("zero", "slice-iter, small, behaviour"),
@@ -677,6 +690,69 @@ def test_class_b_instances_from_the_survey(survey, monkeypatch):
     assert sd.class_b_instances(survey) == want
     monkeypatch.setattr(sd, "REPO", survey)
     assert sd.class_b_instances() == want
+
+
+def class_b_names(repo):
+    return [name for name, _ in sd.class_b_instances(repo)]
+
+
+def test_class_b_takes_the_verdict_from_the_gate_baseline(survey):
+    # The survey says PASS for `two`, `zero` and `load`, NO-ORACLE for `no_oracle`.
+    gate = GATE | {"two": "FAIL", "zero": "NO-ORACLE", "no_oracle": "PASS"}
+    del gate["load"]
+    gate_baseline(survey, **gate)
+    assert class_b_names(survey) == ["no_oracle", "mid", "both"]
+
+
+def test_class_b_leaves_out_a_generated_first_version(survey):
+    write(survey, "progs/zero.rs", "// Translation, GENERATED\n// by scripts/naked_gen.py\n"
+          "include!(\"hand/zero.rs\");\n")
+    assert class_b_names(survey) == ["two", "load", "mid", "both"]
+
+
+@pytest.mark.parametrize("text", [None, "", "# name\trust_md5\n"],
+                         ids=["missing", "empty", "header-only"])
+def test_class_b_without_a_gate_baseline_skips_the_class(run, survey, monkeypatch, text):
+    path = survey / "qemu/gate/baseline.tsv"
+    if text is None:
+        path.unlink()
+    else:
+        path.write_text(text)
+    with pytest.raises(RuntimeError, match="gate baseline"):
+        sd.class_b_instances(survey)
+    monkeypatch.setattr(sd, "REPO", survey)
+    old = body_of(B, [("zero", "w")]).split("\n", 1)[1]
+    code, out, err, gh = run(["--class", "B"], parents=[parent(170, B, old)])
+    assert code == 1 and "agent-seed: class B skipped:" in err and gh.writes == []
+
+
+VARIANT_MARKS = ["Finding: `idiomatic/x` in rustc", "Parked by an unattended run: `idiomatic/y`",
+                 "Finding: `z`"]
+
+
+def test_class_b_marks_count_under_the_variants_name(run):
+    computed = [("w", "s"), ("x", "s"), ("y", "s"), ("z", "s")]
+    old = body_of(B, computed).split("\n", 1)[1]
+    code, out, err, gh = run(["--class", "B"], instances={"B": computed},
+                             parents=[parent(170, B, old)], comments={170: VARIANT_MARKS})
+    assert code == 0, err
+    (args, body), = gh.writes
+    assert section(body, "Instances") == ["- [ ] `w`: s"]
+    assert section(body, "Done") == ["- [x] `x`: s (finding posted)", "- [x] `y`: s (parked)",
+                                     "- [x] `z`: s (finding posted)"]
+
+
+def test_other_classes_keep_the_variants_name_in_marks(run):
+    # Class D lists `x` and its variant as two instances.
+    computed = [("x", "s"), ("idiomatic/x", "s"), ("y", "s")]
+    old = body_of(D, computed).split("\n", 1)[1]
+    code, out, err, gh = run(["--class", "D"], instances={"D": computed},
+                             parents=[parent(130, D, old)], comments={130: VARIANT_MARKS})
+    assert code == 0, err
+    (args, body), = gh.writes
+    assert section(body, "Instances") == ["- [ ] `x`: s", "- [ ] `y`: s"]
+    assert section(body, "Done") == ["- [x] `idiomatic/x`: s (finding posted)"]
+    assert [c.letter for c in sd.CLASSES.values() if c.mark_prefix] == ["B"]
 
 
 @pytest.mark.parametrize("text, message", [

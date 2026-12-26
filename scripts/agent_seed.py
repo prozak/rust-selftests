@@ -38,11 +38,11 @@ by number. The file is only a cache: deleting it is safe.
 
 Every gh call goes through nightly_report.gh(), which the tests replace;
 class D's translint run goes through run_translint(). Class B reads the
-candidate table of docs/idiomatic-survey.md and leaves out the rows whose gate
-column is not PASS. Class G reads the C sources under .build/ (a worktree has
-none: the class is skipped there) and leaves out the names in
-scripts/non-targets.tsv and scripts/translate-blocked.tsv (name, issue,
-reason; may be missing).
+candidate table of docs/idiomatic-survey.md and leaves out generated first
+versions and objects that are not PASS in qemu/gate/baseline.tsv. Class G reads
+the C sources under .build/ (a worktree has none: the class is skipped there)
+and leaves out the names in scripts/non-targets.tsv and
+scripts/translate-blocked.tsv (name, issue, reason; may be missing).
 """
 import argparse
 from collections import Counter
@@ -76,11 +76,15 @@ MAX_WHY = 300
 
 
 class Class:
+    """MARK_PREFIX: what a name in a comment mark may carry in front of the
+    instance's name (comment_marks() drops it)."""
+
     def __init__(self, letter, title, rules, instances, files=None,
-                 enabled=False, multi_pr=False, review=None):
+                 enabled=False, multi_pr=False, review=None, mark_prefix=""):
         self.letter, self.title, self.rules = letter, title, rules
         self.instances, self.files = instances, files
         self.enabled, self.multi_pr, self.review = enabled, multi_pr, review
+        self.mark_prefix = mark_prefix
 
     def marker(self):
         review = f" review={self.review}" if self.review else ""
@@ -253,9 +257,9 @@ DIFFICULTY = ["small", "medium", "large"]
 
 
 def survey_rows(repo=None):
-    """[(object, structure, difficulty, consumer kind, gate)] of the survey's
-    candidate table. A remark after the difficulty, the kind or the gate
-    verdict is dropped."""
+    """[(object, structure, difficulty, consumer kind)] of the survey's
+    candidate table. A remark after the difficulty or the kind is dropped. The
+    gate column is not returned: it is a snapshot (see gate_verdicts())."""
     path = (repo or REPO) / SURVEY
     lines = path.read_text().splitlines()
     if SURVEY_HEADING not in lines:
@@ -275,26 +279,50 @@ def survey_rows(repo=None):
             raise RuntimeError(f"{path}: {len(cells)} cells in the row of {cells[0]!r}, "
                                f"not {len(SURVEY_COLUMNS)}")
         kind = "behaviour" if cells[5].startswith("behaviour") else "load only"
-        rows.append((cells[0], cells[1], cells[4].split(" ")[0], kind,
-                     cells[7].split(" ")[0]))
+        rows.append((cells[0], cells[1], cells[4].split(" ")[0], kind))
     return rows
+
+
+GATE_BASELINE = "qemu/gate/baseline.tsv"
+
+
+def gate_verdicts(repo=None):
+    """{object: verdict} of the gate baseline. A file that cannot be read or
+    has no row is an error: taken as empty, it would tick every instance."""
+    path = (repo or REPO) / GATE_BASELINE
+    try:
+        text = path.read_text(errors="replace")
+    except OSError as exc:
+        raise RuntimeError(f"no gate baseline: {exc}") from exc
+    verdicts = {}
+    for line in text.splitlines():
+        cells = line.split("\t")
+        if not line.startswith("#") and len(cells) >= 5:
+            verdicts[cells[0]] = cells[4]
+    if not verdicts:
+        raise RuntimeError(f"no rows in the gate baseline {path}")
+    return verdicts
 
 
 def class_b_instances(repo=None):
     """The survey's objects with no idiomatic variant yet; an object's best
     row decides its place: easiest first, a consumer that checks behaviour
     before one that only loads, then by name. Rows for an arena collection
-    are left out: they need an allocator (prozak/libarena-rs#3). So are rows
-    whose gate verdict is not PASS: with no passing oracle for the first
-    version, the variant cannot meet the class's done check."""
+    are left out: they need an allocator (prozak/libarena-rs#3). So are objects
+    whose row in the gate baseline is missing or not PASS: with no passing
+    oracle for the first version, the variant cannot meet the class's done
+    check. So are generated first versions (scripts/naked_gen.py), which
+    include! their bodies: a variant of those has no defined layout."""
     repo = repo or REPO
+    rows, verdicts = survey_rows(repo), gate_verdicts(repo)
     found = {}
-    for name, structure, difficulty, kind, gate in survey_rows(repo):
-        if structure.startswith("arena:") or gate != "PASS":
+    for name, structure, difficulty, kind in rows:
+        if structure.startswith("arena:") or verdicts.get(name) != "PASS":
             continue
         if (repo / "progs" / "idiomatic" / f"{name}.rs").exists():
             continue
-        if not (repo / "progs" / f"{name}.rs").exists():
+        first = repo / "progs" / f"{name}.rs"
+        if not first.exists() or is_generated(first.read_text(errors="replace")):
             continue
         rank = DIFFICULTY.index(difficulty) if difficulty in DIFFICULTY else len(DIFFICULTY)
         found.setdefault(name, []).append((rank, kind != "behaviour", structure,
@@ -455,9 +483,10 @@ CLASSES = {c.letter: c for c in [
            "Done: `scripts/accept.sh idiomatic/<name>` exits 0; a prover verdict other than "
            "EQUIV is described, not hidden.",
            "A variant that will not build, load or pass after two attempts is a finding: post "
-           "``Finding: `name` `` here with the smallest reproducer; do not bend it until it "
-           "passes."],
-          class_b_instances, variant_files, enabled=True, multi_pr=True),
+           "``Finding: `name` `` here (the bare object name; `idiomatic/<name>` is accepted "
+           "too) with the smallest reproducer; do not bend it until it passes."],
+          class_b_instances, variant_files, enabled=True, multi_pr=True,
+          mark_prefix="idiomatic/"),
     Class("C", "Task class C: Verus copies",
           ["(not approved yet)", "(not approved yet)", "(not approved yet)"],
           not_approved("C")),
@@ -701,18 +730,19 @@ def merged_pulls(cls, number, names):
     return merged
 
 
-def comment_marks(number):
+def comment_marks(number, prefix=""):
     """{name: "parked" | "finding posted"} from the comments on issue NUMBER
-    (a later comment overrides an earlier one)."""
+    (a later comment overrides an earlier one); a leading PREFIX is dropped
+    from each name."""
     if number is None:
         return {}
     marks = {}
     for comment in aq.listed(f"repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100"):
         body = (comment.get("body") or "") if isinstance(comment, dict) else ""
         for name in PARKED_RE.findall(body):
-            marks[name] = "parked"
+            marks[name.removeprefix(prefix)] = "parked"
         for name in FINDING_RE.findall(body):
-            marks[name] = "finding posted"
+            marks[name.removeprefix(prefix)] = "finding posted"
     return marks
 
 
@@ -745,7 +775,7 @@ def seed(cls, parents, args):
     number, old = parents.get(cls.letter, (None, ""))
     names = [n for n, _ in parse_body(old)[0]] + [n for n, _ in computed]
     merged = merged_pulls(cls, number, list(dict.fromkeys(names)))
-    marks = comment_marks(number)
+    marks = comment_marks(number, cls.mark_prefix)
     result = reconcile(cls, old, computed, merged, marks, args.limit)
     for warning in result.warnings:
         print(f"agent-seed: {warning}", file=sys.stderr)

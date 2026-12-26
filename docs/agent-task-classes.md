@@ -45,9 +45,10 @@ A second version of a translated test, written with natural Rust data structures
 #122 passed (three variants).
 
 - **Instance:** one object from the candidate table of `docs/idiomatic-survey.md` (#112)
-  that has no `progs/idiomatic/<n>.rs` yet and whose first version is PASS in the survey's
-  gate column; small ones whose consumer checks behaviour come first. The line names the
-  structures the survey saw. Arena collections are left out until prozak/libarena-rs#3.
+  that has no `progs/idiomatic/<n>.rs` yet and whose first version is PASS in
+  `qemu/gate/baseline.tsv`; small ones whose consumer checks behaviour come first. The line
+  names the structures the survey saw. Generated objects (`progs/<n>.rs` written by
+  `scripts/naked_gen.py`) are left out, and arena collections until prozak/libarena-rs#3.
 - **Work:** one `translator` writes `progs/idiomatic/<n>.rs` by TRANSLATING.md "Idiomatic
   variants". `progs/<n>.rs` is not edited; same programs, sections, maps, globals and test
   tags. The header comment says what replaced what, what stayed C-shaped and why, and what
@@ -60,7 +61,8 @@ A second version of a translated test, written with natural Rust data structures
 - **Finding:** a variant that will not build, load or pass after two attempts is a result: a
   comment on the parent issue that contains ``Finding: `<n>` ``, then the smallest
   reproducer and where the bug is (rustc, LLVM BPF backend, our build passes, the
-  verifier). No pull request. `OUTCOME: commented #<parent>`.
+  verifier). The name in the mark is the bare object name, as listed (`idiomatic/<n>` is
+  accepted too, also when parking). No pull request. `OUTCOME: commented #<parent>`.
 - **Never:** bend the variant until it passes; use an allocator or `alloc` collections.
 
 ## C. Verus copy (#111): NOT APPROVED YET

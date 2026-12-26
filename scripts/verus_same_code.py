@@ -13,13 +13,20 @@ verus/<n>.rs (docs/verus-feasibility.md).
       #[verifier::external_body] or its cfg_attr form) are allowed only in
       verus/specs.rs and inside a function that has a
       `// VERUS_TRUSTED: <reason>` line directly above it (above its
-      attributes). Two more ways out of the proof are findings:
-      `verifier::external` (or `verifier(external)`) on anything, also in a
-      VERUS_TRUSTED function, since it drops the item from Verus together
-      with its contract; and a `fn` item with neither `verus_verify` among
-      its attributes (plain or `cfg_attr(verus_keep_ghost, ...)`) nor a
-      VERUS_TRUSTED line, since Verus skips it silently. Inside a
-      `verus! { ... }` block Verus checks every fn, so no mark is needed.
+      attributes). Three more ways out of the proof are findings:
+      (a) `verifier::external`, or `external` anywhere in a `verifier(...)`
+      list, on anything, also in a VERUS_TRUSTED function, since it drops
+      the item from Verus together with its contract;
+      (b) a `fn` item with neither a bare `verus_verify` among its attributes
+      (plain or `cfg_attr(verus_keep_ghost, ...)`) nor a VERUS_TRUSTED line,
+      since Verus skips it silently. `verus_verify(...)` with arguments does
+      not count, and is itself a finding on anything. Inside a
+      `verus! { ... }` block Verus checks every fn, so no mark is needed;
+      (c) `cfg!(...)`, and any `#[cfg(...)]` other than
+      `#[cfg(verus_keep_ghost)]`, anywhere, since it can hide code from
+      Verus. The one exception is `#[cfg(not(verus_keep_ghost))]` on
+      `bpf_object!`. A `cfg(...)` listed in a `cfg_attr(...)` is never
+      allowed.
       Prints the count of trusted wrappers per file; exits 1 on any finding.
 """
 import argparse
@@ -39,10 +46,16 @@ FN = re.compile(r'^\s*(pub(\([^)]*\))?\s+)?'
 # pointer type has no name after `fn`.
 FN_ITEM = re.compile(r'\b(?:(?:pub(?:\s*\([^)]*\))?|const|async|unsafe|safe|default|'
                      r'extern(?:\s*"[^"]*")?)\s+)*fn\s+([\w$][\w$#]*)')
-EXTERNAL = re.compile(r'\bverifier\s*(?:::|\()\s*external\b')
+EXTERNAL = re.compile(r'\bverifier\s*(?:::\s*external\b|(\())')
 VERUS_BLOCK = re.compile(r'\bverus!\s*([{(\[])')
-VERIFY = re.compile(r'\s*verus_verify\b')
+VERIFY = re.compile(r'verus_verify\b')
 GHOST_ATTR = re.compile(r'\s*cfg_attr\s*\(\s*verus_keep_ghost\s*,(.*)\)\s*$', re.S)
+ATTR = re.compile(r'#\s*(!?)\s*(\[)')
+CFG = re.compile(r'cfg\s*\(')
+CFG_ATTR = re.compile(r'\s*cfg_attr\s*(\()')
+CFG_MACRO = re.compile(r'\bcfg\s*!\s*([{(\[])')
+BPF_OBJECT = re.compile(r'\s*bpf_object\s*!')
+OUTER_ATTR = re.compile(r'\s*#\s*(\[)')
 INSN = re.compile(r'^\s*\d+:')
 RAW_STR = re.compile(r'(b?r)(#*)"')
 CHAR_LIT = re.compile(r"'(\\.[^']*|[^'\\])'")
@@ -201,17 +214,36 @@ def function_end(code, line):
     return len(code) - 1
 
 
+def closing(flat, pos):
+    """The position of the bracket closing the one at `pos`, or None."""
+    opening, depth = flat[pos], 0
+    close = {'{': '}', '(': ')', '[': ']'}[opening]
+    for i in range(pos, len(flat)):
+        depth += (flat[i] == opening) - (flat[i] == close)
+        if depth == 0:
+            return i
+    return None
+
+
+def top_items(text):
+    """[(offset, item)] of a comma-separated list, split outside any bracket."""
+    items, depth, start = [], 0, 0
+    for i, c in enumerate(text + ','):
+        depth += (c in '([{') - (c in ')]}')
+        if c == ',' and (depth == 0 or i == len(text)):
+            item = text[start:i]
+            items.append((start + len(item) - len(item.lstrip()), item.strip()))
+            start = i + 1
+    return items
+
+
 def verus_blocks(flat):
     """[(start, end)] of the `verus! { ... }` blocks in the joined code."""
     blocks = []
     for m in VERUS_BLOCK.finditer(flat):
-        opening, depth = m[1], 0
-        closing = {'{': '}', '(': ')', '[': ']'}[opening]
-        for i in range(m.start(1), len(flat)):
-            depth += (flat[i] == opening) - (flat[i] == closing)
-            if depth == 0:
-                blocks.append((m.start(1), i))
-                break
+        end = closing(flat, m.start(1))
+        if end is not None:
+            blocks.append((m.start(1), end))
     return blocks
 
 
@@ -235,18 +267,84 @@ def attributes_before(flat, pos):
 
 
 def is_verified(attribute):
-    """Whether an attribute's contents are `verus_verify`, or a
+    """Whether an attribute's contents are a bare `verus_verify`, or a
     `cfg_attr(verus_keep_ghost, ...)` with it as one of the listed items."""
     m = GHOST_ATTR.match(attribute)
+    items = [item for _, item in top_items(m[1])] if m else [attribute.strip()]
+    return 'verus_verify' in items
+
+
+def attribute_items(contents, pos=0):
+    """[(position, item, in cfg_attr)] of an attribute's contents, which start
+    at `pos`: the whole of it, or each item of a `cfg_attr(<predicate>, ...)`
+    list, nested ones too."""
+    m = CFG_ATTR.match(contents)
     if not m:
-        return bool(VERIFY.match(attribute))
-    depth, item = 0, True
-    for i, c in enumerate(m[1]):
-        if item and VERIFY.match(m[1], i):
-            return True
-        depth += (c in '([{') - (c in ')]}')
-        item = c == ',' and depth == 0
-    return False
+        start = len(contents) - len(contents.lstrip())
+        return [(pos + start, contents.strip(), False)]
+    out = []
+    for start, item in top_items(contents[m.end():closing(contents, m.start(1))])[1:]:
+        out += [(p, i, True) for p, i, _ in attribute_items(item, pos + m.end() + start)]
+    return out
+
+
+def attributes(flat):
+    """[(start, whether inner, end, items)] of every `#[...]` and `#![...]`."""
+    out = []
+    for m in ATTR.finditer(flat):
+        end = closing(flat, m.start(2))
+        end = len(flat) if end is None else end
+        out.append((m.start(), bool(m[1]), end, attribute_items(flat[m.end():end], m.end())))
+    return out
+
+
+def with_arguments(item):
+    return item != 'verus_verify' and bool(VERIFY.match(item))
+
+
+def externals(flat):
+    """The positions of `verifier::external` and of the `verifier(...)` lists
+    with `external` as one of the items."""
+    for m in EXTERNAL.finditer(flat):
+        if m[1] is None or any(item == 'external' for _, item in
+                               top_items(flat[m.end():closing(flat, m.start(1))])):
+            yield m.start()
+
+
+def on_bpf_object(flat, pos):
+    """Whether a `bpf_object!` follows `pos`, after any more attributes."""
+    while m := OUTER_ATTR.match(flat, pos):
+        end = closing(flat, m.start(1))
+        if end is None:
+            return False
+        pos = end + 1
+    return bool(BPF_OBJECT.match(flat, pos))
+
+
+def hiding_cfgs(flat):
+    """[(position, message)] of the cfgs that can hide code from Verus."""
+    out = []
+    for start, inner, end, items in attributes(flat):
+        for pos, item, in_cfg_attr in items:
+            if not CFG.match(item):
+                continue
+            shown = re.sub(r'\s*([()])\s*', r'\1', ' '.join(item.split()))
+            if in_cfg_attr:
+                out.append((pos, f'{shown} inside cfg_attr can hide code from Verus: '
+                                 f'it is not allowed'))
+                continue
+            bare = ''.join(item.split())
+            # An inner attribute #![cfg(...)] is on the whole file, not on the macro.
+            if bare == 'cfg(verus_keep_ghost)' or (bare == 'cfg(not(verus_keep_ghost))' and not inner
+                                                   and on_bpf_object(flat, end + 1)):
+                continue
+            out.append((start, f'{shown} can hide code from Verus: only cfg(verus_keep_ghost), and '
+                               f'cfg(not(verus_keep_ghost)) on bpf_object!, are allowed'))
+    for m in CFG_MACRO.finditer(flat):
+        contents = flat[m.end():closing(flat, m.start(1))]
+        out.append((m.start(), f'cfg!({" ".join(contents.split())}) can hide code from Verus: '
+                               f'the cfg! macro is not allowed'))
+    return sorted(out)
 
 
 def lint(path, text):
@@ -281,16 +379,28 @@ def lint(path, text):
                                 f'(and outside verus/{SPECS})')
 
     flat = '\n'.join(code)
-    for m in EXTERNAL.finditer(flat):
-        findings.append(f'{path}:{flat.count(chr(10), 0, m.start()) + 1}: verifier::external '
+    for pos in externals(flat):
+        findings.append(f'{path}:{flat.count(chr(10), 0, pos) + 1}: verifier::external '
                         f'drops the item from the proof (a trusted wrapper uses external_body)')
+    for pos, message in hiding_cfgs(flat):
+        findings.append(f'{path}:{flat.count(chr(10), 0, pos) + 1}: {message}')
+    for _, _, _, items in attributes(flat):
+        for pos, item, _ in items:
+            if with_arguments(item):
+                findings.append(f'{path}:{flat.count(chr(10), 0, pos) + 1}: verus_verify with '
+                                f'arguments ({" ".join(item.split())}) is not accepted, only the '
+                                f'bare form')
     blocks = verus_blocks(flat)
     for m in FN_ITEM.finditer(flat):
         # The name's line and its end column, as FN gives them above.
         i = flat.count('\n', 0, m.start(1))
         column = re.compile(r'\w*').match(flat, m.start(1)).end() - (flat.rfind('\n', 0, m.start(1)) + 1)
-        if ((i, column) in trusted_fns or any(a < m.start() < b for a, b in blocks)
-                or any(is_verified(a) for a in attributes_before(flat, m.start()))):
+        if (i, column) in trusted_fns or any(a < m.start() < b for a, b in blocks):
+            continue
+        before = attributes_before(flat, m.start())
+        # verus_verify with arguments is already a finding above.
+        if any(is_verified(a) or any(with_arguments(item) for _, item, _ in attribute_items(a))
+               for a in before):
             continue
         findings.append(f'{path}:{i + 1}: fn {m[1]} has neither verus_verify nor a VERUS_TRUSTED '
                         f'line: Verus skips it silently')

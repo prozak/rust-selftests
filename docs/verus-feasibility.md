@@ -67,13 +67,23 @@ saying so. `make verus` runs every `verus/*.rs` except `specs.rs`.
    with a `// VERUS_TRUSTED: <reason>` line directly above it (above its
    attributes). It prints the number of trusted wrappers.
 
-   Two more ways out of the proof are findings. Every `fn` outside a
-   `verus! { ... }` block needs `verus_verify` (plain or in
-   `cfg_attr(verus_keep_ghost, ...)`) or a `VERUS_TRUSTED` line: Verus skips an
-   unmarked function silently, still prints "0 errors", and the lower
-   "N verified" count is the only other sign. `verifier::external` is not
-   allowed on anything, not even in a trusted wrapper: it drops the item from
-   Verus, contract included, where `external_body` keeps the contract.
+   Three more ways out of the proof are findings:
+
+   - Every `fn` outside a `verus! { ... }` block needs a bare `verus_verify`
+     (plain or in `cfg_attr(verus_keep_ghost, ...)`) or a `VERUS_TRUSTED`
+     line: Verus skips an unmarked function silently, still prints "0 errors",
+     and the lower "N verified" count is the only other sign.
+     `verus_verify(...)` with arguments, such as `verus_verify(external)`,
+     does not count, and is itself a finding on anything, also in a trusted
+     wrapper or a `verus!` block.
+   - `verifier::external`, or `external` anywhere in a `verifier(...)` list, is
+     not allowed on anything, not even in a trusted wrapper: it drops the item
+     from Verus, contract included, where `external_body` keeps the contract.
+   - `cfg!(...)`, and any `#[cfg(...)]` other than `#[cfg(verus_keep_ghost)]`,
+     is not allowed anywhere: it can hide code from Verus (which runs for the
+     host, so `target_arch = "bpf"` hides too) while a twin is proved in its
+     place. The one exception is `#[cfg(not(verus_keep_ghost))]` on
+     `bpf_object!`. A `cfg(...)` listed in a `cfg_attr(...)` is never allowed.
 2. **Verus** on the copy, for the host target, `--num-threads 4`, against a
    host build of the bindings `bld/verus/libbpf_rs_core.rlib` (made by a rule:
    plain `rustc` on `bpf-rs-core/src/lib.rs`; the BPF `asm!` templates are only

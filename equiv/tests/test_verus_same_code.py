@@ -231,7 +231,11 @@ def test_probe_with_verifier_external_is_a_finding():
 @pytest.mark.parametrize("attribute", [
     "#[verifier::external]", "#[verifier(external)]", "#[ verifier :: external ]",
     "#[cfg_attr(verus_keep_ghost, verifier::external)]",
-    "#[cfg_attr(verus_keep_ghost,\n    verifier::external)]"])
+    "#[cfg_attr(verus_keep_ghost,\n    verifier::external)]",
+    "#[verifier(inline, external)]", "#[verifier(external, inline)]",
+    "#[verifier(rlimit(1, 2),\n    external\n)]",
+    "#[cfg_attr(verus_keep_ghost, verifier(inline, external))]",
+    "#[cfg_attr(verus_keep_ghost,\n    verifier(inline,\n    external))]"])
 def test_external_is_a_finding_everywhere(attribute):
     trusted = f"// VERUS_TRUSTED: r\n{attribute}\nfn f() {{}}\n"
     for text in (trusted, f"{attribute}\nstruct S;\n", f"verus! {{\n{attribute}\nfn f() {{}}\n}}\n"):
@@ -242,7 +246,9 @@ def test_external_is_a_finding_everywhere(attribute):
 @pytest.mark.parametrize("name", ["external_body", "external_type_specification",
                                   "external_fn_specification", "external_trait_specification"])
 def test_other_external_attributes_are_not_verifier_external(name):
-    for attribute in (f"verifier::{name}", f"verifier({name})"):
+    for attribute in (f"verifier::{name}", f"verifier({name})", f"verifier(inline, {name})",
+                      f"verifier({name}, inline)", f"verifier(inline, other(external), {name})",
+                      f"cfg_attr(verus_keep_ghost, verifier(inline, {name}))"):
         assert vsc.lint("a.rs", f"// VERUS_TRUSTED: r\n#[{attribute}]\nfn f() {{}}\n") == ([], 1)
 
 
@@ -284,3 +290,88 @@ def test_fn_in_comments_strings_and_types_is_not_a_function():
                     'const S: &str = "fn d() {}";\nconst R: &str = r#"fn e() {}"#;\n'
                     'type T = fn(u32) -> u32;\ntype U = unsafe extern "C" fn(*mut u8) -> i32;\n'
                     "struct H<F: Fn(u32), G: FnMut (u32)> { f: F, g: G, h: fn (u32) }\n") == []
+
+
+@pytest.mark.parametrize("attribute, line, shown", [
+    ("#[verus_verify(external)]", 1, "verus_verify(external)"),
+    ("#[verus_verify()]", 1, "verus_verify()"),
+    ("#[cfg_attr(verus_keep_ghost, verus_verify(external))]", 1, "verus_verify(external)"),
+    ("#[cfg_attr(not(verus_keep_ghost), verus_verify(external))]", 1, "verus_verify(external)"),
+    ("#[cfg_attr(a, cfg_attr(b, verus_verify(external)))]", 1, "verus_verify(external)"),
+    ("#[cfg_attr(verus_keep_ghost, inline,\n    verus_verify(spinoff_prover,\n    external))]", 2,
+     "verus_verify(spinoff_prover, external)"),
+    ("#[verus_verify]\n#[verus_verify(external)]", 2, "verus_verify(external)")])
+def test_verus_verify_with_arguments_is_one_finding_anywhere(attribute, line, shown):
+    for before, item, after in (("", "fn f() {}", ""), ("// VERUS_TRUSTED: r\n", "fn f() {}", ""),
+                                ("verus! {\n", "fn f() {}", "\n}"), ("", "struct S;", ""),
+                                ("", "impl S {\n#[verus_verify]\nfn f() {}\n}", ""),
+                                ("", "mod m {\n#[verus_verify]\nfn f() {}\n}", "")):
+        text = f"{before}{attribute}\n{item}{after}\n"
+        assert vsc.lint("a.rs", text)[0] == [
+            f"a.rs:{before.count(chr(10)) + line}: verus_verify with arguments ({shown}) is not "
+            "accepted, only the bare form"], text
+
+
+def test_each_verus_verify_with_arguments_is_a_finding():
+    findings, _ = vsc.lint("a.rs", "#[verus_verify(a)]\n#[verus_verify(b)]\nfn f() {}\n")
+    assert [f.split(": ")[0] for f in findings] == ["a.rs:1", "a.rs:2"]
+
+
+# ------------------------------------------- code hidden from Verus by a cfg
+
+def hidden(text):
+    """(line, cfg) of each cfg finding; there must be no other finding."""
+    findings, _ = vsc.lint("a.rs", text)
+    assert all(" can hide code from Verus: " in f for f in findings), findings
+    return [(int(f.split(":")[1]), f.split(": ")[1].split(" can hide")[0]) for f in findings]
+
+
+def test_a_fn_hidden_from_verus_with_a_proved_twin_is_a_finding():
+    text = ("#[verus_verify]\n#[cfg(not(verus_keep_ghost))]\nfn f() -> u32 { 1 }\n"
+            "#[verus_verify]\n#[cfg(verus_keep_ghost)]\nfn f() -> u32 { 0 }\n")
+    assert vsc.lint("a.rs", text)[0] == [
+        "a.rs:2: cfg(not(verus_keep_ghost)) can hide code from Verus: only cfg(verus_keep_ghost), "
+        "and cfg(not(verus_keep_ghost)) on bpf_object!, are allowed"]
+
+
+NOT_GHOST = "cfg(not(verus_keep_ghost))"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("#[cfg(not(verus_keep_ghost))]\nverus! {\nfn f() {}\n}\n", [(1, NOT_GHOST)]),
+    ("verus! {\n#[cfg(not(verus_keep_ghost))]\nfn f() {}\n}\n", [(2, NOT_GHOST)]),
+    ("// VERUS_TRUSTED: r\n#[cfg(not(verus_keep_ghost))]\nfn f() {}\n", [(2, NOT_GHOST)]),
+    ("// VERUS_TRUSTED: r\nfn f() {\n    #[cfg(not(verus_keep_ghost))]\n    g();\n}\n", [(3, NOT_GHOST)]),
+    ('#[verus_verify]\n#[cfg(target_arch = "bpf")]\nfn f() {}\n', [(2, 'cfg(target_arch = " ")')]),
+    ("#[verus_verify]\n# [ cfg (\n    all(verus_keep_ghost, x)\n) ]\nfn f() {}\n",
+     [(2, "cfg(all(verus_keep_ghost, x))")]),
+    ("#[verus_verify]\nfn f() { if cfg!(verus_keep_ghost) {} }\n", [(2, "cfg!(verus_keep_ghost)")]),
+    ("const A: bool = core::cfg! [x];\n", [(1, "cfg!(x)")]),
+    ("#[cfg_attr(verus_keep_ghost, cfg(any()))]\n#[verus_verify]\nfn f() {}\n",
+     [(1, "cfg(any()) inside cfg_attr")]),
+    ("#[cfg_attr(x, inline,\n    cfg(verus_keep_ghost))]\n#[verus_verify]\nfn f() {}\n",
+     [(2, "cfg(verus_keep_ghost) inside cfg_attr")]),
+    ("#![cfg_attr(a, cfg_attr(b, cfg(c)), cfg(d))]\n",
+     [(1, "cfg(c) inside cfg_attr"), (1, "cfg(d) inside cfg_attr")]),
+    ('#[cfg_attr(x, cfg(not(verus_keep_ghost)))]\nbpf_object!("GPL");\n',
+     [(1, NOT_GHOST + " inside cfg_attr")]),
+    # Not the exception: on the file, another cfg, another item before the macro.
+    ('#![cfg(not(verus_keep_ghost))]\nbpf_object!("GPL");\n', [(1, NOT_GHOST)]),
+    ('#[cfg(x)]\nbpf_object!("GPL");\n', [(1, "cfg(x)")]),
+    ('#[cfg(not(verus_keep_ghost))]\nstruct S;\nbpf_object!("GPL");\n', [(1, NOT_GHOST)])])
+def test_a_cfg_that_can_hide_code_is_a_finding(text, expected):
+    assert hidden(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    '#[cfg(not(verus_keep_ghost))]\nbpf_object!("GPL");\n',
+    '#[cfg( not( verus_keep_ghost ) )]\n#[allow(a[0])]\n// why\n#[rustfmt::skip]\nbpf_object! ("GPL");\n',
+    '#[allow(x)]\n#[cfg(not(verus_keep_ghost))]\nbpf_object!("GPL");\n',
+    '#[cfg(verus_keep_ghost)]\nuse a::b;\n#[cfg(verus_keep_ghost)]\ninclude!("specs.rs");\n',
+    "#[cfg(verus_keep_ghost)]\nverus! {\nfn f() {}\n}\n",
+    "#[cfg( verus_keep_ghost )]\n#[verus_verify]\nfn f() {\n    #[cfg(verus_keep_ghost)]\n    proof! { }\n}\n",
+    "#![cfg_attr(verus_keep_ghost, feature(x))]\n#[cfg_attr(verus_keep_ghost, verus_verify)]\nfn f() {}\n",
+    "#[cfg_attr(cfg(x), inline)]\n#[cfg_attr(all(a, b), doc(cfg(x)))]\nstruct S;\n",
+    '// #[cfg(x)] cfg!(x)\n/* #[cfg(x)] */\nconst S: &str = "#[cfg(x)] cfg!(x)";\n'])
+def test_other_cfgs_are_not_findings(text):
+    assert hidden(text) == []

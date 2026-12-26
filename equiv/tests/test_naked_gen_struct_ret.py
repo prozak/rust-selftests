@@ -1,5 +1,6 @@
-"""A naked function returning a named struct (R0:R2): the struct comes from
-the C object's BTF; every other aggregate return stays unsupported."""
+"""A naked function returning a pair (R0:R2): a named struct, which comes from
+the C object's BTF, or a 128-bit integer; every other aggregate return stays
+unsupported."""
 import pathlib
 import sys
 
@@ -76,7 +77,7 @@ def test_scalar_return_is_unchanged(monkeypatch):
 
 
 @pytest.mark.parametrize("rtype, kind, name, asm_uids", [
-    ("unsigned __int128", K_INT, "unsigned __int128", ()),
+    ("unsigned __int128", K_INT, "unsigned __int128", (0, 0)),  # several asm statements
     ("union pair", K_UNION, "pair", ()),
     ("struct pair", K_STRUCT, "", ()),          # not the struct BTF names
     ("struct pair", K_UNION, "pair", ()),
@@ -91,7 +92,7 @@ def test_other_aggregates_stay_unsupported(rtype, kind, name, asm_uids, monkeypa
 
 def test_struct_return_of_a_c_body_is_not_translated(monkeypatch):
     gen, f = resolved("static struct pair f(void)", monkeypatch, body=" return p; ")
-    assert f.ret_struct is None and f.rtype == "void /* struct pair */"
+    assert f.ret_wide is None and f.rtype == "void /* struct pair */"
     assert gen.obj.types.defs == []
 
 
@@ -99,13 +100,13 @@ def test_struct_return_with_a_register_operand_is_refused(monkeypatch):
     body = ' asm volatile ("r1 = %[m];" "exit;" :: [m]"r"(&m) : "r0", "r2"); '
     gen, f = resolved(PAIR, monkeypatch, body=body)
     assert gen.errors == ["f: return type 'struct pair' with a register operand"]
-    assert f.ret_struct is None and gen.obj.types.defs == []
+    assert f.ret_wide is None and gen.obj.types.defs == []
 
 
 def test_struct_return_with_parameters_is_refused(monkeypatch):
     gen, f = resolved("__attribute__((naked)) static struct pair f(int a)", monkeypatch)
     assert gen.errors == ["f: return type 'struct pair' with parameters"]
-    assert f.ret_struct is None and gen.obj.types.defs == []
+    assert f.ret_wide is None and gen.obj.types.defs == []
 
 
 @pytest.mark.parametrize("where", ["others", "inlined"])
@@ -113,14 +114,14 @@ def test_struct_return_named_in_a_c_body_is_refused(where, monkeypatch):
     # inlined: clang left no `g` in the C object, its caller's translation has the call
     gen, f = resolved(PAIR, monkeypatch, **{where: [("static int g(void)", " return f().lo; ")]})
     assert gen.errors == ["f: return type 'struct pair' named in the C body of g"]
-    assert f.ret_struct is None and gen.obj.types.defs == []
+    assert f.ret_wide is None and gen.obj.types.defs == []
 
 
 def test_struct_return_called_from_naked_asm_is_accepted(monkeypatch):
     others = [("__attribute__((naked)) static int g(void)", ' asm volatile ("call f;" "exit;"); '),
               ("static int h(void)", " return off(1); ")]     # `f` only inside a word
     gen, f = resolved(PAIR, monkeypatch, others=others)
-    assert gen.errors == [] and f.ret_struct == "pair"
+    assert gen.errors == [] and f.ret_wide == "pair"
     assert gen.funcs[1].operands == [("f", "sym f")]
 
 
@@ -131,3 +132,32 @@ def test_struct_return_in_a_map_slot_is_refused(monkeypatch):
     assert gen.fn_type("g") == 'extern "C" fn() -> i32'
     with pytest.raises(Unsupported, match="^f: return type 'struct pair' in a map slot$"):
         gen.fn_type("f")
+
+
+@pytest.mark.parametrize("rtype, rust", [("unsigned __int128", "u128"), ("__int128", "i128")])
+def test_int128_is_returned_without_an_output(rtype, rust, monkeypatch):
+    gen, f = resolved(f"static __attribute__((used)) __attribute__((naked)) {rtype} f(void)",
+                      monkeypatch, K_INT, rtype)
+    assert gen.errors == [] and gen.obj.types.defs == []
+    text = gen.emit_function(f)
+    assert f'extern "C" fn f() -> {rust} {{' in text
+    assert "options(nostack, noreturn)" in text
+    assert "let ret" not in text and 'out("r0")' not in text
+
+
+@pytest.mark.parametrize("params, body, others, why", [
+    ("int a", BODY, (), "with parameters"),
+    ("void", ' asm volatile ("r1 = %[m];" "exit;" :: [m]"r"(&m) : "r0", "r2"); ', (),
+     "with a register operand"),
+    ("void", BODY, [("static int g(void)", " return f(); ")], "named in the C body of g"),
+])
+def test_int128_return_is_refused(params, body, others, why, monkeypatch):
+    gen, f = resolved(f"__attribute__((naked)) static unsigned __int128 f({params})", monkeypatch,
+                      K_INT, "unsigned __int128", body=body, others=others)
+    assert gen.errors == [f"f: return type 'unsigned __int128' {why}"]
+    assert f.ret_wide is None
+
+
+def test_int128_return_of_a_c_body_is_not_translated(monkeypatch):
+    _gen, f = resolved("static unsigned __int128 f(void)", monkeypatch, body=" return 1; ")
+    assert f.ret_wide is None and f.rtype == "void /* unsigned __int128 */"
